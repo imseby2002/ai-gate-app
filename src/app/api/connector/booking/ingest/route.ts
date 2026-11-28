@@ -7,7 +7,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { requireBookingDevice } from '@/lib/connector/booking-auth'
 import { findOrCreateOrder } from '@/lib/booking/orders'
 import { syncDailyRecordForBooking } from '@/lib/booking/daily-sync'
-import { hasRealGuestName } from '@/lib/booking/dedup'
+import { hasRealGuestName, deduplicateBookings } from '@/lib/booking/dedup'
 import { matchPropertyByName } from '@/lib/booking/email-sync'
 
 // 連接器支援的平台（讀各家後台）。別名正規化：ctrip→trip_com、expedia 保留。
@@ -83,6 +83,9 @@ export async function POST(req: NextRequest) {
   const defaultPlatform = normalizePlatform(body?.platform)
 
   const result = { received: reservations.length, created: 0, updated: 0, cancelled: 0, skipped: 0, errors: [] as string[] }
+  // 受影響房源，迴圈結束後統一去重，收斂跨來源重複（連接器 vs iCal 佔位：單號不同無法靠
+  // platform_booking_id 併單，須靠日期重疊的 dedup 合併；與 email/iCal 同步結尾一致）。
+  const affectedProps = new Set<string>()
 
   for (const r of reservations) {
     const platform = normalizePlatform(r.platform) ?? defaultPlatform
@@ -150,7 +153,41 @@ export async function POST(req: NextRequest) {
       } else {
         result.skipped++
       }
+      const pid = existing.property_id ?? propertyId
+      if (pid) affectedProps.add(pid)
       continue
+    }
+
+    // 跨來源互補：沒有同單號既有訂單，但同平台同房源同入住/退房日已有一筆佔位（通常是 iCal，
+    // 其 platform_booking_id 是 UID，號碼與連接器訂單號不同，無法用單號比對）→ 併入那筆，
+    // 補上真實姓名/金額/訂單號，不另建重複（與 email-sync 補齊 iCal 的做法對稱）。
+    if (propertyId) {
+      const { data: sameStay } = await admin.from('bookings')
+        .select('id, guest_name, total_price, num_guests, status, platform_booking_id, source, check_in, check_out')
+        .eq('user_id', userId).eq('platform', platform).eq('property_id', propertyId)
+        .eq('check_in', checkIn).eq('check_out', checkOut).neq('status', 'cancelled')
+        .order('created_at', { ascending: false }).limit(5)
+      const target = (sameStay ?? []).find(b => !hasRealGuestName(b))
+      if (target) {
+        const patch: Record<string, unknown> = {}
+        if (guestName) patch.guest_name = guestName
+        if (price != null && target.total_price == null) patch.total_price = price
+        if (guests != null && (target.num_guests == null || target.num_guests <= 1)) patch.num_guests = guests
+        // 連接器有真實訂單號 → 取代 iCal 的 UID／佔位單號
+        if (confId && (!target.platform_booking_id || target.platform_booking_id.includes('@') || target.platform_booking_id.startsWith('ical_')))
+          patch.platform_booking_id = confId
+        if (Object.keys(patch).length > 0) {
+          const { data: updated } = await admin.from('bookings')
+            .update({ ...patch, updated_at: new Date().toISOString() }).eq('id', target.id)
+            .select('id, property_id, guest_name, total_price, num_guests, check_in, check_out, status, platform').single()
+          if (updated) await syncDailyRecordForBooking(admin, userId, updated, target).catch(() => {})
+          result.updated++
+        } else {
+          result.skipped++
+        }
+        affectedProps.add(propertyId)
+        continue
+      }
     }
 
     // 全新訂單 → 建立（房型配不到就留 null「房型未定」，待人工指派或 iCal 對應）
@@ -176,10 +213,16 @@ export async function POST(req: NextRequest) {
         .select('id, property_id, guest_name, total_price, num_guests, check_in, check_out, status, platform').single()
       if (insErr) { result.errors.push(`${confId}: ${insErr.message}`); continue }
       if (inserted) await syncDailyRecordForBooking(admin, userId, inserted).catch(() => {})
+      if (propertyId) affectedProps.add(propertyId)
       result.created++
     } catch (e) {
       result.errors.push(`${confId}: ${String(e)}`)
     }
+  }
+
+  // 收斂跨來源重複（連接器新建的那筆 vs 既有 iCal 佔位，日期重疊 → 保留資料最完整者）。
+  for (const pid of affectedProps) {
+    await deduplicateBookings(admin, { userId, propertyId: pid }).catch(() => {})
   }
 
   return NextResponse.json(result)
