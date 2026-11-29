@@ -92,6 +92,11 @@ export async function POST(req: NextRequest) {
     if (!platform) { result.skipped++; continue }
     const confId = (r.confirmation_id ?? '').trim()
     if (!confId) { result.skipped++; continue }
+    const guestNameRaw = (r.guest_name ?? '').trim()
+    // Agoda 後台非訂單列表（房價/庫存等）會帶 9 位以下的內部 ref（真實 Agoda 訂單號為 10 位
+    // 數字），content.js 的通用啟發式有時誤判成訂單。這類物件無旅客姓名、無房名，一次灌入
+    // 大量「房型未定／待補充」雜訊。防呆：Agoda 的純數字 id < 10 位且無姓名 → 視為非訂單，略過。
+    if (platform === 'agoda' && /^\d{1,9}$/.test(confId) && !guestNameRaw) { result.skipped++; continue }
     const checkIn = isYmd(r.check_in) ? r.check_in : null
     const isCancel = (r.status ?? '').toLowerCase() === 'cancelled'
 
