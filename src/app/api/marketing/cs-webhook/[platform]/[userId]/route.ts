@@ -1795,12 +1795,22 @@ async function buildSalesContext(
       const bPromos = promosRes.data ?? []
       if (bRules.length > 0 || bPromos.length > 0) {
         offerLines.push('\n【Booking 訂房系統動態優惠（早鳥／晚鳥與促銷代碼）】')
+        // 訂房系統的定價規則：正數＝加價、負數＝折扣（見 lib/booking/pricing.ts）。週末／假日／季節／住房率是房價本身的
+        // 價差，不是優惠；只有早鳥（early_bird）與臨時訂／晚鳥（advance_booking）且為負數的才是折扣。
+        // 真實案例：「假日 +1,100」「周六 +900」原本全被寫成「折抵 $1100 元」，AI 回客人「週末優惠折抵 1,100 元，總金額 1,800 元」。
         for (const r of bRules) {
-          const adj = r.adjustment_type === 'percent' ? `享 ${10 - (r.adjustment_value / 10)} 折（折 ${r.adjustment_value}%）` : `折抵 $${r.adjustment_value} 元`
-          const cond = (r.conditions as Record<string, unknown>)?.days_before != null ? `（入住前 ${(r.conditions as Record<string, unknown>).days_before} 天以上預訂）` : ''
+          const v = Number(r.adjustment_value)
+          if (!(v < 0) || (r.rule_type !== 'early_bird' && r.rule_type !== 'advance_booking')) continue
+          const off = Math.abs(v)
+          const adj = r.adjustment_type === 'percent' ? `打 ${Math.round(100 - off) / 10} 折（減 ${off}%）` : `每晚折抵 $${off} 元`
+          const days = (r.conditions as Record<string, unknown>)?.days_before as number | undefined
+          const cond = r.rule_type === 'early_bird'
+            ? `（入住前 ${days ?? 90} 天以上預訂）`
+            : (days ? `（入住前 ${days} 天內預訂）` : '（入住當天預訂）')
           const stackNote = r.can_stack ? '【可與其他優惠/代碼疊加】' : '【單獨適用，不可疊加】'
           offerLines.push(`▸ 訂房特惠：${r.name} - ${adj} ${cond} ${stackNote}`)
         }
+        offerLines.push('（週末、假日、旺季的價格差異是房價本身，不是優惠或折抵，絕對不可以說成「週末優惠」「假日折抵」；房價以系統精算房價為準）')
         for (const p of bPromos) {
           const discount = p.type === 'percent' ? `享 ${10 - (p.value / 10)} 折` : `折抵 $${p.value} 元`
           const stackNote = p.can_stack ? '【可與其他優惠疊加】' : '【單獨適用，不可疊加】'
