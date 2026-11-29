@@ -143,8 +143,11 @@ export async function POST(req: NextRequest) {
       if (propertyId && !existing.property_id) patch.property_id = propertyId
       if (price != null && existing.total_price == null) patch.total_price = price
       if (guests != null && (existing.num_guests == null || existing.num_guests <= 1)) patch.num_guests = guests
-      // 連接器看到確認即為確認：若既有被（email 等）標成取消，還原為確認並重新占房
-      if (existing.status === 'cancelled') patch.status = 'confirmed'
+      // 連接器看到確認即為確認：若既有被（email 等）標成取消，還原為確認並重新占房。
+      // 例外：Agoda 列表 API 不帶取消狀態（已取消訂單仍出現在列表且無標記），所以連接器
+      // 對 Agoda 的「confirmed」不可信，絕不可用它去還原 iCal/Email/人工標的取消（否則已取消
+      // 的 Agoda 訂單每次重抓都被還原佔房）。Agoda 取消一律以 iCal/Email/人工為準。
+      if (existing.status === 'cancelled' && platform !== 'agoda') patch.status = 'confirmed'
       // connector 為權威：刷新入住/退房日（修正舊版解析錯誤或其他來源的偏差）
       if (checkIn && existing.check_in !== checkIn) patch.check_in = checkIn
       const co = isYmd(r.check_out) && r.check_out > (checkIn ?? '') ? r.check_out : null
