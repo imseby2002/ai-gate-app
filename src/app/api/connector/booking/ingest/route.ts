@@ -190,6 +190,19 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // 房名沒解析到（房型未定，propertyId=null）時的重複防呆：連接器有時抓到 Agoda 另一組
+    // reference 號（與 email 的 booking id 不同），房名/姓名又沒帶，若同平台同起訖已有一筆
+    // 已配房、金額相同的真實訂單，這幾乎必是同一張訂單的重複投影 → 跳過不建房型未定，
+    // 避免在已滿房的日期憑空多出一筆假佔位（房型未定不佔實際房間但會出現在清單）。
+    if (!propertyId && price != null) {
+      const { data: sameStayFilled } = await admin.from('bookings')
+        .select('id, total_price, property_id')
+        .eq('user_id', userId).eq('platform', platform)
+        .eq('check_in', checkIn).eq('check_out', checkOut).neq('status', 'cancelled')
+      const dup = (sameStayFilled ?? []).find(b => b.property_id && b.total_price != null && Math.abs(Number(b.total_price) - price) < 0.5)
+      if (dup) { result.skipped++; continue }
+    }
+
     // 全新訂單 → 建立（房型配不到就留 null「房型未定」，待人工指派或 iCal 對應）
     try {
       const orderId = await findOrCreateOrder(admin, userId, platform, confId, {
