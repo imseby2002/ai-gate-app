@@ -409,6 +409,7 @@
     "factPhone": "Số Điện Thoại"
   },
   "CsInbox": {
+    "openLineChat": "Mở chat LINE OA",
     "title": "Hộp thư thống nhất",
     "refresh": "Làm mới",
     "sendFailed": "Gửi thất bại",
@@ -9211,6 +9212,7 @@
     "notifyConnFailedAlert": "Kết nối đẩy thất bại"
   },
   "CsWorkspace": {
+    "openLineChat": "Mở chat LINE OA",
     "step": {
       "product": "Chọn tour/sản phẩm/phòng",
       "date_depart": "Ngày khởi hành",

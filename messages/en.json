@@ -409,6 +409,7 @@
     "factPhone": "Phone Number"
   },
   "CsInbox": {
+    "openLineChat": "Open LINE OA chat",
     "title": "Unified Inbox",
     "refresh": "Refresh",
     "sendFailed": "Failed to send",
@@ -9211,6 +9212,7 @@
     "notifyConnFailedAlert": "Push connection failed"
   },
   "CsWorkspace": {
+    "openLineChat": "Open LINE OA chat",
     "step": {
       "product": "Tour/Product/Room selection",
       "date_depart": "Departure date",
