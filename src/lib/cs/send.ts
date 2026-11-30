@@ -8,6 +8,7 @@
  */
 import { loadChannelCredentials } from '@/lib/channels/resolve'
 import type { ChannelModuleId } from '@/lib/channels/platforms'
+import { LINE_QUOTA_ERROR } from '@/lib/cs/line-quota'
 
 // 收件匣真人回覆寫進 AI 對話紀錄時加的標記：AI 依此知道這句是員工說的，內容優先於知識庫
 export const HUMAN_AGENT_TAG = '【真人客服】'
@@ -77,7 +78,12 @@ export async function sendToCustomer(
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ to, messages: [lineMsg] }),
       })
-      if (!res.ok) return { ok: false, error: `LINE 推播失敗（${res.status}）` }
+      if (!res.ok) {
+        // 429 有兩種：每月訊息額度用完（"You have reached your monthly limit."）或呼叫頻率過高；額度用完要明確告知
+        const body = await res.json().catch(() => ({})) as { message?: string }
+        if (res.status === 429 && /monthly limit/i.test(body.message ?? '')) return { ok: false, error: LINE_QUOTA_ERROR }
+        return { ok: false, error: `LINE 推播失敗（${res.status}${body.message ? `：${body.message}` : ''}）` }
+      }
       return { ok: true, channel: 'push' }
     }
 
@@ -211,7 +217,10 @@ export async function sendImageToCustomer(
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ to, messages: [lineMsg] }),
       })
-      return res.ok ? { ok: true } : { ok: false, error: `LINE 傳圖失敗（${res.status}）` }
+      if (res.ok) return { ok: true }
+      const body = await res.json().catch(() => ({})) as { message?: string }
+      if (res.status === 429 && /monthly limit/i.test(body.message ?? '')) return { ok: false, error: LINE_QUOTA_ERROR }
+      return { ok: false, error: `LINE 傳圖失敗（${res.status}${body.message ? `：${body.message}` : ''}）` }
     }
     if (platform === 'whatsapp' || platform === 'whatsapp-biz') {
       const creds = await loadCredentials(userId, platform)

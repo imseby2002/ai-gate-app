@@ -7,6 +7,7 @@ import { ArrowLeft, RefreshCw, Loader2, Send, Bot, UserRound, Inbox, ChevronLeft
 import { uploadInboxImage, formatBubbleTime } from '@/lib/cs/resize-image'
 import { splitBubbleImages } from '@/lib/cs/bubble-images'
 import { InstallInboxButton } from './InstallInboxButton'
+import { isLineQuotaError, LINE_OA_CHAT_URL } from '@/lib/cs/line-quota'
 
 const PLATFORM_LABELS: Record<string, { name: string; emoji: string }> = {
   line:               { name: 'LINE',    emoji: '💬' },
@@ -748,7 +749,17 @@ export function CsInbox({ initialIndustry, initialTarget }: { initialIndustry: s
 
                 {/* 回覆框 */}
                 <div className="border-t bg-card/60 px-3 py-3">
-                  {err && <div className="text-xs text-rose-600 mb-2 px-1">{err}</div>}
+                  {err && (
+                    <div className="text-xs text-rose-600 mb-2 px-1 space-y-1.5">
+                      <div>{err}</div>
+                      {isLineQuotaError(err) && (
+                        <a href={LINE_OA_CHAT_URL} target="_blank" rel="noreferrer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#06C755] text-white font-medium">
+                          {t('openLineChat')}
+                        </a>
+                      )}
+                    </div>
+                  )}
                   {takeover ? (
                     <div className="flex items-center text-[11px] bg-amber-50 dark:bg-amber-950/50 border border-amber-200/80 dark:border-amber-900 rounded-lg px-3 py-1.5 mb-2 text-amber-900 dark:text-amber-200">
                       <span className="flex items-center gap-1.5">
