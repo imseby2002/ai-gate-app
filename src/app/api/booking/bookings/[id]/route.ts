@@ -32,6 +32,20 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     ])
     order = ord
     rooms = sib ?? []
+
+    // 旅客資訊有兩份：booking_orders（訂單層，詳情頁編輯用）與 bookings（房型明細，日曆/
+    // 每日入住用）。email／連接器補姓名時常只更新了 bookings，booking_orders 仍是舊的空值，
+    // 導致詳情頁姓名空白、一存檔又把 bookings 清掉。GET 時 order 的旅客欄位若為空，fallback
+    // 用這筆 booking 的值補上，確保詳情頁顯示到最新姓名，存檔也不會把姓名洗掉。
+    if (order) {
+      const GUEST_FIELDS = ['guest_name', 'guest_email', 'guest_phone', 'guest_gender', 'guest_birthday', 'guest_id_number', 'guest_address'] as const
+      const o = order as Record<string, unknown>
+      const b = data as Record<string, unknown>
+      for (const f of GUEST_FIELDS) {
+        const v = o[f]
+        if ((v === null || v === undefined || v === '') && b[f] != null && b[f] !== '') o[f] = b[f]
+      }
+    }
   }
 
   return NextResponse.json({ booking: data, order, rooms })
