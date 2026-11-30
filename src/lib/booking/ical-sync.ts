@@ -237,6 +237,14 @@ export async function syncICalForSetting(
     // 若此事件中有未被現有訂單與關房涵蓋的日期（例如 Trip.com 合併了多天連貫預訂），
     // 將連續的未分配日期切成連續的住宿區段（segments），為每個區段建立或更新 iCal 訂單！
     if (unallocatedDates.length > 0) {
+      // Trip 的 iCal 用 "RoomStatus Fully booked" 同時表示「真實訂單」與「房態已滿」、且常換
+      // UID，當訂單建立會產生 "(Trip.com 訂單)" 幽靈佔位（房態滿≠Trip 有訂單）。改為只擋房況
+      // （防超賣，bookingId=null），不建 Trip 訂單明細；真實 Trip 訂單一律由連接器（讀後台訂單
+      // 列表，有訂單號／姓名／狀態）抓。既有真實訂單已在上面 filledBookingOnDate 沿用其 id。
+      if (setting.platform === 'trip_com') {
+        for (const date of unallocatedDates) wantedBlocks.set(date, null)
+        continue
+      }
       // 切成連續區段：比如 ['2026-11-22', '2026-11-23'] => checkIn: 2026-11-22, checkOut: 2026-11-24
       const segments: Array<{ segCheckIn: string; segCheckOut: string }> = []
       let segStart = unallocatedDates[0]
