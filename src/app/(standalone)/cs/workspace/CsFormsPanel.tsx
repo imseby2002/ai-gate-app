@@ -38,6 +38,7 @@ interface CsFormSubmission {
   notify_error: string | null
   paid_at?: string | null
   payment_note?: string | null
+  closed_at?: string | null
 }
 
 const getFieldTypes = (t: (key: string) => string): { value: CsFormField['type']; label: string }[] => [
@@ -83,6 +84,9 @@ export function CsFormsPanel({ industry, appUrl }: { industry: string; appUrl: s
   const [expandedSubs, setExpandedSubs] = useState<string | null>(null)
   const [subs, setSubs] = useState<CsFormSubmission[]>([])
   const [subsLoading, setSubsLoading] = useState(false)
+  const [subsView, setSubsView] = useState<'open' | 'closed'>('open')
+  const [selectedSubs, setSelectedSubs] = useState<Set<string>>(new Set())
+  const [closing, setClosing] = useState(false)
   const [notifyingId, setNotifyingId] = useState<string | null>(null)
 
   const [name, setName] = useState('')
@@ -180,6 +184,7 @@ export function CsFormsPanel({ industry, appUrl }: { industry: string; appUrl: s
   const toggleSubs = async (id: string) => {
     if (expandedSubs === id) { setExpandedSubs(null); return }
     setExpandedSubs(id)
+    setSubsView('open'); setSelectedSubs(new Set())
     setSubsLoading(true)
     try {
       const res = await fetch(`/api/marketing/cs-forms/${id}/submissions`)
@@ -187,6 +192,25 @@ export function CsFormsPanel({ industry, appUrl }: { industry: string; appUrl: s
       setSubs(data.submissions ?? [])
     } finally {
       setSubsLoading(false)
+    }
+  }
+
+  // 勾選的紀錄結案（例如賞鯨與船公司結帳完成）或改回未結案
+  const setClosed = async (formId: string, ids: string[], closed: boolean) => {
+    if (!ids.length) return
+    if (!confirm(closed ? t('confirmClose', { n: ids.length }) : t('confirmReopen', { n: ids.length }))) return
+    setClosing(true)
+    try {
+      const res = await fetch(`/api/marketing/cs-forms/${formId}/submissions`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, closed }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) { alert(data.error || t('closeFailed')); return }
+      const at = closed ? (data.closed_at ?? new Date().toISOString()) : null
+      setSubs(prev => prev.map(x => ids.includes(x.id) ? { ...x, closed_at: at } : x))
+      setSelectedSubs(new Set())
+    } finally {
+      setClosing(false)
     }
   }
 
@@ -505,11 +529,50 @@ export function CsFormsPanel({ industry, appUrl }: { industry: string; appUrl: s
               {expandedSubs === f.id && (
                 <div className="border-t pt-2 space-y-1.5">
                   {subsLoading && <div className="text-xs text-gray-400">{t('loadingEllipsis')}</div>}
+                  {!subsLoading && subs.length > 0 && (() => {
+                    const viewList = subs.filter(x => subsView === 'closed' ? !!x.closed_at : !x.closed_at)
+                    const allChecked = viewList.length > 0 && viewList.every(x => selectedSubs.has(x.id))
+                    return (
+                      <div className="flex items-center gap-2 flex-wrap text-xs">
+                        <div className="flex rounded-lg bg-gray-100 p-0.5">
+                          {(['open', 'closed'] as const).map(v => (
+                            <button key={v} type="button" onClick={() => { setSubsView(v); setSelectedSubs(new Set()) }}
+                              className={`px-2.5 py-1 rounded-md ${subsView === v ? 'bg-white shadow-sm font-medium text-gray-800' : 'text-gray-500'}`}>
+                              {v === 'open' ? t('subsOpen', { n: subs.filter(x => !x.closed_at).length }) : t('subsClosed', { n: subs.filter(x => !!x.closed_at).length })}
+                            </button>
+                          ))}
+                        </div>
+                        {viewList.length > 0 && (
+                          <label className="flex items-center gap-1 text-gray-500">
+                            <input type="checkbox" checked={allChecked}
+                              onChange={e => setSelectedSubs(e.target.checked ? new Set(viewList.map(x => x.id)) : new Set())} />
+                            {t('selectAll')}
+                          </label>
+                        )}
+                        <button type="button" disabled={!selectedSubs.size || closing}
+                          onClick={() => setClosed(f.id, [...selectedSubs], subsView === 'open')}
+                          className={`ml-auto px-2.5 py-1 rounded-lg font-medium text-white disabled:opacity-40 flex items-center gap-1 ${subsView === 'open' ? 'bg-gray-800 hover:bg-gray-900' : 'bg-amber-600 hover:bg-amber-700'}`}>
+                          {closing && <Loader2 className="h-3 w-3 animate-spin" />}
+                          {subsView === 'open' ? t('closeSelected', { n: selectedSubs.size }) : t('reopenSelected', { n: selectedSubs.size })}
+                        </button>
+                      </div>
+                    )
+                  })()}
                   {!subsLoading && subs.length === 0 && <div className="text-xs text-gray-400">{t('noSubmissionsYet')}</div>}
-                  {!subsLoading && subs.map(s => (
-                    <div key={s.id} className="text-xs bg-gray-50 rounded-lg p-2.5 space-y-2 border">
+                  {!subsLoading && subs.length > 0 && !subs.some(x => subsView === 'closed' ? !!x.closed_at : !x.closed_at) && (
+                    <div className="text-xs text-gray-400">{subsView === 'open' ? t('noOpenSubs') : t('noClosedSubs')}</div>
+                  )}
+                  {!subsLoading && subs.filter(x => subsView === 'closed' ? !!x.closed_at : !x.closed_at).map(s => (
+                    <div key={s.id} className={`text-xs rounded-lg p-2.5 space-y-2 border ${selectedSubs.has(s.id) ? 'bg-blue-50 border-blue-200' : 'bg-gray-50'}`}>
                       <div className="flex items-center gap-2 text-gray-400 flex-wrap">
+                        <input type="checkbox" checked={selectedSubs.has(s.id)}
+                          onChange={e => setSelectedSubs(prev => { const n = new Set(prev); if (e.target.checked) n.add(s.id); else n.delete(s.id); return n })} />
                         <span>{formatDateTime(s.created_at, locale)}</span>
+                        {s.closed_at && (
+                          <span className="px-1.5 py-0.5 rounded bg-gray-200 border border-gray-300 text-gray-600">
+                            {t('closedPrefix', { time: formatDateTime(s.closed_at, locale) })}
+                          </span>
+                        )}
                         {s.updated_at && (
                           <span className="px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-blue-600">
                             {t('updatedPrefix', { time: formatDateTime(s.updated_at, locale) })}

@@ -9117,6 +9117,17 @@
     "networkError": "網路錯誤，請稍後再試"
   },
   "CsFormsPanel": {
+    "subsOpen": "未結案（{n}）",
+    "subsClosed": "已結案（{n}）",
+    "selectAll": "全選",
+    "closeSelected": "結案（{n}）",
+    "reopenSelected": "改回未結案（{n}）",
+    "confirmClose": "確定將 {n} 筆結案？",
+    "confirmReopen": "確定將 {n} 筆改回未結案？",
+    "closeFailed": "結案失敗",
+    "closedPrefix": "已結案 {time}",
+    "noOpenSubs": "沒有未結案的紀錄",
+    "noClosedSubs": "沒有已結案的紀錄",
     "requiresPaymentLabel": "需要收費（提交紀錄顯示付款狀態，可按「已付」）",
     "unpaidMarkPaid": "未付款・按此標記已付",
     "paidPrefix": "已付款 {time}",

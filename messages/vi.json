@@ -9117,6 +9117,17 @@
     "networkError": "Lỗi mạng, vui lòng thử lại sau"
   },
   "CsFormsPanel": {
+    "subsOpen": "Chưa đóng ({n})",
+    "subsClosed": "Đã đóng ({n})",
+    "selectAll": "Chọn tất cả",
+    "closeSelected": "Đóng ({n})",
+    "reopenSelected": "Mở lại ({n})",
+    "confirmClose": "Đóng {n} bản ghi?",
+    "confirmReopen": "Mở lại {n} bản ghi?",
+    "closeFailed": "Đóng thất bại",
+    "closedPrefix": "Đã đóng {time}",
+    "noOpenSubs": "Không có bản ghi chưa đóng",
+    "noClosedSubs": "Không có bản ghi đã đóng",
     "requiresPaymentLabel": "Cần thu phí (bản ghi hiển thị trạng thái thanh toán, có nút \"Đã trả\")",
     "unpaidMarkPaid": "Chưa trả · bấm để đánh dấu đã trả",
     "paidPrefix": "Đã trả {time}",
