@@ -32,7 +32,7 @@ import type { CsFormField, CsFormNotifyTarget, CsFormPricingRule } from '@/app/a
 import { formatFormSubmission, notifyFormSubmission } from '@/lib/cs/formNotify'
 import { isFormAvailableToday } from '@/lib/cs/formSchedule'
 import { resolveTodaySubmission, verifyRoomCheckedInToday } from '@/lib/cs/formSubmitGuard'
-import { sendToCustomer, HUMAN_AGENT_TAG } from '@/lib/cs/send'
+import { HUMAN_AGENT_TAG } from '@/lib/cs/send'
 import { isHandoffActive, getHumanIdleMinutes, getOpenOnsiteIssues } from '@/lib/cs/handoff'
 import { notifyUserMobile } from '@/lib/push/expo'
 import { createAdminClient } from '@/lib/supabase/admin'
@@ -802,6 +802,7 @@ const SCAM_VERDICT_FALLBACK = '感謝您特地來詢問！我們會請管家確�
 // 只有簡訊、陌生電話、其他帳號等「其他管道」才可疑。客人提到官方管道時，AI 說是詐騙一律換成這句。
 const OFFICIAL_CHANNEL_RE = /booking|繽客|agoda|官方|line|對話框|訊息框|站內|平台/i
 const OFFICIAL_CHANNEL_REPLY = '您好！Booking 等訂房平台的對話框、本民宿官方 LINE 與官方帳號傳送的訊息，都是我們民宿本人發出的，不是詐騙，請放心 😊 台灣的 Booking 訂單是由民宿直接收取訂金，請依訊息指示匯款即可。若是透過簡訊、陌生電話或其他帳號收到的匯款要求，請先不要匯款，並來這裡跟我們確認 🙏'
+const PAYMENT_QUESTION_RE = /付款|付了|先付|再付|補付|要付|匯款|轉帳|繳費|尾款|餘款|訂金|金額|多少錢|國旅補助|補助/
 const COMPENSATION_FALLBACK = '非常抱歉造成您的不便！補償方式需要由管家確認，已通知管家，管家會盡快與您聯繫說明。'
 // 管家還在處理客人先前反映的現場狀況：AI 照常回答其他問題，但這件事只能說「管家處理中」。
 // 真實案例：客人沒熱水，員工處理中閒置 1 分鐘，AI 接回自己承諾「退一半房費」。
@@ -1230,7 +1231,11 @@ async function replyToCustomer(
   const { visibleReply: aiReply, offered: discountJustOffered } = extractDiscountOffered(withoutForm)
   // AI 自己承諾退款／退房費／金額補償 → 換成安全回覆並建工單通知管家（促成工具箱正式給的折扣除外）
   // 客人在問取消／改期時，AI 照知識庫回答退款規定是正常的，不攔
-  const compensationPromised = !discountJustOffered && !/取消|退訂|改期|延期/.test(text) && COMPENSATION_PROMISE_RE.test(aiReply)
+  const compensationHit = !discountJustOffered && !/取消|退訂|改期|延期/.test(text) && COMPENSATION_PROMISE_RE.test(aiReply)
+  // 客人在問付款／尾款／補助後金額（不是客訴要補償）：AI 算出來的金額一樣不能直接給，但要回「管家核對金額」，
+  // 不是「補償方式」。真實案例：客人問「補助後是 1500 嗎？扣掉先付的 800 再付 700 嗎？」，AI 回覆被換成「補償方式需要由管家確認」。
+  const paymentQuestion = compensationHit && PAYMENT_QUESTION_RE.test(text)
+  const compensationPromised = compensationHit && !paymentQuestion
   const payeeName = aiReply.match(PAYEE_NAME_RE)?.[1]?.replace(/(沒錯|喔|唷|哦|呢|喲|唷)+$/, '')
   const payeeSources = [knowledge.paymentInfo, knowledge.knowledgeBase, ...knowledge.bookingFlows.map(f => f.paymentInfo ?? '')].join('\n')
   const payeeFabricated = !!payeeName && !payeeSources.includes(payeeName)
@@ -1238,7 +1243,11 @@ async function replyToCustomer(
   const scamVerdict = SCAM_VERDICT_RE.test(aiReply) && !/不是詐騙|並非詐騙|不是假的/.test(aiReply)
   // 客人說的是官方管道（Booking 對話框、官方 LINE…）→ 一律是正常訊息；其他管道才請管家確認
   const officialChannel = scamVerdict && OFFICIAL_CHANNEL_RE.test(text)
-  const guardedReply = compensationPromised ? COMPENSATION_FALLBACK : payeeFabricated ? PAYEE_FALLBACK
+  // 表單房號查無當天入住：直接併進這次回覆（原本另外推播一則，LINE 推播會吃每月額度）
+  const formRoomIssue = formSubmit ? await formSubmitRoomIssue(userId, knowledge.csForms, formSubmit) : null
+  const guardedReply = formRoomIssue ? `不好意思，${formRoomIssue}`
+    : paymentQuestion ? BALANCE_ESCALATION_FALLBACK
+    : compensationPromised ? COMPENSATION_FALLBACK : payeeFabricated ? PAYEE_FALLBACK
     : scamVerdict ? (officialChannel ? OFFICIAL_CHANNEL_REPLY : SCAM_VERDICT_FALLBACK) : aiReply
   const giftReply = await fillEsimGiftCodes(guardedReply, userId, knowledge.discountGifts, fromName || customerId, platform, customerId, text)
   const reply = knowledge.welcomeEsimCouponCode && giftReply
@@ -1248,7 +1257,8 @@ async function replyToCustomer(
   if (scamVerdict && !officialChannel) void createOnsiteIssueTicket(userId, platform, customerId, knowledge.industry, history, `客人詢問收到的訊息是否屬實：${text}`, knowledge.notifyWebhooks, fromName)
   if (payeeFabricated) void createOnsiteIssueTicket(userId, platform, customerId, knowledge.industry, history, `客人詢問匯款戶名：${text}`, knowledge.notifyWebhooks, fromName)
   if (compensationPromised) void createOnsiteIssueTicket(userId, platform, customerId, knowledge.industry, history, text, knowledge.notifyWebhooks, fromName)
-  if (formSubmit) void saveFormSubmissionFromChat(userId, platform, customerId, knowledge.industry, knowledge.csForms, formSubmit, fromName, knowledge.notifyWebhooks)
+  if (paymentQuestion) void createBalanceCheckTicket(userId, platform, customerId, knowledge.industry, text, knowledge.notifyWebhooks, history)
+  if (formSubmit && !formRoomIssue) void saveFormSubmissionFromChat(userId, platform, customerId, knowledge.industry, knowledge.csForms, formSubmit, fromName, knowledge.notifyWebhooks)
   // AI 整理好訂單並請客人付款（例如賞鯨行程報上總金額與匯款帳號）＝資料已齊全：立刻存表單紀錄（未付款）並通知表單指定對象，
   // 不等客人回「正確」或回報匯款——真實案例：近 90 天 4 筆賞鯨訂單只有 1 筆送到船公司群組
   else if (/總金額/.test(reply) && /匯款|預付|付款/.test(reply)) {
@@ -1795,12 +1805,22 @@ async function buildSalesContext(
       const bPromos = promosRes.data ?? []
       if (bRules.length > 0 || bPromos.length > 0) {
         offerLines.push('\n【Booking 訂房系統動態優惠（早鳥／晚鳥與促銷代碼）】')
+        // 訂房系統的定價規則：正數＝加價、負數＝折扣（見 lib/booking/pricing.ts）。週末／假日／季節／住房率是房價本身的
+        // 價差，不是優惠；只有早鳥（early_bird）與臨時訂／晚鳥（advance_booking）且為負數的才是折扣。
+        // 真實案例：「假日 +1,100」「周六 +900」原本全被寫成「折抵 $1100 元」，AI 回客人「週末優惠折抵 1,100 元，總金額 1,800 元」。
         for (const r of bRules) {
-          const adj = r.adjustment_type === 'percent' ? `享 ${10 - (r.adjustment_value / 10)} 折（折 ${r.adjustment_value}%）` : `折抵 $${r.adjustment_value} 元`
-          const cond = (r.conditions as Record<string, unknown>)?.days_before != null ? `（入住前 ${(r.conditions as Record<string, unknown>).days_before} 天以上預訂）` : ''
+          const v = Number(r.adjustment_value)
+          if (!(v < 0) || (r.rule_type !== 'early_bird' && r.rule_type !== 'advance_booking')) continue
+          const off = Math.abs(v)
+          const adj = r.adjustment_type === 'percent' ? `打 ${Math.round(100 - off) / 10} 折（減 ${off}%）` : `每晚折抵 $${off} 元`
+          const days = (r.conditions as Record<string, unknown>)?.days_before as number | undefined
+          const cond = r.rule_type === 'early_bird'
+            ? `（入住前 ${days ?? 90} 天以上預訂）`
+            : (days ? `（入住前 ${days} 天內預訂）` : '（入住當天預訂）')
           const stackNote = r.can_stack ? '【可與其他優惠/代碼疊加】' : '【單獨適用，不可疊加】'
           offerLines.push(`▸ 訂房特惠：${r.name} - ${adj} ${cond} ${stackNote}`)
         }
+        offerLines.push('（週末、假日、旺季的價格差異是房價本身，不是優惠或折抵，絕對不可以說成「週末優惠」「假日折抵」；房價以系統精算房價為準）')
         for (const p of bPromos) {
           const discount = p.type === 'percent' ? `享 ${10 - (p.value / 10)} 折` : `折抵 $${p.value} 元`
           const stackNote = p.can_stack ? '【可與其他優惠疊加】' : '【單獨適用，不可疊加】'
@@ -2087,6 +2107,22 @@ function extractFormSubmit(reply: string): { visibleReply: string; submit: Parse
 // 代表是重複送出（同一份訂單被問完兩次），靜默略過即可，不用再打擾客人；但如果是
 // 查無入住紀錄，代表可能不是當天入住的客人，AI 沒能力事先擋下（標記是回覆生成完
 // 才解析出來），只能事後主動補一則訊息請客人確認，而不是照樣通知員工出餐。
+// 回覆送出前先檢查：表單有房號欄位但當天查無入住 → 回傳原因（併進回覆請客人確認，不存紀錄、不通知員工出餐）。
+// 重複送出（當天一模一樣的內容）不算問題，交給 saveFormSubmissionFromChat 靜默略過。
+async function formSubmitRoomIssue(userId: string, forms: CsChatForm[], submit: ParsedFormSubmit): Promise<string | null> {
+  const form = forms.find(f => f.id === submit.formId)
+  if (!form) return null
+  try {
+    const supabase = getServiceClient()
+    const match = await resolveTodaySubmission(supabase, form.id, form.fields, submit.answers)
+    if (match.kind === 'duplicate') return null
+    const roomCheck = await verifyRoomCheckedInToday(supabase, userId, form.fields, submit.answers)
+    return roomCheck.ok ? null : roomCheck.reason
+  } catch {
+    return null
+  }
+}
+
 async function saveFormSubmissionFromChat(
   userId: string, platform: string, customerId: string, industry: string,
   forms: CsChatForm[], submit: ParsedFormSubmit,
@@ -2099,11 +2135,9 @@ async function saveFormSubmissionFromChat(
     const match = await resolveTodaySubmission(supabase, form.id, form.fields, submit.answers)
     if (match.kind === 'duplicate') return
 
+    // 房號查無當天入住的情況已在回覆前由 formSubmitRoomIssue 擋下並併進回覆，這裡只做保險
     const roomCheck = await verifyRoomCheckedInToday(supabase, userId, form.fields, submit.answers)
-    if (!roomCheck.ok) {
-      void sendToCustomer(userId, platform, customerId, `不好意思，${roomCheck.reason}`)
-      return
-    }
+    if (!roomCheck.ok) return
 
     const notifyTarget = form.notify_target
     const isImmediate = notifyTarget?.batchMode === 'immediate'
@@ -3138,7 +3172,8 @@ async function replyLine(
   replyToken: string,
   text: string,
   token: string,
-  sender?: { name?: string; iconUrl?: string }
+  sender?: { name?: string; iconUrl?: string },
+  pushTo?: string,
 ) {
   const { cleanText, imageUrls } = extractImageUrls(text)
   const validIconUrl = sender?.iconUrl && /^https:\/\//i.test(sender.iconUrl.trim()) ? sender.iconUrl.trim().slice(0, 1000) : undefined
@@ -3169,11 +3204,18 @@ async function replyLine(
     })
   }
   if (!messages.length) return
-  await fetch('https://api.line.me/v2/bot/message/reply', {
+  const r = await fetch('https://api.line.me/v2/bot/message/reply', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify({ replyToken, messages }),
-  })
+  }).catch(() => null)
+  if (r?.ok || !pushTo) return
+  // 免費回覆失敗（AI 處理太久、reply token 過期或已被用掉）→ 改用推播補送，文字與圖片合在同一次推播（只算 1 則額度）
+  await fetch('https://api.line.me/v2/bot/message/push', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ to: pushTo, messages }),
+  }).catch(() => null)
 }
 
 async function replyWhatsApp(to: string, text: string, phoneId: string, token: string) {
@@ -3266,7 +3308,23 @@ export async function POST(
 
     const body = JSON.parse(rawBody)
     const events = body?.events ?? []
+    // 同一批 webhook 裡同一位客人連續傳的多則文字 → 合併成一則，只由最後一則回覆一次（一次回答完整，不分開回）
+    const COMMAND_RE = /^(綁定專員|專員綁定|#專員|加入通知|解除專員|取消專員|#取消專員|解除通知)/
+    const isPlainText = (e: { type?: string; message?: { type?: string; text?: string } }) =>
+      e?.type === 'message' && e.message?.type === 'text' && !COMMAND_RE.test((e.message.text ?? '').trim())
+    for (let i = 0; i < events.length - 1; i++) {
+      const cur = events[i], next = events[i + 1]
+      const sameUser = cur?.source?.userId && cur.source.userId === next?.source?.userId
+      if (sameUser && isPlainText(cur) && isPlainText(next)) {
+        next.message.text = `${cur.message.text}\n${next.message.text}`
+        cur.__mergedIntoNext = true
+      }
+    }
     for (const event of events) {
+      if (event.__mergedIntoNext) {
+        await isDuplicateEvent('line', event.message?.id)  // 仍記錄為已處理，LINE 重送時不會單獨再回
+        continue
+      }
       // 記錄官方帳號所在的群組（行銷群組排程推播用）；失敗不影響客服
       await trackLineGroupEvent(userId, token, event).catch(() => {})
       if (event.type === 'follow' && event.source?.type === 'user' && event.source?.userId) {
@@ -3342,7 +3400,7 @@ export async function POST(
           await replyLine(replyToken, reply, token, {
             name: knowledge.aiSenderName,
             iconUrl: knowledge.aiSenderIconUrl,
-          })
+          }, customerId)
         }
         // reply token 省額度：AI 已回覆 → token 已用完，清除；AI 靜音（真人接管）→ 暫存供收件匣免費回覆
         void persistLineReplyToken(userId, platform, customerId, reply ? '' : replyToken)

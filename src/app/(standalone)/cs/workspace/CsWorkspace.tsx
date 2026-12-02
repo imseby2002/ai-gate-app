@@ -15,6 +15,7 @@ import { uploadInboxImage, formatBubbleTime } from '@/lib/cs/resize-image'
 import { HelpTip } from '@/components/cs/HelpTip'
 import { CsSupportPanel } from './CsSupportPanel'
 import { CsFormsPanel } from './CsFormsPanel'
+import { isLineQuotaError, LINE_OA_CHAT_URL } from '@/lib/cs/line-quota'
 import { CsCorrectionsPanel } from './CsCorrectionsPanel'
 import type { CsPlanFeatures } from '@/lib/cs/entitlements'
 import { MOBILE_APP_ANDROID_URL } from '@/lib/mobile-app'
@@ -5508,6 +5509,12 @@ function Unit12CustomerService({
                           <div className="text-xs text-red-600 bg-red-50 border border-red-200 px-3 py-1.5 rounded-lg flex items-center gap-1">
                             <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                             <span>{t('inboxSendFailed', { error: inboxSendError })}</span>
+                            {isLineQuotaError(inboxSendError) && (
+                              <a href={LINE_OA_CHAT_URL} target="_blank" rel="noreferrer"
+                                className="ml-auto shrink-0 px-2.5 py-1 rounded-md bg-[#06C755] text-white font-medium hover:opacity-90">
+                                {t('openLineChat')}
+                              </a>
+                            )}
                           </div>
                         )}
                         <div className="flex items-end gap-2">

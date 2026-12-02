@@ -409,6 +409,7 @@
     "factPhone": "Phone Number"
   },
   "CsInbox": {
+    "openLineChat": "Open LINE OA chat",
     "title": "Unified Inbox",
     "refresh": "Refresh",
     "sendFailed": "Failed to send",
@@ -9116,6 +9117,17 @@
     "networkError": "Network error, please try again later"
   },
   "CsFormsPanel": {
+    "subsOpen": "Open ({n})",
+    "subsClosed": "Closed ({n})",
+    "selectAll": "Select all",
+    "closeSelected": "Close ({n})",
+    "reopenSelected": "Reopen ({n})",
+    "confirmClose": "Close {n} record(s)?",
+    "confirmReopen": "Reopen {n} record(s)?",
+    "closeFailed": "Failed to close",
+    "closedPrefix": "Closed {time}",
+    "noOpenSubs": "No open records",
+    "noClosedSubs": "No closed records",
     "requiresPaymentLabel": "Requires payment (submissions show payment status and a \"Paid\" button)",
     "unpaidMarkPaid": "Unpaid · tap to mark paid",
     "paidPrefix": "Paid {time}",
@@ -9211,6 +9223,7 @@
     "notifyConnFailedAlert": "Push connection failed"
   },
   "CsWorkspace": {
+    "openLineChat": "Open LINE OA chat",
     "step": {
       "product": "Tour/Product/Room selection",
       "date_depart": "Departure date",
