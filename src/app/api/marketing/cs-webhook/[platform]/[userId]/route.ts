@@ -802,6 +802,7 @@ const SCAM_VERDICT_FALLBACK = '感謝您特地來詢問！我們會請管家確�
 // 只有簡訊、陌生電話、其他帳號等「其他管道」才可疑。客人提到官方管道時，AI 說是詐騙一律換成這句。
 const OFFICIAL_CHANNEL_RE = /booking|繽客|agoda|官方|line|對話框|訊息框|站內|平台/i
 const OFFICIAL_CHANNEL_REPLY = '您好！Booking 等訂房平台的對話框、本民宿官方 LINE 與官方帳號傳送的訊息，都是我們民宿本人發出的，不是詐騙，請放心 😊 台灣的 Booking 訂單是由民宿直接收取訂金，請依訊息指示匯款即可。若是透過簡訊、陌生電話或其他帳號收到的匯款要求，請先不要匯款，並來這裡跟我們確認 🙏'
+const PAYMENT_QUESTION_RE = /付款|付了|先付|再付|補付|要付|匯款|轉帳|繳費|尾款|餘款|訂金|金額|多少錢|國旅補助|補助/
 const COMPENSATION_FALLBACK = '非常抱歉造成您的不便！補償方式需要由管家確認，已通知管家，管家會盡快與您聯繫說明。'
 // 管家還在處理客人先前反映的現場狀況：AI 照常回答其他問題，但這件事只能說「管家處理中」。
 // 真實案例：客人沒熱水，員工處理中閒置 1 分鐘，AI 接回自己承諾「退一半房費」。
@@ -1230,7 +1231,11 @@ async function replyToCustomer(
   const { visibleReply: aiReply, offered: discountJustOffered } = extractDiscountOffered(withoutForm)
   // AI 自己承諾退款／退房費／金額補償 → 換成安全回覆並建工單通知管家（促成工具箱正式給的折扣除外）
   // 客人在問取消／改期時，AI 照知識庫回答退款規定是正常的，不攔
-  const compensationPromised = !discountJustOffered && !/取消|退訂|改期|延期/.test(text) && COMPENSATION_PROMISE_RE.test(aiReply)
+  const compensationHit = !discountJustOffered && !/取消|退訂|改期|延期/.test(text) && COMPENSATION_PROMISE_RE.test(aiReply)
+  // 客人在問付款／尾款／補助後金額（不是客訴要補償）：AI 算出來的金額一樣不能直接給，但要回「管家核對金額」，
+  // 不是「補償方式」。真實案例：客人問「補助後是 1500 嗎？扣掉先付的 800 再付 700 嗎？」，AI 回覆被換成「補償方式需要由管家確認」。
+  const paymentQuestion = compensationHit && PAYMENT_QUESTION_RE.test(text)
+  const compensationPromised = compensationHit && !paymentQuestion
   const payeeName = aiReply.match(PAYEE_NAME_RE)?.[1]?.replace(/(沒錯|喔|唷|哦|呢|喲|唷)+$/, '')
   const payeeSources = [knowledge.paymentInfo, knowledge.knowledgeBase, ...knowledge.bookingFlows.map(f => f.paymentInfo ?? '')].join('\n')
   const payeeFabricated = !!payeeName && !payeeSources.includes(payeeName)
@@ -1241,6 +1246,7 @@ async function replyToCustomer(
   // 表單房號查無當天入住：直接併進這次回覆（原本另外推播一則，LINE 推播會吃每月額度）
   const formRoomIssue = formSubmit ? await formSubmitRoomIssue(userId, knowledge.csForms, formSubmit) : null
   const guardedReply = formRoomIssue ? `不好意思，${formRoomIssue}`
+    : paymentQuestion ? BALANCE_ESCALATION_FALLBACK
     : compensationPromised ? COMPENSATION_FALLBACK : payeeFabricated ? PAYEE_FALLBACK
     : scamVerdict ? (officialChannel ? OFFICIAL_CHANNEL_REPLY : SCAM_VERDICT_FALLBACK) : aiReply
   const giftReply = await fillEsimGiftCodes(guardedReply, userId, knowledge.discountGifts, fromName || customerId, platform, customerId, text)
@@ -1251,6 +1257,7 @@ async function replyToCustomer(
   if (scamVerdict && !officialChannel) void createOnsiteIssueTicket(userId, platform, customerId, knowledge.industry, history, `客人詢問收到的訊息是否屬實：${text}`, knowledge.notifyWebhooks, fromName)
   if (payeeFabricated) void createOnsiteIssueTicket(userId, platform, customerId, knowledge.industry, history, `客人詢問匯款戶名：${text}`, knowledge.notifyWebhooks, fromName)
   if (compensationPromised) void createOnsiteIssueTicket(userId, platform, customerId, knowledge.industry, history, text, knowledge.notifyWebhooks, fromName)
+  if (paymentQuestion) void createBalanceCheckTicket(userId, platform, customerId, knowledge.industry, text, knowledge.notifyWebhooks, history)
   if (formSubmit && !formRoomIssue) void saveFormSubmissionFromChat(userId, platform, customerId, knowledge.industry, knowledge.csForms, formSubmit, fromName, knowledge.notifyWebhooks)
   // AI 整理好訂單並請客人付款（例如賞鯨行程報上總金額與匯款帳號）＝資料已齊全：立刻存表單紀錄（未付款）並通知表單指定對象，
   // 不等客人回「正確」或回報匯款——真實案例：近 90 天 4 筆賞鯨訂單只有 1 筆送到船公司群組
