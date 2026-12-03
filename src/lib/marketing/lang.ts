@@ -51,7 +51,9 @@ export function detectMessageLanguage(text: string, clientLocale?: string): stri
   }
 
   // 6. 包含英文字母（且無中文字元）→ 判定為英文（或參考裝置語系）
-  if (/[a-zA-Z]/.test(trimmed)) {
+  // 只有「字母夾數字」的代碼（身分證字號 L224788183、車牌 BUN-7650、訂單號）不算英文，改走下方依裝置語系判斷
+  const englishWords = trimmed.split(/\s+/).filter(w => /[a-zA-Z]/.test(w) && !/\d/.test(w))
+  if (englishWords.length > 0) {
     if (clientLocale) {
       const loc = clientLocale.toLowerCase()
       if (loc.startsWith('fr')) return 'Français'

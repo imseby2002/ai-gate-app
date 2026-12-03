@@ -802,7 +802,18 @@ const SCAM_VERDICT_FALLBACK = '感謝您特地來詢問！我們會請管家確�
 // 只有簡訊、陌生電話、其他帳號等「其他管道」才可疑。客人提到官方管道時，AI 說是詐騙一律換成這句。
 const OFFICIAL_CHANNEL_RE = /booking|繽客|agoda|官方|line|對話框|訊息框|站內|平台/i
 const OFFICIAL_CHANNEL_REPLY = '您好！Booking 等訂房平台的對話框、本民宿官方 LINE 與官方帳號傳送的訊息，都是我們民宿本人發出的，不是詐騙，請放心 😊 台灣的 Booking 訂單是由民宿直接收取訂金，請依訊息指示匯款即可。若是透過簡訊、陌生電話或其他帳號收到的匯款要求，請先不要匯款，並來這裡跟我們確認 🙏'
-const PAYMENT_QUESTION_RE = /付款|付了|先付|再付|補付|要付|匯款|轉帳|繳費|尾款|餘款|訂金|金額|多少錢|國旅補助|補助/
+// 寄放行李分兩種：入住前提早到 vs 退房後。真實案例：客人問「若提早到方便寄放行李嗎」，
+// 知識庫兩題都有，AI 卻回了退房後那題。依客人用詞明確告訴 AI 是哪一種。
+function luggageHint(message: string): string {
+  if (!/行李|寄放/.test(message)) return ''
+  const early = /提早|提前|早到|先到|早點到|入住前|還沒入住|check.?in\s*前|中午到|上午到/i.test(message)
+  const after = /退房後|退房之後|退房完|check.?out\s*後|離開後/i.test(message)
+  if (early && !after) return '\n\n【系統判斷】客人問的是「入住前提早抵達、先寄放行李」，請依知識庫中「早到可以寄放行李」的答案回覆，不要回答退房後寄放行李的內容。'
+  if (after && !early) return '\n\n【系統判斷】客人問的是「退房後寄放行李」，請依知識庫中「退房後可以寄放行李」的答案回覆。'
+  return ''
+}
+
+const PAYMENT_QUESTION_RE =/付款|付了|先付|再付|補付|要付|匯款|轉帳|繳費|尾款|餘款|訂金|金額|多少錢|國旅補助|補助/
 const COMPENSATION_FALLBACK = '非常抱歉造成您的不便！補償方式需要由管家確認，已通知管家，管家會盡快與您聯繫說明。'
 // 管家還在處理客人先前反映的現場狀況：AI 照常回答其他問題，但這件事只能說「管家處理中」。
 // 真實案例：客人沒熱水，員工處理中閒置 1 分鐘，AI 接回自己承諾「退一半房費」。
@@ -2526,7 +2537,14 @@ async function getAIReply(
   onsiteSection = '',
   clientLocale = '',
 ): Promise<string> {
-  const detectedLang = detectMessageLanguage(message, clientLocale || customerFacts?.clientLanguage)
+  const rawDetectedLang = detectMessageLanguage(message, clientLocale || customerFacts?.clientLanguage)
+  // 客人前面都講中文、這則只是很短的內容（身分證字號、車牌、OK…）→ 沿用中文。
+  // 真實案例：客人一直講中文，傳身分證字號「L224788183」，AI 判成英文、用英文回覆。
+  const recentUserZh = history.filter(m => m.role === 'user').slice(-4).some(m => /[一-龥]/.test(m.content))
+  const shortMessage = message.trim().split(/\s+/).filter(Boolean).length <= 3
+  const detectedLang = rawDetectedLang !== '繁體中文' && rawDetectedLang !== '简体中文' && recentUserZh && shortMessage
+    ? '繁體中文'
+    : rawDetectedLang
   const targetLanguage = (knowledge.replyLanguage && knowledge.replyLanguage !== 'auto')
     ? knowledge.replyLanguage
     : detectedLang
@@ -2609,6 +2627,8 @@ async function getAIReply(
 
     // 預約系統串接：客人問預約／時段或提供手機號碼時，附上服務、空檔、預約連結與該客人的預約紀錄
     if (userId) externalDataSection += await reserveContextForCs(userId, message).catch(() => '')
+
+    externalDataSection += luggageHint(message)
 
     // 真實案例：管家人工提示客人「輸入『帳號』二字取得付款資訊」（民宿慣用的付款觸發詞，
     // 知識庫的賞鯨付款說明也是這樣寫），但客人真的只回一個「帳號」時，這則訊息完全沒有
