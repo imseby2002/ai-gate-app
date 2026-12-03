@@ -1,28 +1,31 @@
 'use client'
 
-// 門市工作回報管理：設定固定工作（每日／每週／每月），查看員工勾選完成與照片並審核
-import { useCallback, useEffect, useState } from 'react'
+// 工作回報管理：設定員工固定工作（每日／每週／每月；全體／指定門市／指定員工），查看完成狀況與照片並審核。
+// 傳入 store＝門市排班頁（只管該門市的工作）；不傳＝人事頁（全部）
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Loader2, Plus, Pencil, Trash2, CheckCircle2, Circle, ChevronLeft, ChevronRight, X } from 'lucide-react'
 import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { addDays } from '@/lib/shift/time'
-import type { Frequency, WorkTask } from '@/lib/shift/work-tasks'
+import type { Frequency, Scope, TaskEmployee, WorkTask } from '@/lib/shift/work-tasks'
 
-interface ReportItem {
-  task: WorkTask; period_start: string; due: string
-  submission: null | {
-    id: string; employee_name: string; note: string; status: 'submitted' | 'approved' | 'rejected'
-    review_note: string; created_at: string; photo_urls: string[]
-  }
+interface Submission {
+  id: string; employee_id: string; employee_name: string; note: string; status: 'submitted' | 'approved' | 'rejected'
+  review_note: string; created_at: string; photo_urls: string[]
 }
+interface ReportItem { task: WorkTask; period_start: string; due: string; assignees: TaskEmployee[]; submissions: Submission[] }
 
 const vnToday = () => new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10)
 const inputCls = 'h-9 px-2 rounded-md border text-sm bg-white dark:bg-gray-900'
-const EMPTY = { title: '', description: '', frequency: 'daily' as Frequency, weekday: 1, month_day: 31, require_photo: true, min_photos: 1, sort: 0, active: true }
+const EMPTY = {
+  scope: 'all' as Scope, store: '', employee_ids: [] as string[], shared: false,
+  title: '', description: '', frequency: 'daily' as Frequency, weekday: 1, month_day: 31, require_photo: true, min_photos: 1, sort: 0, active: true,
+}
 type Draft = typeof EMPTY & { id?: string }
+const STATUS_CLS = { approved: 'bg-emerald-100 text-emerald-700', rejected: 'bg-rose-100 text-rose-700', submitted: 'bg-sky-100 text-sky-700' }
 
-export function WorkTasksAdmin({ store }: { store: string }) {
+export function WorkTasksAdmin({ store }: { store?: string }) {
   const t = useTranslations('WorkTasks')
   const [view, setView] = useState<'report' | 'setup'>('report')
   return (
@@ -46,34 +49,43 @@ function useLabels() {
     task.frequency === 'weekly' ? t('freqWeeklyOn', { day: wd[task.weekday ?? 0] })
       : task.frequency === 'monthly' ? (task.month_day && task.month_day < 29 ? t('freqMonthlyOn', { day: task.month_day }) : t('freqMonthlyEnd'))
         : t('freqDaily')
-  return { t, wd, freq }
+  const scope = (task: Pick<WorkTask, 'scope' | 'store' | 'employee_ids'>) =>
+    task.scope === 'store' ? t('scopeStoreOf', { store: task.store ?? '' })
+      : task.scope === 'employees' ? t('scopeEmployeesOf', { n: task.employee_ids.length })
+        : t('scopeAll')
+  return { t, wd, freq, scope }
 }
 
-function Reports({ store }: { store: string }) {
-  const { t, freq } = useLabels()
+function Reports({ store }: { store?: string }) {
+  const { t, freq, scope } = useLabels()
   const [date, setDate] = useState(vnToday())
   const [items, setItems] = useState<ReportItem[] | null>(null)
-  const [photo, setPhoto] = useState<string | null>(null)
+  const [open, setOpen] = useState<Submission | null>(null)
   const load = useCallback(async () => {
-    const r = await fetch(`/api/shift/tasks/reports?store=${encodeURIComponent(store)}&date=${date}`)
+    const q = new URLSearchParams({ date })
+    if (store) q.set('store', store)
+    const r = await fetch(`/api/work-tasks/reports?${q}`)
     const d = r.ok ? await r.json() : { items: [] }
     setItems(d.items ?? [])
   }, [store, date])
   useEffect(() => { load() }, [load])
 
-  async function review(id: string, status: 'approved' | 'rejected' | 'submitted') {
+  async function review(s: Submission, status: 'approved' | 'rejected' | 'submitted') {
     let review_note = ''
     if (status === 'rejected') {
       const n = prompt(t('rejectReason'))
       if (n === null) return
       review_note = n
     }
-    const r = await fetch('/api/shift/tasks/reports', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, status, review_note }) })
+    const r = await fetch('/api/work-tasks/reports', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: s.id, status, review_note }) })
     if (!r.ok) { alert((await r.json().catch(() => ({}))).error ?? t('failed')); return }
-    load()
+    setOpen(null); load()
   }
 
-  const done = items?.filter(i => i.submission && i.submission.status !== 'rejected').length ?? 0
+  const valid = (i: ReportItem) => i.submissions.filter(s => s.status !== 'rejected')
+  const isDone = (i: ReportItem) => i.task.shared ? valid(i).length > 0 : i.assignees.length > 0 && i.assignees.every(a => valid(i).some(s => s.employee_id === a.id))
+  const done = items?.filter(isDone).length ?? 0
+
   return (
     <Card className="p-4 space-y-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -88,71 +100,88 @@ function Reports({ store }: { store: string }) {
           : (
             <div className="divide-y">
               {items.map(i => {
-                const s = i.submission
-                const ok = !!s && s.status !== 'rejected'
+                const ok = isDone(i)
+                const v = valid(i)
                 return (
                   <div key={i.task.id} className="py-3 flex gap-3">
                     {ok ? <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0 mt-0.5" /> : <Circle className={`h-5 w-5 shrink-0 mt-0.5 ${i.due < vnToday() ? 'text-rose-400' : 'text-gray-300'}`} />}
                     <div className="min-w-0 flex-1 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-x-2">
                         <span className="font-medium">{i.task.title}</span>
-                        <span className="text-xs text-gray-500">{freq(i.task)}{i.task.frequency !== 'daily' ? ` · ${t('due')} ${i.due.slice(5)}` : ''}</span>
-                        {s && <span className={`text-[11px] px-2 py-0.5 rounded-full ${s.status === 'approved' ? 'bg-emerald-100 text-emerald-700' : s.status === 'rejected' ? 'bg-rose-100 text-rose-700' : 'bg-sky-100 text-sky-700'}`}>{t(`st_${s.status}`)}</span>}
+                        <span className="text-xs text-gray-500">
+                          {freq(i.task)}{i.task.frequency !== 'daily' ? ` · ${t('due')} ${i.due.slice(5)}` : ''} · {scope(i.task)}{i.task.shared ? ` · ${t('sharedShort')}` : ''}
+                        </span>
+                        {!i.task.shared && <span className="text-xs font-semibold">{v.length}/{i.assignees.length}</span>}
                       </div>
-                      {s ? (
-                        <>
-                          <div className="text-xs text-gray-500">{s.employee_name} · {new Date(s.created_at).toLocaleString()}</div>
-                          {s.note && <p className="text-sm whitespace-pre-wrap">{s.note}</p>}
-                          {s.review_note && <p className="text-xs text-rose-600">{t('reviewNote')}: {s.review_note}</p>}
-                          {s.photo_urls.length > 0 && (
-                            <div className="flex flex-wrap gap-2">
-                              {s.photo_urls.filter(Boolean).map(u => (
-                                <button key={u} onClick={() => setPhoto(u)}><img src={u} alt="" className="h-20 w-20 object-cover rounded-md border" /></button>
-                              ))}
-                            </div>
-                          )}
-                          <div className="flex gap-2">
-                            {s.status !== 'approved' && <Button size="sm" variant="outline" onClick={() => review(s.id, 'approved')}>{t('approve')}</Button>}
-                            {s.status !== 'rejected' && <Button size="sm" variant="outline" className="text-rose-600" onClick={() => review(s.id, 'rejected')}>{t('reject')}</Button>}
-                            {s.status !== 'submitted' && <Button size="sm" variant="ghost" onClick={() => review(s.id, 'submitted')}>{t('resetReview')}</Button>}
-                          </div>
-                        </>
-                      ) : <div className="text-xs text-gray-400">{t('notDone')}</div>}
+                      <div className="flex flex-wrap gap-1.5">
+                        {i.submissions.map(s => (
+                          <button key={s.id} onClick={() => setOpen(s)} className={`text-xs px-2 py-1 rounded-full ${STATUS_CLS[s.status]}`}>
+                            {s.employee_name} · {t(`st_${s.status}`)}{s.photo_urls.length ? ` · 📷${s.photo_urls.length}` : ''}
+                          </button>
+                        ))}
+                        {!(i.task.shared && v.length) && i.assignees.filter(a => !i.submissions.some(s => s.employee_id === a.id)).map(a => (
+                          <span key={a.id} className="text-xs px-2 py-1 rounded-full bg-gray-100 text-gray-500">{a.name}</span>
+                        ))}
+                      </div>
                     </div>
                   </div>
                 )
               })}
             </div>
           )}
-      {photo && (
-        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4" onClick={() => setPhoto(null)}>
-          <img src={photo} alt="" className="max-h-full max-w-full rounded-lg" />
-          <button className="absolute top-4 right-4 text-white"><X className="h-6 w-6" /></button>
+      {open && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setOpen(null)}>
+          <div className="bg-white dark:bg-gray-900 rounded-xl max-w-2xl w-full max-h-full overflow-auto p-4 space-y-3" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center gap-2">
+              <span className="font-semibold">{open.employee_name}</span>
+              <span className={`text-[11px] px-2 py-0.5 rounded-full ${STATUS_CLS[open.status]}`}>{t(`st_${open.status}`)}</span>
+              <span className="text-xs text-gray-500">{new Date(open.created_at).toLocaleString()}</span>
+              <button onClick={() => setOpen(null)} className="ml-auto p-1 text-gray-500"><X className="h-5 w-5" /></button>
+            </div>
+            {open.note && <p className="text-sm whitespace-pre-wrap">{open.note}</p>}
+            {open.review_note && <p className="text-xs text-rose-600">{t('reviewNote')}: {open.review_note}</p>}
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              {open.photo_urls.filter(Boolean).map(u => (
+                <a key={u} href={u} target="_blank" rel="noreferrer"><img src={u} alt="" className="w-full aspect-square object-cover rounded-md border" /></a>
+              ))}
+            </div>
+            <div className="flex gap-2">
+              {open.status !== 'approved' && <Button size="sm" onClick={() => review(open, 'approved')}>{t('approve')}</Button>}
+              {open.status !== 'rejected' && <Button size="sm" variant="outline" className="text-rose-600" onClick={() => review(open, 'rejected')}>{t('reject')}</Button>}
+              {open.status !== 'submitted' && <Button size="sm" variant="ghost" onClick={() => review(open, 'submitted')}>{t('resetReview')}</Button>}
+            </div>
+          </div>
         </div>
       )}
     </Card>
   )
 }
 
-function Setup({ store }: { store: string }) {
-  const { t, wd, freq } = useLabels()
-  const [tasks, setTasks] = useState<WorkTask[] | null>(null)
+function Setup({ store }: { store?: string }) {
+  const { t, wd, freq, scope } = useLabels()
+  const [data, setData] = useState<{ tasks: WorkTask[]; employees: TaskEmployee[]; stores: string[]; full: boolean } | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
+  const [search, setSearch] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const load = useCallback(async () => {
-    const r = await fetch(`/api/shift/tasks?store=${encodeURIComponent(store)}`)
-    setTasks(r.ok ? (await r.json()).tasks ?? [] : [])
+    const r = await fetch(`/api/work-tasks${store ? `?store=${encodeURIComponent(store)}` : ''}`)
+    setData(r.ok ? await r.json() : { tasks: [], employees: [], stores: [], full: false })
   }, [store])
   useEffect(() => { load() }, [load])
 
+  const employees = useMemo(() => (data?.employees ?? []).filter(e => !store || e.store === store), [data, store])
+  const filtered = employees.filter(e => !search || `${e.name} ${e.store}`.toLowerCase().includes(search.toLowerCase()))
+  // 門市頁或無人事權限：只能建「指定門市」
+  const storeOnly = !!store || data?.full === false
+
   async function save() {
-    if (!draft?.title.trim()) { setErr(t('titleRequired')); return }
+    if (!draft) return
+    if (!draft.title.trim()) { setErr(t('titleRequired')); return }
+    if (draft.scope === 'store' && !draft.store) { setErr(t('storeRequired')); return }
+    if (draft.scope === 'employees' && !draft.employee_ids.length) { setErr(t('employeesRequired')); return }
     setBusy(true); setErr('')
-    const r = await fetch('/api/shift/tasks', {
-      method: draft.id ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...draft, store }),
-    })
+    const r = await fetch('/api/work-tasks', { method: draft.id ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(draft) })
     const d = await r.json().catch(() => ({}))
     setBusy(false)
     if (!r.ok) { setErr(d.error ?? t('failed')); return }
@@ -161,22 +190,30 @@ function Setup({ store }: { store: string }) {
 
   async function remove(task: WorkTask) {
     if (!confirm(t('confirmDelete', { title: task.title }))) return
-    const r = await fetch('/api/shift/tasks', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: task.id }) })
+    const r = await fetch('/api/work-tasks', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: task.id }) })
     if (!r.ok) { alert(t('failed')); return }
     load()
   }
 
+  const newDraft = (): Draft => ({
+    ...EMPTY, sort: (data?.tasks.length ?? 0) * 10,
+    ...(storeOnly ? { scope: 'store' as Scope, store: store ?? data?.stores[0] ?? '' } : {}),
+  })
   const edit = (task: WorkTask) => setDraft({
-    id: task.id, title: task.title, description: task.description, frequency: task.frequency,
+    id: task.id, scope: task.scope, store: task.store ?? '', employee_ids: task.employee_ids ?? [], shared: task.shared,
+    title: task.title, description: task.description, frequency: task.frequency,
     weekday: task.weekday ?? 1, month_day: task.month_day ?? 31, require_photo: task.require_photo,
     min_photos: Math.max(1, task.min_photos), sort: task.sort, active: task.active,
+  })
+  const toggleEmp = (id: string) => draft && setDraft({
+    ...draft, employee_ids: draft.employee_ids.includes(id) ? draft.employee_ids.filter(x => x !== id) : [...draft.employee_ids, id],
   })
 
   return (
     <Card className="p-4 space-y-3">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-3">
         <p className="text-sm text-gray-500">{t('setupHint')}</p>
-        {!draft && <Button size="sm" className="gap-1" onClick={() => setDraft({ ...EMPTY, sort: (tasks?.length ?? 0) * 10 })}><Plus className="h-4 w-4" />{t('add')}</Button>}
+        {!draft && data && <Button size="sm" className="gap-1 shrink-0" onClick={() => setDraft(newDraft())}><Plus className="h-4 w-4" />{t('add')}</Button>}
       </div>
 
       {draft && (
@@ -189,6 +226,46 @@ function Setup({ store }: { store: string }) {
             <span className="text-xs text-gray-500">{t('description')}</span>
             <textarea value={draft.description} onChange={e => setDraft({ ...draft, description: e.target.value })} rows={2} className="w-full px-2 py-1.5 rounded-md border text-sm bg-white dark:bg-gray-900" />
           </label>
+
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="space-y-1">
+              <span className="block text-xs text-gray-500">{t('scope')}</span>
+              <select value={draft.scope} disabled={storeOnly} onChange={e => setDraft({ ...draft, scope: e.target.value as Scope })} className={inputCls}>
+                <option value="all">{t('scopeAll')}</option>
+                <option value="store">{t('scopeStore')}</option>
+                <option value="employees">{t('scopeEmployees')}</option>
+              </select>
+            </label>
+            {draft.scope === 'store' && (
+              <label className="space-y-1">
+                <span className="block text-xs text-gray-500">{t('store')}</span>
+                <select value={draft.store} disabled={!!store} onChange={e => setDraft({ ...draft, store: e.target.value })} className={inputCls}>
+                  <option value="">—</option>
+                  {[...new Set([...(data?.stores ?? []), ...(draft.store ? [draft.store] : [])])].map(s => <option key={s} value={s}>{s}</option>)}
+                </select>
+              </label>
+            )}
+            <label className="flex items-center gap-1.5 text-sm h-9">
+              <input type="checkbox" checked={draft.shared} onChange={e => setDraft({ ...draft, shared: e.target.checked })} />{t('shared')}
+            </label>
+          </div>
+          {draft.scope === 'employees' && (
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-gray-500">{t('pickEmployees', { n: draft.employee_ids.length })}</span>
+                <input value={search} onChange={e => setSearch(e.target.value)} placeholder={t('search')} className={`${inputCls} h-8 ml-auto w-40`} />
+              </div>
+              <div className="max-h-48 overflow-auto rounded-md border bg-white dark:bg-gray-900 p-2 grid grid-cols-2 sm:grid-cols-3 gap-1">
+                {filtered.map(e => (
+                  <label key={e.id} className="flex items-center gap-1.5 text-sm truncate">
+                    <input type="checkbox" checked={draft.employee_ids.includes(e.id)} onChange={() => toggleEmp(e.id)} />
+                    <span className="truncate">{e.name}{e.store && <span className="text-xs text-gray-400"> · {e.store}</span>}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-end gap-3">
             <label className="space-y-1">
               <span className="block text-xs text-gray-500">{t('frequency')}</span>
@@ -242,15 +319,17 @@ function Setup({ store }: { store: string }) {
         </div>
       )}
 
-      {!tasks ? <Loader2 className="h-5 w-5 animate-spin text-gray-400" />
-        : tasks.length === 0 ? <p className="text-sm text-gray-500 py-6 text-center">{t('noTasks')}</p>
+      {!data ? <Loader2 className="h-5 w-5 animate-spin text-gray-400" />
+        : data.tasks.length === 0 ? <p className="text-sm text-gray-500 py-6 text-center">{t('noTasks')}</p>
           : (
             <div className="divide-y">
-              {tasks.map(task => (
+              {data.tasks.map(task => (
                 <div key={task.id} className={`py-2.5 flex items-center gap-3 ${task.active ? '' : 'opacity-50'}`}>
                   <div className="min-w-0 flex-1">
                     <div className="font-medium">{task.title}{!task.active && <span className="ml-2 text-xs text-gray-500">({t('inactive')})</span>}</div>
-                    <div className="text-xs text-gray-500">{freq(task)}{task.require_photo ? ` · 📷 ≥${task.min_photos}` : ''}</div>
+                    <div className="text-xs text-gray-500">
+                      {freq(task)} · {scope(task)}{task.shared ? ` · ${t('sharedShort')}` : ''}{task.require_photo ? ` · 📷 ≥${task.min_photos}` : ''}
+                    </div>
                   </div>
                   <button onClick={() => edit(task)} className="p-1.5 text-gray-500 hover:text-gray-800"><Pencil className="h-4 w-4" /></button>
                   <button onClick={() => remove(task)} className="p-1.5 text-gray-400 hover:text-rose-600"><Trash2 className="h-4 w-4" /></button>

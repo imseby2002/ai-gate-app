@@ -1,14 +1,16 @@
 'use client'
 
-// 員工專區「工作回報」：門市每日／每週／每月固定工作，勾選完成並拍照提交
+// 員工專區「工作回報」：指派給自己的每日／每週／每月固定工作，勾選完成並拍照提交
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Loader2, CheckCircle2, Circle, Camera, X, Undo2, AlertTriangle } from 'lucide-react'
 import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { MAX_PHOTOS, type WorkTask } from '@/lib/shift/work-tasks'
 
+type PortalTask = Pick<WorkTask, 'id' | 'title' | 'description' | 'frequency' | 'shared' | 'require_photo' | 'min_photos'>
+
 interface Item {
-  task: WorkTask
+  task: PortalTask
   period_start: string
   due: string
   submission: null | {
@@ -40,18 +42,17 @@ async function compress(file: File): Promise<Blob> {
 }
 
 export function WorkTasksCard({ api, onCount }: { api: string; onCount?: (n: number) => void }) {
-  const [data, setData] = useState<{ store: string; today: string; items: Item[] } | null>(null)
+  const [data, setData] = useState<{ today: string; items: Item[] } | null>(null)
   const [open, setOpen] = useState<string | null>(null)
   const load = useCallback(async () => {
     const r = await fetch(`${api}/tasks`)
-    const d = r.ok ? await r.json() : { store: '', today: '', items: [] }
+    const d = r.ok ? await r.json() : { today: '', items: [] }
     setData(d)
     onCount?.((d.items as Item[]).filter(i => !i.submission || i.submission.status === 'rejected').length)
   }, [api, onCount])
   useEffect(() => { load() }, [load])
 
   if (!data) return <Card className="p-5"><Loader2 className="h-5 w-5 animate-spin text-slate-400" /></Card>
-  if (!data.store) return <Card className="p-5"><p className="text-sm text-amber-700">Chưa có cửa hàng, vui lòng liên hệ nhân sự. / 尚未設定門市，請聯絡人事。</p></Card>
   if (data.items.length === 0) return <Card className="p-5"><p className="text-sm text-slate-500">Chưa có công việc cố định. / 目前沒有固定工作項目。</p></Card>
 
   const done = data.items.filter(i => i.submission && i.submission.status !== 'rejected').length
@@ -61,7 +62,7 @@ export function WorkTasksCard({ api, onCount }: { api: string; onCount?: (n: num
     <div className="space-y-4">
       <Card className="p-4 flex items-center justify-between">
         <div>
-          <div className="text-xs text-slate-500">{data.store} · {ddmm(data.today)}</div>
+          <div className="text-xs text-slate-500">{ddmm(data.today)}</div>
           <div className="font-semibold">Báo cáo công việc / 工作回報</div>
         </div>
         <div className="text-right">
@@ -144,6 +145,7 @@ function TaskRow({ api, item, today, open, onToggle, onDone }: {
           <div className="text-xs text-slate-500 flex flex-wrap gap-x-2">
             {task.frequency !== 'daily' && <span className={overdue ? 'text-rose-600 font-medium' : ''}>Hạn / 期限 {ddmm(item.due)}</span>}
             {need > 0 && <span>📷 ≥{need}</span>}
+            {task.shared && <span>Một người làm là đủ / 一人完成即可</span>}
             {s && <span>{s.employee_name}</span>}
           </div>
         </div>

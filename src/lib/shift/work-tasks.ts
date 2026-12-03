@@ -1,16 +1,22 @@
-// 工作回報：週期計算（每日／每週／每月）與共用型別
+// 工作回報：週期計算（每日／每週／每月）、指派對象判斷與共用型別
 import { addDays, weekdayOf } from '@/lib/shift/time'
 
 export const WORK_PHOTO_BUCKET = 'work-report-photos'
 export const MAX_PHOTOS = 5
 export const MAX_PHOTO_SIZE = 10 * 1024 * 1024
+export const TASK_COLS = 'id, scope, store, employee_ids, shared, title, description, frequency, weekday, month_day, require_photo, min_photos, sort, active'
 
 export type Frequency = 'daily' | 'weekly' | 'monthly'
+export type Scope = 'all' | 'store' | 'employees'
 export const FREQUENCIES: Frequency[] = ['daily', 'weekly', 'monthly']
+const SCOPES: Scope[] = ['all', 'store', 'employees']
 
 export interface WorkTask {
   id: string
-  store: string
+  scope: Scope
+  store: string | null
+  employee_ids: string[]
+  shared: boolean
   title: string
   description: string
   frequency: Frequency
@@ -22,18 +28,7 @@ export interface WorkTask {
   active: boolean
 }
 
-export interface WorkSubmission {
-  id: string
-  task_id: string
-  period_start: string
-  employee_id: string | null
-  employee_name: string
-  note: string
-  photos: string[]
-  status: 'submitted' | 'approved' | 'rejected'
-  review_note: string
-  created_at: string
-}
+export interface TaskEmployee { id: string; name: string; store: string }
 
 const daysInMonth = (date: string) => {
   const [y, m] = date.split('-').map(Number)
@@ -58,20 +53,35 @@ export function periodDue(task: Pick<WorkTask, 'frequency' | 'weekday' | 'month_
   return start
 }
 
-export const WEEKDAY_LABEL = ['CN / 日', 'T2 / 一', 'T3 / 二', 'T4 / 三', 'T5 / 四', 'T6 / 五', 'T7 / 六']
+/** 員工所屬門市：store 空白時以第一個管理門市為準 */
+export const empStore = (e: { store?: string | null; managed_stores?: unknown }) =>
+  String(e.store ?? '').trim() || (Array.isArray(e.managed_stores) && e.managed_stores.length ? String(e.managed_stores[0]) : '')
+
+/** 此工作是否指派給該員工 */
+export function assignedTo(task: Pick<WorkTask, 'scope' | 'store' | 'employee_ids'>, emp: TaskEmployee): boolean {
+  if (task.scope === 'store') return !!task.store && task.store === emp.store
+  if (task.scope === 'employees') return (task.employee_ids ?? []).includes(emp.id)
+  return true
+}
 
 export function cleanTask(b: Record<string, unknown>) {
   const frequency: Frequency = FREQUENCIES.includes(b.frequency as Frequency) ? b.frequency as Frequency : 'daily'
+  const scope: Scope = SCOPES.includes(b.scope as Scope) ? b.scope as Scope : 'all'
   const wd = Number(b.weekday)
   const md = Number(b.month_day)
   const min = Math.max(0, Math.min(MAX_PHOTOS, Math.floor(Number(b.min_photos ?? 1)) || 0))
   const require_photo = b.require_photo !== false
+  const ids = Array.isArray(b.employee_ids) ? [...new Set(b.employee_ids.map(String).filter(s => /^[0-9a-f-]{36}$/i.test(s)))] : []
   return {
+    scope,
+    store: scope === 'store' ? String(b.store ?? '').trim() || null : null,
+    employee_ids: scope === 'employees' ? ids : [],
+    shared: b.shared === true,
     title: String(b.title ?? '').trim().slice(0, 200),
     description: String(b.description ?? '').trim().slice(0, 2000),
     frequency,
-    weekday: frequency === 'weekly' && Number.isInteger(wd) && wd >= 0 && wd <= 6 ? wd : frequency === 'weekly' ? 0 : null,
-    month_day: frequency === 'monthly' && Number.isInteger(md) && md >= 1 && md <= 31 ? md : frequency === 'monthly' ? 31 : null,
+    weekday: frequency === 'weekly' ? (Number.isInteger(wd) && wd >= 0 && wd <= 6 ? wd : 1) : null,
+    month_day: frequency === 'monthly' ? (Number.isInteger(md) && md >= 1 && md <= 31 ? md : 31) : null,
     require_photo,
     min_photos: require_photo ? Math.max(1, min) : 0,
     sort: Number.isFinite(Number(b.sort)) ? Math.floor(Number(b.sort)) : 0,

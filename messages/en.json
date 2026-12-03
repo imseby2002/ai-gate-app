@@ -8119,7 +8119,8 @@
     "timezoneLabel": "Time zone",
     "timezoneHint": "Clock-in, late/early and work dates use this time zone",
     "punchUrlHintPortal": "(sign in with clock-in number or ERP account)",
-    "punchUrlHintLogin": "(sign in with an ERP account linked to the employee)"
+    "punchUrlHintLogin": "(sign in with an ERP account linked to the employee)",
+    "tabWorkTasks": "Work reports"
   },
   "FinancePage": {
     "accountBalancesTitle": "Balance by account",
@@ -14028,7 +14029,7 @@
     "st_approved": "Approved",
     "st_rejected": "Rejected",
     "failed": "Action failed",
-    "setupHint": "Staff tick tasks done and submit photos in the \"Work reports\" tab of the employee portal. Each task needs one completion per period.",
+    "setupHint": "Staff tick tasks done and submit photos in the \"Work reports\" tab of the employee portal. By default every assignee completes it; tick \"One person is enough\" to count it done when anyone finishes.",
     "add": "Add task",
     "title": "Task name",
     "titlePh": "e.g. Clean the bar at opening",
@@ -14058,6 +14059,19 @@
     "wd3": "Wed",
     "wd4": "Thu",
     "wd5": "Fri",
-    "wd6": "Sat"
+    "wd6": "Sat",
+    "scope": "Assign to",
+    "scopeAll": "All staff",
+    "scopeStore": "Store",
+    "scopeEmployees": "Selected staff",
+    "scopeStoreOf": "Store {store}",
+    "scopeEmployeesOf": "{n} staff",
+    "store": "Store",
+    "shared": "One person is enough",
+    "sharedShort": "One person is enough",
+    "pickEmployees": "Select staff ({n} selected)",
+    "search": "Search",
+    "storeRequired": "Please choose a store",
+    "employeesRequired": "Please select at least one staff member"
   }
 }

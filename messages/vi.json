@@ -8119,7 +8119,8 @@
     "timezoneLabel": "Múi giờ",
     "timezoneHint": "Chấm công, đi muộn/về sớm tính theo múi giờ này",
     "punchUrlHintPortal": "(đăng nhập bằng mã chấm công hoặc tài khoản ERP)",
-    "punchUrlHintLogin": "(đăng nhập tài khoản ERP đã liên kết nhân viên)"
+    "punchUrlHintLogin": "(đăng nhập tài khoản ERP đã liên kết nhân viên)",
+    "tabWorkTasks": "Báo cáo công việc"
   },
   "FinancePage": {
     "accountBalancesTitle": "Số dư theo tài khoản",
@@ -14028,7 +14029,7 @@
     "st_approved": "Đã duyệt",
     "st_rejected": "Bị trả lại",
     "failed": "Thao tác thất bại",
-    "setupHint": "Nhân viên đánh dấu hoàn thành và chụp ảnh trong tab \"Công việc\" của cổng nhân viên. Mỗi công việc chỉ cần một người hoàn thành mỗi kỳ.",
+    "setupHint": "Nhân viên đánh dấu hoàn thành và chụp ảnh trong tab \"Công việc\" của cổng nhân viên. Mặc định mỗi người được giao đều phải làm; chọn \"Một người làm là đủ\" thì chỉ cần một người hoàn thành.",
     "add": "Thêm công việc",
     "title": "Tên công việc",
     "titlePh": "VD: Vệ sinh quầy bar khi mở cửa",
@@ -14058,6 +14059,19 @@
     "wd3": "T4",
     "wd4": "T5",
     "wd5": "T6",
-    "wd6": "T7"
+    "wd6": "T7",
+    "scope": "Giao cho",
+    "scopeAll": "Toàn bộ nhân viên",
+    "scopeStore": "Cửa hàng",
+    "scopeEmployees": "Nhân viên chỉ định",
+    "scopeStoreOf": "Cửa hàng {store}",
+    "scopeEmployeesOf": "{n} nhân viên",
+    "store": "Cửa hàng",
+    "shared": "Một người làm là đủ",
+    "sharedShort": "Một người làm là đủ",
+    "pickEmployees": "Chọn nhân viên (đã chọn {n})",
+    "search": "Tìm",
+    "storeRequired": "Vui lòng chọn cửa hàng",
+    "employeesRequired": "Vui lòng chọn ít nhất một nhân viên"
   }
 }
