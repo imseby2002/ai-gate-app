@@ -4,7 +4,7 @@ import { ChannelAccountPicker } from '@/components/channels/ChannelAccountPicker
 import { useState, useEffect, useCallback, useRef, useContext, createContext, ReactNode, type ChangeEvent } from 'react'
 import Link from 'next/link'
 import { useTranslations, useLocale } from 'next-intl'
-import { Users, DollarSign, Calendar, Plus, Pencil, Trash2, Check, X, ChevronDown, ChevronUp, Loader2, AlertCircle, Building2, Phone, Mail, Briefcase, CreditCard, Zap, Wallet, Upload, Shield, Clock, Download, UserPlus, ArrowRight, ClipboardCheck, Store, Video, FileSpreadsheet, HeartHandshake, Send, FileText, KeyRound, Copy, Link2, UserCheck, BookOpen, Wand2, MapPinned } from 'lucide-react'
+import { Users, DollarSign, Calendar, Plus, Pencil, Trash2, Check, X, ChevronDown, ChevronUp, Loader2, AlertCircle, Building2, Phone, Mail, Briefcase, CreditCard, Zap, Wallet, Upload, Shield, Clock, Download, UserPlus, ArrowRight, ClipboardCheck, Store, Video, FileSpreadsheet, HeartHandshake, Send, FileText, KeyRound, Copy, Link2, UserCheck, BookOpen, Wand2, MapPinned, ListChecks } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -16,11 +16,12 @@ import { ContractsTab } from '@/components/hr/ContractsTab'
 import { PersonDetail } from '@/components/hr/PersonDetail'
 import { UnionTab } from '@/components/hr/UnionTab'
 import { EvaluationTab } from '@/components/hr/EvaluationTab'
+import { WorkTasksAdmin } from '@/components/shift/WorkTasksAdmin'
 import { getLocalizedUnitAreas } from '@/lib/org-units'
 import { portalMessage, portalUrl, zaloUrl } from '@/lib/hr/portal-link'
 
 // ─── Types ───────────────────────────────────────────────────────
-type Tab = 'recruitment' | 'attendance' | 'payroll' | 'evaluation' | 'contracts' | 'insurance' | 'union' | 'employees' | 'leave'
+type Tab = 'recruitment' | 'attendance' | 'workTasks' | 'payroll' | 'evaluation' | 'contracts' | 'insurance' | 'union' | 'employees' | 'leave'
 
 interface Employee {
   id: string
@@ -2574,6 +2575,7 @@ export default function HRPage() {
   const ALL_TABS: { id: Tab; label: string; icon: ReactNode }[] = [
     { id: 'recruitment', label: t('tabRecruitment'), icon: <UserPlus className="h-4 w-4" /> },
     { id: 'attendance',  label: t('tabAttendance'), icon: <Clock className="h-4 w-4" /> },
+    { id: 'workTasks',   label: t('tabWorkTasks'), icon: <ListChecks className="h-4 w-4" /> },
     { id: 'payroll',     label: t('tabPayroll'), icon: <DollarSign className="h-4 w-4" /> },
     { id: 'evaluation',  label: t('tabEvaluation'), icon: <ClipboardCheck className="h-4 w-4" /> },
     { id: 'contracts',   label: t('tabContracts'), icon: <FileText className="h-4 w-4" /> },
@@ -2583,7 +2585,7 @@ export default function HRPage() {
     { id: 'leave',       label: t('tabLeave'), icon: <Calendar className="h-4 w-4" /> },
   ]
   const TAB_AREA: Record<Tab, string> = {
-    recruitment: 'recruit', attendance: 'staff', evaluation: 'staff', contracts: 'staff', employees: 'staff', leave: 'staff',
+    recruitment: 'recruit', attendance: 'staff', workTasks: 'staff', evaluation: 'staff', contracts: 'staff', employees: 'staff', leave: 'staff',
     payroll: 'payroll', insurance: 'payroll', union: 'union',
   }
   const TABS = hrAreas ? ALL_TABS.filter(tb => hrAreas.includes(TAB_AREA[tb.id])) : ALL_TABS
@@ -2669,6 +2671,7 @@ export default function HRPage() {
       <Card className="p-5">
         {activeTab === 'recruitment' && <RecruitmentTab onHired={loadEmployees} />}
         {activeTab === 'attendance' && <AttendanceTab portalBase={portalBase} />}
+        {activeTab === 'workTasks' && <WorkTasksAdmin />}
         {activeTab === 'payroll'   && <PayrollTab employees={employees} loading={empLoading} onRefresh={loadEmployees} />}
         {activeTab === 'evaluation' && <EvaluationTab employees={employees} loading={empLoading} canEditTiers />}
         {activeTab === 'contracts' && <ContractsTab employees={employees} />}

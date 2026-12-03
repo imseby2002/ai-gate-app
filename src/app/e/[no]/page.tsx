@@ -3,13 +3,14 @@
 // 員工專區：<公司子網域>/e/<打卡編號>。首次以生日（DDMMYYYY）登入並設定自己的密碼，之後用密碼登入。
 import { useCallback, useEffect, useRef, useState, use } from 'react'
 import Link from 'next/link'
-import { Loader2, LogOut, KeyRound, FileText, CheckCircle2, CalendarDays, Upload, Paperclip, Trash2, Clock, UserRound, Lock, Menu, ChevronDown, ChevronLeft, ClipboardList, Play, Eye } from 'lucide-react'
+import { Loader2, LogOut, KeyRound, FileText, CheckCircle2, CalendarDays, Upload, Paperclip, Trash2, Clock, UserRound, Lock, Menu, ChevronDown, ChevronLeft, ClipboardList, Play, Eye, ListChecks } from 'lucide-react'
 import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { SLOT_MIN } from '@/lib/shift/time'
 import { ExamTaker } from '@/components/exams/ExamTaker'
 import { ExamReview } from '@/components/exams/ExamReview'
 import { PunchCard } from '@/components/hr/PunchCard'
+import { WorkTasksCard } from '@/components/hr/WorkTasksCard'
 import type { ReactNode } from 'react'
 
 interface Me {
@@ -183,8 +184,8 @@ function merge(list: Range[]): Range[] {
 const rangesText = (rs: Range[]) => rs.map(r => `${hhmm(r.start)}–${hhmm(r.end)}`).join('、')
 
 // 登入後主體：手機單欄，電腦雙欄（左：薪資條、班表、文件；右：可上班時段／期待休假日）
-type View = 'shift' | 'pay' | 'exam' | 'profile' | 'docs'
-const VIEWS: View[] = ['shift', 'pay', 'exam', 'profile', 'docs']
+type View = 'shift' | 'tasks' | 'pay' | 'exam' | 'profile' | 'docs'
+const VIEWS: View[] = ['shift', 'tasks', 'pay', 'exam', 'profile', 'docs']
 
 // 登入後主體：常用「班表」（我的班表＋可上班時段／期待休假日）與「薪資條」放分頁；履歷、文件、密碼、登出收在右上選單
 function PortalBody({ api, company, name, payslips, onChangePin, onLogout }: {
@@ -195,6 +196,7 @@ function PortalBody({ api, company, name, payslips, onChangePin, onLogout }: {
   const [menu, setMenu] = useState(false)
   const [missingDocs, setMissingDocs] = useState(0)
   const [pendingExams, setPendingExams] = useState(0)
+  const [pendingTasks, setPendingTasks] = useState(0)
   const load = useCallback(async () => {
     const r = await fetch(`${api}/shifts`)
     setData(r.ok ? await r.json() : null)
@@ -220,10 +222,18 @@ function PortalBody({ api, company, name, payslips, onChangePin, onLogout }: {
       setPendingExams(((d?.exams ?? []) as PortalExam[]).filter(e => !e.my_last && examState(e) === 'open').length)
     }).catch(() => {})
   }, [api, view])
+  // 尚未完成的工作數（分頁紅點提醒）
+  useEffect(() => {
+    if (view === 'tasks') return
+    fetch(`${api}/tasks`).then(r => r.ok ? r.json() : null).then(d => {
+      setPendingTasks(((d?.items ?? []) as { submission: { status: string } | null }[]).filter(i => !i.submission || i.submission.status === 'rejected').length)
+    }).catch(() => {})
+  }, [api, view])
   const setView = (v: View) => { setViewState(v); setMenu(false); history.replaceState(null, '', `#${v}`); window.scrollTo({ top: 0 }) }
 
   const tabs: [View, string, ReactNode][] = [
     ['shift', data && data.schedulable === false ? 'Nghỉ phép / 請假' : 'Lịch làm / 班表', <CalendarDays key="i" className="h-4 w-4" />],
+    ['tasks', 'Công việc / 工作回報', <ListChecks key="i" className="h-4 w-4" />],
     ['pay', 'Phiếu lương / 薪資條', <FileText key="i" className="h-4 w-4" />],
     ['exam', 'Bài kiểm tra / 我的考試', <ClipboardList key="i" className="h-4 w-4" />],
   ]
@@ -262,12 +272,13 @@ function PortalBody({ api, company, name, payslips, onChangePin, onLogout }: {
         </div>
       </Card>
 
-      {(view === 'shift' || view === 'pay' || view === 'exam') ? (
+      {(view === 'shift' || view === 'tasks' || view === 'pay' || view === 'exam') ? (
         <div className="flex rounded-xl bg-white border p-1 gap-1">
           {tabs.map(([v, label, icon]) => (
             <button key={v} onClick={() => setView(v)}
               className={`relative flex-1 min-h-10 py-1 rounded-lg text-xs sm:text-sm flex items-center justify-center gap-1.5 ${view === v ? 'bg-indigo-600 text-white font-semibold' : 'text-slate-600'}`}>
               {icon}<span className="text-center leading-tight">{label}</span>
+              {v === 'tasks' && pendingTasks > 0 && <span className="ml-0.5 text-[11px] px-1.5 rounded-full bg-rose-500 text-white">{pendingTasks}</span>}
               {v === 'exam' && pendingExams > 0 && <span className="ml-0.5 text-[11px] px-1.5 rounded-full bg-rose-500 text-white">{pendingExams}</span>}
             </button>
           ))}
@@ -298,6 +309,7 @@ function PortalBody({ api, company, name, payslips, onChangePin, onLogout }: {
           </div>
         </div>
       )}
+      {view === 'tasks' && <div className="max-w-2xl"><WorkTasksCard api={api} onCount={setPendingTasks} /></div>}
       {view === 'pay' && <div className="max-w-2xl">{payslips}</div>}
       {view === 'exam' && <div className="max-w-3xl"><ExamsCard api={api} /></div>}
       {view === 'profile' && <div className="max-w-3xl space-y-4"><CompanyEmailCard api={api} /><ProfileCard api={api} /></div>}
