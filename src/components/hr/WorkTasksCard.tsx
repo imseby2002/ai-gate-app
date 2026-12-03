@@ -2,7 +2,7 @@
 
 // 員工專區「工作回報」：指派給自己的每日／每週／每月固定工作，勾選完成並拍照提交
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Loader2, CheckCircle2, Circle, Camera, X, Undo2, AlertTriangle } from 'lucide-react'
+import { Loader2, CheckCircle2, Circle, Camera, X, Undo2, AlertTriangle, Bell, Copy, ExternalLink } from 'lucide-react'
 import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { MAX_PHOTOS, type WorkTask } from '@/lib/shift/work-tasks'
@@ -53,7 +53,7 @@ export function WorkTasksCard({ api, onCount }: { api: string; onCount?: (n: num
   useEffect(() => { load() }, [load])
 
   if (!data) return <Card className="p-5"><Loader2 className="h-5 w-5 animate-spin text-slate-400" /></Card>
-  if (data.items.length === 0) return <Card className="p-5"><p className="text-sm text-slate-500">Chưa có công việc cố định. / 目前沒有固定工作項目。</p></Card>
+  if (data.items.length === 0) return <div className="space-y-4"><NotifyBindCard api={api} /><Card className="p-5"><p className="text-sm text-slate-500">Chưa có công việc cố định. / 目前沒有固定工作項目。</p></Card></div>
 
   const done = data.items.filter(i => i.submission && i.submission.status !== 'rejected').length
   const groups = (['daily', 'weekly', 'monthly'] as const).map(f => [f, data.items.filter(i => i.task.frequency === f)] as const).filter(([, l]) => l.length)
@@ -70,6 +70,7 @@ export function WorkTasksCard({ api, onCount }: { api: string; onCount?: (n: num
           <div className="text-[11px] text-slate-500">Hoàn thành / 已完成</div>
         </div>
       </Card>
+      <NotifyBindCard api={api} />
       {groups.map(([f, list]) => (
         <Card key={f} className="p-3 space-y-2">
           <div className="text-sm font-semibold text-slate-700 px-1">{FREQ[f]}</div>
@@ -199,5 +200,78 @@ function TaskRow({ api, item, today, open, onToggle, onDone }: {
         </div>
       )}
     </div>
+  )
+}
+
+const CH_LABEL: Record<string, string> = { line: 'LINE', zalo: 'Zalo', telegram: 'Telegram', whatsapp: 'WhatsApp' }
+interface ChannelData {
+  bound: { channel: string; display_name: string }[]
+  available: { channel: string; link: string }[]
+  code: string | null
+  expires_at: string | null
+}
+
+// 未完成提醒綁定：取得綁定碼 → 傳給公司官方帳號（LINE／Zalo／Telegram／WhatsApp）
+function NotifyBindCard({ api }: { api: string }) {
+  const [d, setD] = useState<ChannelData | null>(null)
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const load = useCallback(async (code = false) => {
+    const r = await fetch(`${api}/channels${code ? '?code=1' : ''}`)
+    if (r.ok) setD(await r.json())
+  }, [api])
+  useEffect(() => { load() }, [load])
+  if (!d || (d.available.length === 0 && d.bound.length === 0)) return null
+
+  async function getCode() { setBusy(true); await load(true); setBusy(false); setOpen(true) }
+  async function unbind(channel: string) {
+    if (!confirm(`Huỷ liên kết ${CH_LABEL[channel]}? / 解除 ${CH_LABEL[channel]} 綁定？`)) return
+    await fetch(`${api}/channels`, { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ channel }) })
+    load()
+  }
+  const msg = d.code ? `NV${d.code}` : ''
+
+  return (
+    <Card className="p-4 space-y-3">
+      <div className="flex items-center gap-2">
+        <Bell className="h-4 w-4 text-indigo-600" />
+        <span className="font-semibold text-sm">Nhận nhắc nhở / 未完成提醒</span>
+        {d.bound.length === 0 && <span className="text-[11px] px-1.5 rounded-full bg-amber-100 text-amber-700">Chưa liên kết / 未綁定</span>}
+      </div>
+      {d.bound.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {d.bound.map(b => (
+            <span key={b.channel} className="text-xs px-2 py-1 rounded-full bg-emerald-100 text-emerald-700 inline-flex items-center gap-1">
+              ✓ {CH_LABEL[b.channel] ?? b.channel}{b.display_name ? ` · ${b.display_name}` : ''}
+              <button onClick={() => unbind(b.channel)} className="ml-0.5 text-emerald-800/60 hover:text-rose-600"><X className="h-3 w-3" /></button>
+            </span>
+          ))}
+        </div>
+      )}
+      {d.available.length > 0 && (!open || !d.code ? (
+        <Button size="sm" variant="outline" onClick={getCode} disabled={busy} className="gap-1">
+          {busy && <Loader2 className="h-4 w-4 animate-spin" />}Liên kết {d.available.map(a => CH_LABEL[a.channel]).join(' / ')} / 綁定
+        </Button>
+      ) : (
+        <div className="space-y-2 rounded-xl bg-slate-50 p-3">
+          <p className="text-sm">Gửi mã này cho tài khoản chính thức của công ty (hiệu lực 30 phút):<br />把這組碼傳給公司官方帳號（30 分鐘內有效）：</p>
+          <div className="flex items-center gap-2">
+            <code className="text-xl font-bold tracking-widest text-indigo-700">{msg}</code>
+            <button onClick={() => navigator.clipboard?.writeText(msg)} className="p-1.5 rounded-md border bg-white"><Copy className="h-4 w-4" /></button>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {d.available.map(a => a.link ? (
+              <a key={a.channel} href={a.link} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 h-9 px-3 rounded-lg bg-indigo-600 text-white text-sm">
+                {CH_LABEL[a.channel]}<ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            ) : (
+              <span key={a.channel} className="inline-flex items-center h-9 px-3 rounded-lg border text-sm text-slate-600">{CH_LABEL[a.channel]}</span>
+            ))}
+          </div>
+          <p className="text-[11px] text-slate-500">Sau khi gửi, bấm “Làm mới”. / 傳送後按「重新整理」。</p>
+          <Button size="sm" variant="ghost" onClick={() => { setOpen(false); load() }}>Làm mới / 重新整理</Button>
+        </div>
+      ))}
+    </Card>
   )
 }

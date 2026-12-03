@@ -14072,6 +14072,18 @@
     "pickEmployees": "Chọn nhân viên (đã chọn {n})",
     "search": "Tìm",
     "storeRequired": "Vui lòng chọn cửa hàng",
-    "employeesRequired": "Vui lòng chọn ít nhất một nhân viên"
+    "employeesRequired": "Vui lòng chọn ít nhất một nhân viên",
+    "notBound": "Chưa liên kết tài khoản nhắn tin, sẽ không nhận nhắc nhở",
+    "saved": "Đã lưu",
+    "remindTitle": "Nhắc việc chưa hoàn thành",
+    "remindEnabled": "Bật",
+    "remindNow": "Nhắc ngay",
+    "remindNowConfirm": "Gửi nhắc nhở ngay cho mọi nhân viên đã liên kết có việc chưa hoàn thành (đến hạn hôm nay hoặc quá hạn)?",
+    "remindNowDone": "Đã nhắc {employees} người, gửi {sent} tin",
+    "remindHint": "Nhân viên lấy mã liên kết trong tab \"Công việc\" của cổng nhân viên rồi gửi cho tài khoản CSKH chính thức của công ty. Đến giờ nhắc (giờ Việt Nam) sẽ nhận danh sách việc đến hạn hôm nay hoặc quá hạn chưa làm. WhatsApp Business chỉ gửi được nếu nhân viên đã nhắn trong 24 giờ.",
+    "remindChannels": "Kênh có thể liên kết",
+    "remindNoChannel": "Chưa thiết lập tài khoản CSKH chính thức (LINE / Zalo / Telegram / WhatsApp)",
+    "remindBound": "Đã liên kết {n} người",
+    "remindHours": "Giờ nhắc (chọn nhiều)"
   }
 }
