@@ -15,10 +15,13 @@ export async function GET(req: NextRequest) {
   const date = isDate(sp.get('date')) ? sp.get('date')! : todayVN()
   const store = (sp.get('store') ?? '').trim()
 
-  const [{ data: tasks, error }, allEmps] = await Promise.all([
+  const [{ data: tasks, error }, allEmps, { data: chans }] = await Promise.all([
     ctx.admin.from('work_report_tasks').select(TASK_COLS).eq('owner_id', ctx.ownerId).order('sort').order('created_at'),
     activeEmployees(ctx),
+    ctx.admin.from('hr_employee_channels').select('employee_id, channel').eq('owner_id', ctx.ownerId),
   ])
+  const chanOf = new Map<string, string[]>()
+  for (const c of chans ?? []) (chanOf.get(c.employee_id) ?? chanOf.set(c.employee_id, []).get(c.employee_id)!).push(c.channel)
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   const emps = store ? allEmps.filter(e => e.store === store) : allEmps
   const list = ((tasks ?? []) as WorkTask[]).filter(t => canManage(ctx, t) && (!store || (t.scope === 'store' && t.store === store)))
@@ -39,7 +42,7 @@ export async function GET(req: NextRequest) {
     const ps = periodStart(t.frequency, date)
     const submissions = (subs ?? []).filter(x => x.task_id === t.id && x.period_start === ps)
       .map(s => ({ ...s, photo_urls: (s.photos ?? []).map((p: string) => urls.get(p) ?? '') }))
-    const assignees = emps.filter(e => assignedTo(t, e)).map(e => ({ id: e.id, name: e.name, store: e.store }))
+    const assignees = emps.filter(e => assignedTo(t, e)).map(e => ({ id: e.id, name: e.name, store: e.store, channels: chanOf.get(e.id) ?? [] }))
     return { task: t, period_start: ps, due: periodDue(t, date), assignees, submissions }
   }).filter(i => i.task.active || i.submissions.length)
   return NextResponse.json({ date, items })

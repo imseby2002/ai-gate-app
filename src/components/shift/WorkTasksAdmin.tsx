@@ -4,7 +4,7 @@
 // 傳入 store＝門市排班頁（只管該門市的工作）；不傳＝人事頁（全部）
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslations } from 'next-intl'
-import { Loader2, Plus, Pencil, Trash2, CheckCircle2, Circle, ChevronLeft, ChevronRight, X } from 'lucide-react'
+import { Loader2, Plus, Pencil, Trash2, CheckCircle2, Circle, ChevronLeft, ChevronRight, X, Bell, BellOff, Send } from 'lucide-react'
 import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { addDays } from '@/lib/shift/time'
@@ -14,7 +14,7 @@ interface Submission {
   id: string; employee_id: string; employee_name: string; note: string; status: 'submitted' | 'approved' | 'rejected'
   review_note: string; created_at: string; photo_urls: string[]
 }
-interface ReportItem { task: WorkTask; period_start: string; due: string; assignees: TaskEmployee[]; submissions: Submission[] }
+interface ReportItem { task: WorkTask; period_start: string; due: string; assignees: (TaskEmployee & { channels: string[] })[]; submissions: Submission[] }
 
 const vnToday = () => new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10)
 const inputCls = 'h-9 px-2 rounded-md border text-sm bg-white dark:bg-gray-900'
@@ -120,7 +120,9 @@ function Reports({ store }: { store?: string }) {
                           </button>
                         ))}
                         {!(i.task.shared && v.length) && i.assignees.filter(a => !i.submissions.some(s => s.employee_id === a.id)).map(a => (
-                          <span key={a.id} className="text-xs px-2 py-1 rounded-full bg-gray-100 text-gray-500">{a.name}</span>
+                          <span key={a.id} title={a.channels.length ? a.channels.join(', ') : t('notBound')} className="text-xs px-2 py-1 rounded-full bg-gray-100 text-gray-500 inline-flex items-center gap-1">
+                            {a.channels.length ? <Bell className="h-3 w-3 text-indigo-500" /> : <BellOff className="h-3 w-3 text-gray-300" />}{a.name}
+                          </span>
                         ))}
                       </div>
                     </div>
@@ -210,6 +212,8 @@ function Setup({ store }: { store?: string }) {
   })
 
   return (
+    <>
+    {!store && <RemindSettings />}
     <Card className="p-4 space-y-3">
       <div className="flex items-center justify-between gap-3">
         <p className="text-sm text-gray-500">{t('setupHint')}</p>
@@ -338,5 +342,72 @@ function Setup({ store }: { store?: string }) {
             </div>
           )}
     </Card>
+    </>
   )
 }
+
+const CH_LABEL: Record<string, string> = { line: 'LINE', zalo: 'Zalo', telegram: 'Telegram', whatsapp: 'WhatsApp' }
+
+// 未完成提醒設定：提醒時段（越南時間整點）、啟用、立即提醒
+function RemindSettings() {
+  const t = useTranslations('WorkTasks')
+  const [st, setSt] = useState<{ remind_enabled: boolean; remind_hours: number[]; channels: string[]; bound_employees: number; can_edit: boolean } | null>(null)
+  const [msg, setMsg] = useState('')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    fetch('/api/work-tasks/settings').then(r => r.ok ? r.json() : null).then(setSt).catch(() => {})
+  }, [])
+  if (!st) return null
+
+  async function save(next: { remind_enabled: boolean; remind_hours: number[] }) {
+    setSt(s => s && { ...s, ...next }); setMsg('')
+    const r = await fetch('/api/work-tasks/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(next) })
+    setMsg(r.ok ? t('saved') : t('failed'))
+  }
+  async function remindNow() {
+    if (!confirm(t('remindNowConfirm'))) return
+    setBusy(true); setMsg('')
+    const r = await fetch('/api/work-tasks/settings', { method: 'POST' })
+    const d = await r.json().catch(() => ({}))
+    setBusy(false)
+    setMsg(r.ok ? t('remindNowDone', { employees: d.employees ?? 0, sent: d.sent ?? 0 }) : (d.error ?? t('failed')))
+  }
+  const toggleHour = (h: number) => save({
+    remind_enabled: st.remind_enabled,
+    remind_hours: st.remind_hours.includes(h) ? st.remind_hours.filter(x => x !== h) : [...st.remind_hours, h].sort((a, b) => a - b),
+  })
+
+  return (
+    <Card className="p-4 space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Bell className="h-4 w-4 text-indigo-600" /><span className="font-semibold">{t('remindTitle')}</span>
+        <label className="flex items-center gap-1.5 text-sm ml-2">
+          <input type="checkbox" disabled={!st.can_edit} checked={st.remind_enabled} onChange={e => save({ remind_enabled: e.target.checked, remind_hours: st.remind_hours })} />{t('remindEnabled')}
+        </label>
+        {st.can_edit && <Button size="sm" variant="outline" className="ml-auto gap-1" disabled={busy} onClick={remindNow}>
+          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}{t('remindNow')}
+        </Button>}
+      </div>
+      <p className="text-xs text-gray-500">{t('remindHint')}</p>
+      <div className="text-sm">
+        {t('remindChannels')}：{st.channels.length ? st.channels.map(c => CH_LABEL[c] ?? c).join('、') : <span className="text-amber-600">{t('remindNoChannel')}</span>}
+        <span className="text-gray-500"> · {t('remindBound', { n: st.bound_employees })}</span>
+      </div>
+      {st.remind_enabled && (
+        <div className="space-y-1">
+          <span className="text-xs text-gray-500">{t('remindHours')}</span>
+          <div className="flex flex-wrap gap-1">
+            {Array.from({ length: 18 }, (_, i) => i + 6).map(h => (
+              <button key={h} disabled={!st.can_edit} onClick={() => toggleHour(h)}
+                className={`h-8 w-12 rounded-md border text-xs ${st.remind_hours.includes(h) ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white dark:bg-gray-900 text-gray-600'}`}>
+                {String(h).padStart(2, '0')}:00
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {msg && <p className="text-sm text-gray-600">{msg}</p>}
+    </Card>
+  )
+}
+

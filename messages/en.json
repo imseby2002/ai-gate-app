@@ -14072,6 +14072,18 @@
     "pickEmployees": "Select staff ({n} selected)",
     "search": "Search",
     "storeRequired": "Please choose a store",
-    "employeesRequired": "Please select at least one staff member"
+    "employeesRequired": "Please select at least one staff member",
+    "notBound": "No messaging account linked — no reminders",
+    "saved": "Saved",
+    "remindTitle": "Reminders for unfinished tasks",
+    "remindEnabled": "Enabled",
+    "remindNow": "Remind now",
+    "remindNowConfirm": "Send reminders now to every linked employee with unfinished tasks (due today or overdue)?",
+    "remindNowDone": "Reminded {employees} people, {sent} messages sent",
+    "remindHint": "Staff get a link code in the \"Work reports\" tab of the employee portal and send it to the company customer-service account to link. At each reminder time (Vietnam time) they receive tasks due today or overdue that are not done. WhatsApp Business only delivers if the employee messaged within the last 24 hours.",
+    "remindChannels": "Available channels",
+    "remindNoChannel": "No customer-service official account set up (LINE / Zalo / Telegram / WhatsApp)",
+    "remindBound": "{n} people linked",
+    "remindHours": "Reminder times (multi-select)"
   }
 }

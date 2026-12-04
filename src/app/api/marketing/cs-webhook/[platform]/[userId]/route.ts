@@ -10,6 +10,7 @@ import { fireGroupNotify } from '@/lib/marketing/group-notify'
 import { reserveContextForCs } from '@/lib/reserve/cs-context'
 import { loadChannelCredentials } from '@/lib/channels/resolve'
 import { NextRequest, NextResponse } from 'next/server'
+import { tryEmployeeBind } from '@/lib/hr/channel-bind'
 import { createClient as createSupabaseClient } from '@supabase/supabase-js'
 import { createGoogleGenerativeAI } from '@ai-sdk/google'
 import { chainText } from '@/lib/ai/proxy-fallback'
@@ -3366,6 +3367,15 @@ export async function POST(
 
         let text = msgType === 'text' ? (event.message.text as string) : ''
 
+        // 員工通訊綁定碼（員工專區取得）：完成綁定後不進 AI 客服
+        if (msgType === 'text') {
+          const bindReply = await tryEmployeeBind(userId, platform, customerId, text)
+          if (bindReply) {
+            if (token && replyToken) await replyLine(replyToken, bindReply, token)
+            continue
+          }
+        }
+
         // Agent 核准回覆：老闆用自己的 LINE 帳號回覆待核准的 Agent 動作，優先於一般客服邏輯處理
         if (msgType === 'text' && text.trim()) {
           const pendingApprovalId = await findLatestPendingApproval(userId, 'line', customerId)
@@ -3458,8 +3468,15 @@ export async function POST(
     for (const msg of msgs) {
       if (msg.type !== 'text' && msg.type !== 'image') continue
       const to: string = msg.from
-      const { history, gapNote } = await loadHistory(userId, to)
       const fromName = contacts.find(c => c.wa_id === to)?.profile?.name
+      if (msg.type === 'text') {
+        const bindReply = await tryEmployeeBind(userId, platform, to, msg.text?.body ?? '', fromName)
+        if (bindReply) {
+          if (token && phoneId) await replyWhatsApp(to, bindReply, phoneId, token)
+          continue
+        }
+      }
+      const { history, gapNote } = await loadHistory(userId, to)
 
       let text = msg.type === 'text' ? (msg.text?.body ?? '') : ''
       let imgBuf: Buffer | undefined; let imgMime: string | undefined
@@ -3658,6 +3675,13 @@ export async function POST(
       const senderName = [message.from?.first_name, message.from?.last_name].filter(Boolean).join(' ') || '客戶'
       const isAdmin = adminChatId && String(chatId) === String(adminChatId)
 
+      // 員工通訊綁定碼（含 /start NV123456 深層連結）
+      const bindReply = chatId ? await tryEmployeeBind(userId, 'telegram', String(chatId), text, senderName) : null
+      if (bindReply) {
+        await replyTelegram(chatId, bindReply, botToken)
+        return NextResponse.json({ ok: true })
+      }
+
       // ── Admin replying to a forwarded customer message ──────────────────
       if (isAdmin && message.reply_to_message?.text) {
         // Extract customer chat ID embedded in the forwarded message
@@ -3718,7 +3742,16 @@ export async function POST(
     if (event === 'user_send_text') {
       const text: string     = body?.message?.text ?? ''
       const senderId: string = body?.sender?.id ?? ''
-      if (text && senderId) {
+      const bindReply = text && senderId ? await tryEmployeeBind(userId, platform, senderId, text) : null
+      if (bindReply) {
+        if (oaToken) {
+          await fetch('https://openapi.zalo.me/v2.0/oa/message', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', access_token: oaToken },
+            body: JSON.stringify({ recipient: { user_id: senderId }, message: { text: bindReply } }),
+          })
+        }
+      } else if (text && senderId) {
         const { history, gapNote } = await loadHistory(userId, senderId)
         const reply = await replyToCustomer(userId, platform, senderId, knowledge, history, text, gapNote, undefined)
         if (reply && oaToken) {
@@ -3785,7 +3818,17 @@ export async function POST(
     const text: string = body?.text ?? ''
     const fromJid: string = body?.fromJid ?? (body?.from ? `${body.from}@s.whatsapp.net` : '')
 
-    if (text && fromJid) {
+    const bindReply = text && fromJid ? await tryEmployeeBind(userId, platform, fromJid, text, body?.pushName || undefined) : null
+    if (bindReply) {
+      const bridgeUrl = process.env.WHATSAPP_BRIDGE_URL?.replace(/\/$/, '')
+      if (bridgeUrl && bridgeKey) {
+        await fetch(`${bridgeUrl}/send`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-api-key': bridgeKey },
+          body: JSON.stringify({ userId, to: fromJid, text: bindReply }),
+        }).catch(() => {})
+      }
+    } else if (text && fromJid) {
       const { history, gapNote } = await loadHistory(userId, fromJid)
       const reply = await replyToCustomer(userId, platform, fromJid, knowledge, history, text, gapNote, body?.pushName || undefined)
 
