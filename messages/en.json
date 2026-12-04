@@ -14045,6 +14045,11 @@
     }
   },
   "WorkTasks": {
+    "weeklyTitle": "Weekly goal report",
+    "weeklyNow": "Send last week's report now",
+    "weeklyNowDone": "Weekly report sent",
+    "weeklyNowEmpty": "No goal data last week, nothing sent",
+    "weeklyHint": "Every week on the set day and time (Vietnam time), last week's (Mon–Sun) goal completion rate, employees who didn't finish, overdue items and goals due this week, plus the periodic task rate, are sent to HR (in-app always; Telegram/Email per HR settings).",
     "goalTitle": "Goal completion rate",
     "goalOpen": "In progress",
     "goalState_ontime": "On time",

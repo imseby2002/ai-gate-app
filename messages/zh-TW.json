@@ -14044,6 +14044,11 @@
     }
   },
   "WorkTasks": {
+    "weeklyTitle": "目標工作每週報表",
+    "weeklyNow": "立即寄送上週週報",
+    "weeklyNowDone": "已寄送週報",
+    "weeklyNowEmpty": "上週沒有目標工作資料，未寄送",
+    "weeklyHint": "每週在設定的星期與時間（越南時間）把上週（週一～週日）目標工作完成率、未全部完成的員工、逾期未完成與本週到期清單，連同週期性工作完成率寄給人事：站內通知一定會有，Telegram／Email 依人事設定的通知開關。",
     "goalTitle": "目標工作完成率",
     "goalOpen": "進行中",
     "goalState_ontime": "準時完成",

@@ -351,7 +351,7 @@ const CH_LABEL: Record<string, string> = { line: 'LINE', zalo: 'Zalo', telegram:
 // 未完成提醒設定：提醒時段（越南時間整點）、啟用、立即提醒
 function RemindSettings() {
   const t = useTranslations('WorkTasks')
-  const [st, setSt] = useState<{ remind_enabled: boolean; remind_hours: number[]; report_enabled: boolean; report_hour: number; overdue_enabled: boolean; overdue_hour: number; channels: string[]; bound_employees: number; can_edit: boolean } | null>(null)
+  const [st, setSt] = useState<{ remind_enabled: boolean; remind_hours: number[]; report_enabled: boolean; report_hour: number; overdue_enabled: boolean; overdue_hour: number; weekly_enabled: boolean; weekly_weekday: number; weekly_hour: number; channels: string[]; bound_employees: number; can_edit: boolean } | null>(null)
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
   useEffect(() => {
@@ -359,9 +359,9 @@ function RemindSettings() {
   }, [])
   if (!st) return null
 
-  async function save(patch: Partial<{ remind_enabled: boolean; remind_hours: number[]; report_enabled: boolean; report_hour: number; overdue_enabled: boolean; overdue_hour: number }>) {
+  async function save(patch: Partial<{ remind_enabled: boolean; remind_hours: number[]; report_enabled: boolean; report_hour: number; overdue_enabled: boolean; overdue_hour: number; weekly_enabled: boolean; weekly_weekday: number; weekly_hour: number }>) {
     if (!st) return
-    const next = { remind_enabled: st.remind_enabled, remind_hours: st.remind_hours, report_enabled: st.report_enabled, report_hour: st.report_hour, overdue_enabled: st.overdue_enabled, overdue_hour: st.overdue_hour, ...patch }
+    const next = { remind_enabled: st.remind_enabled, remind_hours: st.remind_hours, report_enabled: st.report_enabled, report_hour: st.report_hour, overdue_enabled: st.overdue_enabled, overdue_hour: st.overdue_hour, weekly_enabled: st.weekly_enabled, weekly_weekday: st.weekly_weekday, weekly_hour: st.weekly_hour, ...patch }
     setSt(s => s && { ...s, ...next }); setMsg('')
     const r = await fetch('/api/work-tasks/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(next) })
     setMsg(r.ok ? t('saved') : t('failed'))
@@ -380,6 +380,13 @@ function RemindSettings() {
     const d = await r.json().catch(() => ({}))
     setBusy(false)
     setMsg(r.ok ? (d.reports ? t('reportNowDone') : t('reportNowEmpty')) : (d.error ?? t('failed')))
+  }
+  async function weeklyNow() {
+    setBusy(true); setMsg('')
+    const r = await fetch('/api/work-tasks/settings?weekly=1', { method: 'POST' })
+    const d = await r.json().catch(() => ({}))
+    setBusy(false)
+    setMsg(r.ok ? (d.reports ? t('weeklyNowDone') : t('weeklyNowEmpty')) : (d.error ?? t('failed')))
   }
   async function overdueNow() {
     setBusy(true); setMsg('')
@@ -447,6 +454,22 @@ function RemindSettings() {
         {st.can_edit && <Button size="sm" variant="outline" className="ml-auto gap-1" disabled={busy} onClick={overdueNow}><Send className="h-4 w-4" />{t('overdueNow')}</Button>}
       </div>
       <p className="text-xs text-gray-500">{t('overdueHint')}</p>
+      <div className="border-t pt-3 flex flex-wrap items-center gap-2">
+        <Target className="h-4 w-4 text-indigo-600" /><span className="font-semibold">{t('weeklyTitle')}</span>
+        <label className="flex items-center gap-1.5 text-sm ml-2">
+          <input type="checkbox" disabled={!st.can_edit} checked={st.weekly_enabled} onChange={e => save({ weekly_enabled: e.target.checked })} />{t('remindEnabled')}
+        </label>
+        {st.weekly_enabled && <>
+          <select disabled={!st.can_edit} value={st.weekly_weekday} onChange={e => save({ weekly_weekday: Number(e.target.value) })} className={inputCls}>
+            {[1, 2, 3, 4, 5, 6, 0].map(d => <option key={d} value={d}>{t(`wd${d}`)}</option>)}
+          </select>
+          <select disabled={!st.can_edit} value={st.weekly_hour} onChange={e => save({ weekly_hour: Number(e.target.value) })} className={inputCls}>
+            {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{String(h).padStart(2, '0')}:00</option>)}
+          </select>
+        </>}
+        {st.can_edit && <Button size="sm" variant="outline" className="ml-auto gap-1" disabled={busy} onClick={weeklyNow}><Send className="h-4 w-4" />{t('weeklyNow')}</Button>}
+      </div>
+      <p className="text-xs text-gray-500">{t('weeklyHint')}</p>
       {msg && <p className="text-sm text-gray-600">{msg}</p>}
     </Card>
   )
