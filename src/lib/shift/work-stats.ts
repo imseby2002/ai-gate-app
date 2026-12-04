@@ -16,7 +16,7 @@ export interface CompletionStats {
   employees: (Tally & { id: string; name: string; store: string })[]
   stores: (Tally & { store: string })[]
   tasks: (Tally & { id: string; title: string })[]
-  missed: { date: string; task: string; name: string }[] // 未完成明細（最多 200 筆）
+  missed: { date: string; task: string; name: string; stores: string[] }[] // 未完成明細（最多 200 筆）
 }
 
 export type StatTask = WorkTask & { created_at: string }
@@ -70,7 +70,7 @@ export async function computeCompletion(admin: Admin, ownerId: string, tasks: St
         const st = byStore.get(a.store || '—') ?? byStore.set(a.store || '—', blank()).get(a.store || '—')!
         add(st, !!s, late)
       }
-      if (!s && missed.length < 200) missed.push({ date, task: t.title, name: assignees.map(a => a.name).join('、') })
+      if (!s && missed.length < 200) missed.push({ date, task: t.title, name: assignees.map(a => a.name).join('、'), stores: [...new Set(assignees.map(a => a.store).filter(Boolean))] })
       continue
     }
     for (const a of assignees) {
@@ -79,7 +79,7 @@ export async function computeCompletion(admin: Admin, ownerId: string, tasks: St
       add(total, !!s, late); add(byDay.get(date)!, !!s, late); add(byTask.get(t.id)!, !!s, late); add(byEmp.get(a.id)!, !!s, late)
       const st = byStore.get(a.store || '—') ?? byStore.set(a.store || '—', blank()).get(a.store || '—')!
       add(st, !!s, late)
-      if (!s && missed.length < 200) missed.push({ date, task: t.title, name: a.name })
+      if (!s && missed.length < 200) missed.push({ date, task: t.title, name: a.name, stores: a.store ? [a.store] : [] })
     }
   }
 

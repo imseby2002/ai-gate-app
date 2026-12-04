@@ -14132,6 +14132,11 @@
     "reportNow": "Send today's report now",
     "reportNowDone": "Today's report sent",
     "reportNowEmpty": "No tasks due today — nothing sent",
-    "reportHint": "Every day at the set time (Vietnam time) HR receives today's completion rate, per-store rates and unfinished staff/tasks: always as an in-app notice, plus Telegram / Email per the HR notification settings."
+    "reportHint": "Every day at the set time (Vietnam time) HR receives today's completion rate, per-store rates and unfinished staff/tasks: always as an in-app notice, plus Telegram / Email per the HR notification settings.",
+    "overdueTitle": "Overdue alerts to supervisors",
+    "overdueNow": "Notify now (yesterday)",
+    "overdueNowDone": "Notified: {items} overdue items, pushed to {managers} store managers",
+    "overdueNowEmpty": "No overdue tasks yesterday",
+    "overdueHint": "Daily at the set time (Vietnam time), tasks due yesterday and still unfinished are sent to HR (in-app always; Telegram/Email per HR settings) and pushed to managers of that store who have a bound messaging account."
   }
 }

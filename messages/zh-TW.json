@@ -14131,6 +14131,11 @@
     "reportNow": "立即寄送今日報表",
     "reportNowDone": "已寄送今日報表",
     "reportNowEmpty": "今天沒有到期的工作，未寄送",
-    "reportHint": "每天在設定時間（越南時間）把當天完成率、各門市、未完成員工與項目寄給人事：站內通知一定會有，Telegram／Email 依人事設定的通知開關。"
+    "reportHint": "每天在設定時間（越南時間）把當天完成率、各門市、未完成員工與項目寄給人事：站內通知一定會有，Telegram／Email 依人事設定的通知開關。",
+    "overdueTitle": "逾期未完成通知主管",
+    "overdueNow": "立即通知（昨天逾期）",
+    "overdueNowDone": "已通知：{items} 項逾期，推播 {managers} 位門市主管",
+    "overdueNowEmpty": "昨天沒有逾期未完成的工作",
+    "overdueHint": "每天在設定時間（越南時間）檢查昨天到期仍未完成的工作：通知人事（站內通知必有，Telegram／Email 依人事設定），並推播給管理該門市且已綁定通訊帳號的主管。"
   }
 }

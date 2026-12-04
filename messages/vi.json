@@ -14132,6 +14132,11 @@
     "reportNow": "Gửi báo cáo hôm nay",
     "reportNowDone": "Đã gửi báo cáo hôm nay",
     "reportNowEmpty": "Hôm nay không có việc đến hạn, chưa gửi",
-    "reportHint": "Mỗi ngày vào giờ đã đặt (giờ Việt Nam) gửi cho nhân sự tỷ lệ hoàn thành trong ngày, theo cửa hàng và nhân viên/việc chưa làm: luôn có thông báo trong hệ thống, Telegram / Email theo cài đặt thông báo nhân sự."
+    "reportHint": "Mỗi ngày vào giờ đã đặt (giờ Việt Nam) gửi cho nhân sự tỷ lệ hoàn thành trong ngày, theo cửa hàng và nhân viên/việc chưa làm: luôn có thông báo trong hệ thống, Telegram / Email theo cài đặt thông báo nhân sự.",
+    "overdueTitle": "Báo quản lý việc quá hạn",
+    "overdueNow": "Báo ngay (hôm qua)",
+    "overdueNowDone": "Đã báo: {items} việc quá hạn, gửi {managers} quản lý cửa hàng",
+    "overdueNowEmpty": "Hôm qua không có việc quá hạn",
+    "overdueHint": "Mỗi ngày vào giờ đã đặt (giờ Việt Nam), các việc đến hạn hôm qua chưa hoàn thành sẽ được báo cho nhân sự (luôn có thông báo trong ứng dụng; Telegram/Email theo cài đặt nhân sự) và gửi cho quản lý cửa hàng đã liên kết tài khoản nhắn tin."
   }
 }

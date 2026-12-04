@@ -4,7 +4,7 @@
 // 傳入 store＝門市排班頁（只管該門市的工作）；不傳＝人事頁（全部）
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslations } from 'next-intl'
-import { Loader2, Plus, Pencil, Trash2, CheckCircle2, Circle, ChevronLeft, ChevronRight, X, Bell, BellOff, Send, BarChart3 } from 'lucide-react'
+import { Loader2, Plus, Pencil, Trash2, CheckCircle2, Circle, ChevronLeft, ChevronRight, X, Bell, BellOff, Send, BarChart3, AlertTriangle } from 'lucide-react'
 import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { addDays } from '@/lib/shift/time'
@@ -351,7 +351,7 @@ const CH_LABEL: Record<string, string> = { line: 'LINE', zalo: 'Zalo', telegram:
 // 未完成提醒設定：提醒時段（越南時間整點）、啟用、立即提醒
 function RemindSettings() {
   const t = useTranslations('WorkTasks')
-  const [st, setSt] = useState<{ remind_enabled: boolean; remind_hours: number[]; report_enabled: boolean; report_hour: number; channels: string[]; bound_employees: number; can_edit: boolean } | null>(null)
+  const [st, setSt] = useState<{ remind_enabled: boolean; remind_hours: number[]; report_enabled: boolean; report_hour: number; overdue_enabled: boolean; overdue_hour: number; channels: string[]; bound_employees: number; can_edit: boolean } | null>(null)
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
   useEffect(() => {
@@ -359,9 +359,9 @@ function RemindSettings() {
   }, [])
   if (!st) return null
 
-  async function save(patch: Partial<{ remind_enabled: boolean; remind_hours: number[]; report_enabled: boolean; report_hour: number }>) {
+  async function save(patch: Partial<{ remind_enabled: boolean; remind_hours: number[]; report_enabled: boolean; report_hour: number; overdue_enabled: boolean; overdue_hour: number }>) {
     if (!st) return
-    const next = { remind_enabled: st.remind_enabled, remind_hours: st.remind_hours, report_enabled: st.report_enabled, report_hour: st.report_hour, ...patch }
+    const next = { remind_enabled: st.remind_enabled, remind_hours: st.remind_hours, report_enabled: st.report_enabled, report_hour: st.report_hour, overdue_enabled: st.overdue_enabled, overdue_hour: st.overdue_hour, ...patch }
     setSt(s => s && { ...s, ...next }); setMsg('')
     const r = await fetch('/api/work-tasks/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(next) })
     setMsg(r.ok ? t('saved') : t('failed'))
@@ -380,6 +380,13 @@ function RemindSettings() {
     const d = await r.json().catch(() => ({}))
     setBusy(false)
     setMsg(r.ok ? (d.reports ? t('reportNowDone') : t('reportNowEmpty')) : (d.error ?? t('failed')))
+  }
+  async function overdueNow() {
+    setBusy(true); setMsg('')
+    const r = await fetch('/api/work-tasks/settings?overdue=1', { method: 'POST' })
+    const d = await r.json().catch(() => ({}))
+    setBusy(false)
+    setMsg(r.ok ? (d.items ? t('overdueNowDone', { items: d.items, managers: d.managers ?? 0 }) : t('overdueNowEmpty')) : (d.error ?? t('failed')))
   }
   const toggleHour = (h: number) => save({
     remind_hours: st.remind_hours.includes(h) ? st.remind_hours.filter(x => x !== h) : [...st.remind_hours, h].sort((a, b) => a - b),
@@ -427,6 +434,19 @@ function RemindSettings() {
         {st.can_edit && <Button size="sm" variant="outline" className="ml-auto gap-1" disabled={busy} onClick={reportNow}><Send className="h-4 w-4" />{t('reportNow')}</Button>}
       </div>
       <p className="text-xs text-gray-500">{t('reportHint')}</p>
+      <div className="border-t pt-3 flex flex-wrap items-center gap-2">
+        <AlertTriangle className="h-4 w-4 text-red-600" /><span className="font-semibold">{t('overdueTitle')}</span>
+        <label className="flex items-center gap-1.5 text-sm ml-2">
+          <input type="checkbox" disabled={!st.can_edit} checked={st.overdue_enabled} onChange={e => save({ overdue_enabled: e.target.checked })} />{t('remindEnabled')}
+        </label>
+        {st.overdue_enabled && (
+          <select disabled={!st.can_edit} value={st.overdue_hour} onChange={e => save({ overdue_hour: Number(e.target.value) })} className={inputCls}>
+            {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{String(h).padStart(2, '0')}:00</option>)}
+          </select>
+        )}
+        {st.can_edit && <Button size="sm" variant="outline" className="ml-auto gap-1" disabled={busy} onClick={overdueNow}><Send className="h-4 w-4" />{t('overdueNow')}</Button>}
+      </div>
+      <p className="text-xs text-gray-500">{t('overdueHint')}</p>
       {msg && <p className="text-sm text-gray-600">{msg}</p>}
     </Card>
   )
