@@ -5,6 +5,7 @@ import { todayVN } from '@/lib/shift/rules'
 import { assignedTo, empStore, periodDue, periodStart, TASK_COLS, type WorkTask } from '@/lib/shift/work-tasks'
 import { sendToEmployee } from '@/lib/hr/channel-bind'
 import { companySlugForOwner } from '@/lib/company/fromHost'
+import { dueBy, goalDue, loadOpenGoals } from '@/lib/work/goals'
 
 type Admin = ReturnType<typeof createAdminClient>
 export const DEFAULT_REMIND_HOURS = [17]
@@ -19,8 +20,11 @@ export async function runWorkReminders(admin: Admin, opts: RunOpts = {}): Promis
   const hour = vnHour()
   let tq = admin.from('work_report_tasks').select(`owner_id, ${TASK_COLS}`).eq('active', true)
   if (opts.ownerId) tq = tq.eq('owner_id', opts.ownerId)
-  const { data: allTasks } = await tq
+  let gq = admin.from('work_docs').select('hr_owner_id').eq('done', false).neq('employee_ids', '{}').not('hr_owner_id', 'is', null)
+  if (opts.ownerId) gq = gq.eq('hr_owner_id', opts.ownerId)
+  const [{ data: allTasks }, { data: goalOwners }] = await Promise.all([tq, gq])
   const byOwner = new Map<string, WorkTask[]>()
+  for (const g of goalOwners ?? []) if (!byOwner.has(g.hr_owner_id)) byOwner.set(g.hr_owner_id, [])
   for (const t of (allTasks ?? []) as (WorkTask & { owner_id: string })[]) {
     (byOwner.get(t.owner_id) ?? byOwner.set(t.owner_id, []).get(t.owner_id)!).push(t)
   }
@@ -45,9 +49,13 @@ export async function runWorkReminders(admin: Admin, opts: RunOpts = {}): Promis
 
     // 今天到期或已逾期的週期
     const due = tasks.map(t => ({ t, ps: periodStart(t.frequency, today), due: periodDue(t, today) })).filter(x => x.due <= today)
-    if (!due.length) continue
-    const { data: subs } = await admin.from('work_report_submissions').select('task_id, period_start, employee_id, status')
-      .eq('owner_id', ownerId).in('task_id', due.map(x => x.t.id)).in('period_start', [...new Set(due.map(x => x.ps))])
+    // 目標性工作：期限（含）已到且未完成
+    const goals = dueBy(await loadOpenGoals(admin, ownerId), today)
+    if (!due.length && !goals.length) continue
+    const { data: subs } = due.length
+      ? await admin.from('work_report_submissions').select('task_id, period_start, employee_id, status')
+        .eq('owner_id', ownerId).in('task_id', due.map(x => x.t.id)).in('period_start', [...new Set(due.map(x => x.ps))])
+      : { data: [] }
     const valid = (subs ?? []).filter(s => s.status !== 'rejected')
 
     const slug = await companySlugForOwner(ownerId).catch(() => null)
@@ -58,16 +66,18 @@ export async function runWorkReminders(admin: Admin, opts: RunOpts = {}): Promis
         const done = valid.filter(s => s.task_id === t.id && s.period_start === ps)
         return t.shared ? done.length === 0 : !done.some(s => s.employee_id === me.id)
       })
-      if (!pending.length) continue
+      const myGoals = goals.filter(g => g.employee_ids.includes(me.id))
+      if (!pending.length && !myGoals.length) continue
 
       if (!opts.force) {
         const { error } = await admin.from('work_report_reminder_log').insert({ owner_id: ownerId, employee_id: me.id, sent_on: today, hour })
         if (error) continue // 已發過（主鍵衝突）
       }
       employees++
+      const goalLines = myGoals.map(g => { const d = goalDue(g)!; return `• 🎯 ${g.title}（${d < today ? 'Quá hạn / 已逾期' : 'Hạn / 期限'} ${ddmm(d)}）` })
       const lines = pending.map(({ t, due: d }) => `• ${t.title}${t.frequency !== 'daily' ? `（${d < today ? 'Quá hạn / 已逾期' : 'Hạn / 期限'} ${ddmm(d)}）` : ''}`)
       const link = slug && e.attendance_no ? `\nhttps://${slug}.im-tourist.com/e/${encodeURIComponent(String(e.attendance_no))}#tasks` : ''
-      const text = `🔔 ${me.name} — Nhắc nhở công việc chưa hoàn thành / 工作未完成提醒（${ddmm(today)}）\n${lines.join('\n')}\n\nVui lòng hoàn thành và gửi ảnh. / 請完成後拍照回報。${link}`
+      const text = `🔔 ${me.name} — Nhắc nhở công việc chưa hoàn thành / 工作未完成提醒（${ddmm(today)}）\n${[...lines, ...goalLines].join('\n')}\n\nVui lòng hoàn thành và gửi ảnh. / 請完成後拍照回報。${link}`
       const ok = await sendToEmployee(admin, ownerId, me.id, text)
       sent += ok.length
     }

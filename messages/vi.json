@@ -4669,6 +4669,10 @@
     "voiceUploadSuccess": "Đã lưu mẫu giọng nói thành công!"
   },
   "Work": {
+    "assignEmployees": "Giao cho nhân viên ({count})",
+    "assignHint": "Nhân viên được giao sẽ thấy trong cổng nhân viên mục “Công việc”, có thể báo cáo tiến độ và đánh dấu hoàn thành; quá hạn sẽ nhắc nhân viên, báo quản lý và đưa vào báo cáo hằng ngày.",
+    "assignSearch": "Tìm tên hoặc cửa hàng",
+    "assignFailed": "Giao việc thất bại",
     "title": "Hạng mục công việc",
     "subtitle": "Tạo hạng mục công việc, deadline tùy chọn. Cộng tác viên có thể báo cáo trạng thái, thảo luận; nội dung tự động dịch và đồng bộ thời gian thực trên mọi thiết bị.",
     "collaborators": "Cộng tác viên",

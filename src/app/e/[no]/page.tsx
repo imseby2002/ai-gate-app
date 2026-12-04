@@ -11,6 +11,7 @@ import { ExamTaker } from '@/components/exams/ExamTaker'
 import { ExamReview } from '@/components/exams/ExamReview'
 import { PunchCard } from '@/components/hr/PunchCard'
 import { WorkTasksCard } from '@/components/hr/WorkTasksCard'
+import { WorkGoalsCard } from '@/components/hr/WorkGoalsCard'
 import type { ReactNode } from 'react'
 
 interface Me {
@@ -225,15 +226,21 @@ function PortalBody({ api, company, name, payslips, onChangePin, onLogout }: {
   // 尚未完成的工作數（分頁紅點提醒）
   useEffect(() => {
     if (view === 'tasks') return
-    fetch(`${api}/tasks`).then(r => r.ok ? r.json() : null).then(d => {
-      setPendingTasks(((d?.items ?? []) as { submission: { status: string } | null }[]).filter(i => !i.submission || i.submission.status === 'rejected').length)
-    }).catch(() => {})
+    const get = (p: string) => fetch(`${api}/${p}`).then(r => r.ok ? r.json() : null).catch(() => null)
+    Promise.all([get('tasks'), get('goals')]).then(([d, g]) => {
+      const today = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10)
+      const tasks = ((d?.items ?? []) as { submission: { status: string } | null }[]).filter(i => !i.submission || i.submission.status === 'rejected').length
+      // 目標工作：期限已到（含今天）且未完成
+      const goals = ((g?.goals ?? []) as { done: boolean; deadline: string | null }[])
+        .filter(x => !x.done && x.deadline && new Date(new Date(x.deadline).getTime() + 7 * 3600_000).toISOString().slice(0, 10) <= today).length
+      setPendingTasks(tasks + goals)
+    })
   }, [api, view])
   const setView = (v: View) => { setViewState(v); setMenu(false); history.replaceState(null, '', `#${v}`); window.scrollTo({ top: 0 }) }
 
   const tabs: [View, string, ReactNode][] = [
     ['shift', data && data.schedulable === false ? 'Nghỉ phép / 請假' : 'Lịch làm / 班表', <CalendarDays key="i" className="h-4 w-4" />],
-    ['tasks', 'Công việc / 工作回報', <ListChecks key="i" className="h-4 w-4" />],
+    ['tasks', 'Công việc / 我的工作', <ListChecks key="i" className="h-4 w-4" />],
     ['pay', 'Phiếu lương / 薪資條', <FileText key="i" className="h-4 w-4" />],
     ['exam', 'Bài kiểm tra / 我的考試', <ClipboardList key="i" className="h-4 w-4" />],
   ]
@@ -309,7 +316,7 @@ function PortalBody({ api, company, name, payslips, onChangePin, onLogout }: {
           </div>
         </div>
       )}
-      {view === 'tasks' && <div className="max-w-2xl"><WorkTasksCard api={api} onCount={setPendingTasks} /></div>}
+      {view === 'tasks' && <div className="max-w-2xl space-y-4"><WorkGoalsCard api={api} /><WorkTasksCard api={api} onCount={setPendingTasks} /></div>}
       {view === 'pay' && <div className="max-w-2xl">{payslips}</div>}
       {view === 'exam' && <div className="max-w-3xl"><ExamsCard api={api} /></div>}
       {view === 'profile' && <div className="max-w-3xl space-y-4"><CompanyEmailCard api={api} /><ProfileCard api={api} /></div>}
