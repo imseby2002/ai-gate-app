@@ -135,6 +135,15 @@ export default function CalendarPage() {
     fetch('/api/booking/active-bnb').then(r => r.json()).then(d => { if (d.canWrite === false) setCanWrite(false) }).catch(() => {})
   }, [])
 
+  // 選定日期各房型的「當日牌價」（含週末/假日規則），供右側房價欄顯示，
+  // 不再永遠顯示基礎房價。換日期才重抓。
+  const [dayPrices, setDayPrices] = useState<Record<string, number>>({})
+  useEffect(() => {
+    if (!selected) { setDayPrices({}); return }
+    fetch(`/api/booking/pricing/day?date=${selected}`)
+      .then(r => r.json()).then(d => setDayPrices(d.prices ?? {})).catch(() => setDayPrices({}))
+  }, [selected])
+
   // 房源清單不會隨月份改變，只在進頁時抓一次，換月時不重複抓（換月才會快）
   useEffect(() => {
     fetch('/api/booking/properties').then(r => r.json())
@@ -513,7 +522,7 @@ export default function CalendarPage() {
                       {closed && <span className="ml-2 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-gray-200 text-gray-600">{t('calendar.closed')}</span>}
                     </td>
                     <td className="px-3 py-3 text-center text-gray-700 text-xs">
-                      {p.base_price ? Number(p.base_price).toLocaleString() : '—'}
+                      {(() => { const pr = dayPrices[p.id] ?? p.base_price; return pr ? Number(pr).toLocaleString() : '—' })()}
                     </td>
                     <td className={`px-3 py-3 text-center font-bold text-base ${closed ? 'text-gray-400' : 'text-emerald-600'}`}>{av}</td>
                     <td className="px-3 py-3 text-center text-gray-500 hidden sm:table-cell">{bksThis.length}</td>
