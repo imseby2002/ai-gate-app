@@ -2,11 +2,12 @@ import { NextRequest, NextResponse } from 'next/server'
 import { addDays, isDate } from '@/lib/shift/time'
 import { todayVN } from '@/lib/shift/rules'
 import { computeCompletion, loadStatTasks, MAX_STAT_DAYS } from '@/lib/shift/work-stats'
+import { computeGoalStats } from '@/lib/work/goals'
 import { activeEmployees, canManage, getWorkTaskContext } from '../_ctx'
 
 const deny = (s: number) => NextResponse.json({ error: s === 401 ? 'Unauthorized' : 'Forbidden' }, { status: s })
 
-// 完成率報表。?from=&to=（預設近 7 天，最多 62 天）&store=
+// 完成率報表（週期性工作＋目標工作）。?from=&to=（預設近 7 天，最多 62 天）&store=
 export async function GET(req: NextRequest) {
   const ctx = await getWorkTaskContext()
   if (!ctx.ok) return deny(ctx.status)
@@ -22,6 +23,9 @@ export async function GET(req: NextRequest) {
   const [tasks, emps] = await Promise.all([loadStatTasks(ctx.admin, ctx.ownerId), activeEmployees(ctx)])
   const scopedTasks = tasks.filter(t => canManage(ctx, t))
   const scopedEmps = store ? emps.filter(e => e.store === store) : emps
-  const stats = await computeCompletion(ctx.admin, ctx.ownerId, scopedTasks, scopedEmps, from, to)
-  return NextResponse.json({ ...stats, storeOptions: [...new Set(emps.map(e => e.store).filter(Boolean))].sort() })
+  const [stats, goals] = await Promise.all([
+    computeCompletion(ctx.admin, ctx.ownerId, scopedTasks, scopedEmps, from, to),
+    computeGoalStats(ctx.admin, ctx.ownerId, scopedEmps, from, to, today),
+  ])
+  return NextResponse.json({ ...stats, goals, storeOptions: [...new Set(emps.map(e => e.store).filter(Boolean))].sort() })
 }
