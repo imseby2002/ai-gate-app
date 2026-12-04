@@ -2369,7 +2369,11 @@
         "style": "Chuyển đổi phong cách",
         "enhance": "Phóng to siêu phân giải",
         "printHd": "In ấn HD"
-      }
+      },
+      "archivedBadge": "Đã lưu trữ",
+      "archivedHint": "Đã lưu trữ vào Google Drive",
+      "restore": "Khôi phục",
+      "restoreFailed": "Khôi phục thất bại"
     },
     "printHd": {
       "button": "In ấn HD",

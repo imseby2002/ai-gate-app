@@ -2369,7 +2369,11 @@
         "style": "Style Transfer",
         "enhance": "Super-Resolution Upscale",
         "printHd": "Print HD"
-      }
+      },
+      "archivedBadge": "Archived",
+      "archivedHint": "Archived to Google Drive",
+      "restore": "Restore",
+      "restoreFailed": "Restore failed"
     },
     "printHd": {
       "button": "Print HD",
