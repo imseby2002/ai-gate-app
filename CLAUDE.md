@@ -17,6 +17,8 @@
 >
 > 例外：`desktop-connector/` 目錄為 AI-GATE 桌面連接器（安裝在客人 Windows 電腦的端點程式），可透過 AdsPower Local API 建立／開啟設定檔並使用瀏覽器自動化帶入文案，允許於該目錄內安裝套件。發布動作一律由使用者自行按下，不做無人值守的自動發文、互動或養號。此例外僅限 `desktop-connector/`，主 app（`src/`）只提供 `/api/connector/*` 任務 API。
 >
+> 例外：`phone-relay/` 目錄為 AI-GATE 手機中繼（使用者自己常開的 Android 手機上的 App，Kotlin），可用無障礙服務操作手機上的個人 LINE，把客服系統排入的通知（例如表單通知）自動發到使用者指定的聊天室／群組，允許於該目錄內使用 Android／Gradle 相依套件。只發送伺服器排入的通知，不做讀取他人訊息、自動回覆客人或養號。此例外僅限 `phone-relay/`，主 app（`src/`）只提供 `/api/phone-relay/*` 任務 API。
+>
 > 例外：主 app 已核准使用動畫套件 `motion`（Motion，MIT），用於公開官網進階動畫。除此之外主 app 仍不得引入新套件。
 
 ## 模型設定
