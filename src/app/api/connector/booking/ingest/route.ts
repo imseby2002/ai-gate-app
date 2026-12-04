@@ -69,7 +69,13 @@ export async function POST(req: NextRequest) {
 
   const body = await req.json().catch(() => ({}))
   const reservations: IncomingReservation[] = Array.isArray(body?.reservations) ? body.reservations : []
-  if (reservations.length === 0) return NextResponse.json({ error: '沒有訂單資料' }, { status: 400 })
+  // 對帳（可選）：連接器手動擷取時，連同「這次在後台列表看到的所有有效訂單號」與涵蓋日期範圍
+  // 一起送來，用來找出「系統有、但平台這次已經看不到」的訂單（多半是平台已取消，但 Agoda 等
+  // 列表 API 不給取消狀態，取消後只是從列表消失）。詳見函式結尾的對帳處理。
+  const reconcile = (body?.reconcile && typeof body.reconcile === 'object') ? body.reconcile as {
+    platform?: string; confirmation_ids?: unknown; coverage_from?: string; coverage_to?: string
+  } : null
+  if (reservations.length === 0 && !reconcile) return NextResponse.json({ error: '沒有訂單資料' }, { status: 400 })
   if (reservations.length > 200) return NextResponse.json({ error: '單次最多 200 筆' }, { status: 400 })
 
   const admin = createAdminClient()
@@ -248,5 +254,40 @@ export async function POST(req: NextRequest) {
     await deduplicateBookings(admin, { userId, propertyId: pid }).catch(() => {})
   }
 
-  return NextResponse.json(result)
+  // ── 對帳：找出「系統有、平台這次列表已看不到」的訂單，標疑似已取消 ─────────────
+  // Agoda 等平台列表 API 不給取消狀態，取消後訂單只是從列表消失，連接器無法分辨「取消」或
+  // 「沒抓到」。這裡用連接器手動擷取時送來的「當次完整清單 + 涵蓋日期範圍」對帳：該平台、
+  // 來源為 OTA（connector/email）、入住日落在涵蓋範圍內、非取消，但訂單號不在當次清單裡的，
+  // 標 ical_missing_since（疑似已取消，日曆黃標＋一鍵釋出），絕不自動刪，避免連接器沒抓全誤殺。
+  // 保守條件：涵蓋範圍要有效，且清單至少 1 筆（空清單不對帳，避免整段誤標）。
+  const rc: { checked: number; flagged: number; cleared: number } = { checked: 0, flagged: 0, cleared: 0 }
+  if (reconcile) {
+    const rcPlatform = normalizePlatform(reconcile.platform)
+    const ids = Array.isArray(reconcile.confirmation_ids) ? reconcile.confirmation_ids.map(v => String(v)) : []
+    const from = isYmd(reconcile.coverage_from) ? reconcile.coverage_from : null
+    const to = isYmd(reconcile.coverage_to) ? reconcile.coverage_to : null
+    if (rcPlatform && ids.length >= 1 && from && to && from <= to) {
+      const idSet = new Set(ids)
+      const { data: sysRows } = await admin.from('bookings')
+        .select('id, platform_booking_id, ical_missing_since')
+        .eq('user_id', userId).eq('platform', rcPlatform)
+        .in('source', ['connector', 'email'])
+        .gte('check_in', from).lte('check_in', to)
+        .neq('status', 'cancelled')
+      const rows = sysRows ?? []
+      rc.checked = rows.length
+      const toFlag = rows.filter(b => b.platform_booking_id && !idSet.has(String(b.platform_booking_id)) && !b.ical_missing_since).map(b => b.id)
+      const toClear = rows.filter(b => b.platform_booking_id && idSet.has(String(b.platform_booking_id)) && b.ical_missing_since).map(b => b.id)
+      if (toFlag.length) {
+        await admin.from('bookings').update({ ical_missing_since: new Date().toISOString() }).in('id', toFlag)
+        rc.flagged = toFlag.length
+      }
+      if (toClear.length) {
+        await admin.from('bookings').update({ ical_missing_since: null }).in('id', toClear)
+        rc.cleared = toClear.length
+      }
+    }
+  }
+
+  return NextResponse.json({ ...result, reconcile: reconcile ? rc : undefined })
 }

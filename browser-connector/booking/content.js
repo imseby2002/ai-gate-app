@@ -224,6 +224,20 @@ function pushNew(force) {
 chrome.runtime.onMessage.addListener((msg, _s, send) => {
   if (msg?.type === 'capture_push') {
     const n = pushNew(true);
+    // 對帳：手動擷取時，把這次在後台看到的所有有效訂單號＋涵蓋日期範圍一起送出，讓系統找出
+    // 「系統有、但平台這次列表已看不到」的訂單標疑似取消（Agoda 等取消後只是從列表消失）。
+    // 只在手動擷取做（使用者確認列表已完整載入時），自動推送不做，避免沒抓全誤判。
+    try {
+      const all = extractAll();
+      const ids = all.map(r => r.confirmation_id).filter(Boolean);
+      const dates = all.map(r => r.check_in).filter(Boolean).sort();
+      if (ids.length && alive()) {
+        chrome.runtime.sendMessage({
+          type: 'reconcile', platform: PLATFORM,
+          confirmation_ids: ids, coverage_from: dates[0], coverage_to: dates[dates.length - 1],
+        }).catch(() => {});
+      }
+    } catch (e) {}
     send?.({ ok: true, platform: PLATFORM, parsed: extractAll().length, pushed: n });
   } else if (msg?.type === 'capture_export') {
     // 優先保留「像訂單」的回應（含訂單陣列/訂單欄位），再補最近的其他回應，確保匯出含訂單 API。
