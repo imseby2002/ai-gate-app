@@ -4669,6 +4669,10 @@
     "voiceUploadSuccess": "聲紋建檔成功！"
   },
   "Work": {
+    "assignEmployees": "指派員工（{count}）",
+    "assignHint": "指派後員工會在員工專區「我的工作」看到，可回報進度與標記完成；到期未完成會提醒員工、通知主管並列入每日報表。",
+    "assignSearch": "搜尋姓名或門市",
+    "assignFailed": "指派失敗",
     "title": "工作項目",
     "subtitle": "建立工作項目，deadline 可選。協作者可回報狀態、在意見區討論，內容自動翻譯、跨裝置即時同步。",
     "collaborators": "協作者",

@@ -4669,6 +4669,10 @@
     "voiceUploadSuccess": "Voice profile enrolled successfully!"
   },
   "Work": {
+    "assignEmployees": "Assign employees ({count})",
+    "assignHint": "Assigned employees see this in the employee portal under “My work”, can report progress and mark it done; overdue items remind the employee, alert supervisors and appear in the daily report.",
+    "assignSearch": "Search name or store",
+    "assignFailed": "Assignment failed",
     "title": "Work Items",
     "subtitle": "Create work items with an optional deadline. Collaborators can report status and discuss; content is auto-translated and synced across devices in real time.",
     "collaborators": "Collaborators",

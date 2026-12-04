@@ -12,6 +12,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Building2, Wallet, UtensilsCrossed, Mic, FlaskConical, FileSpreadsheet, ClipboardList } from 'lucide-react'
 import { ExcelImportModal } from '@/components/common/ExcelImportModal'
 import type { ImportColumn } from '@/lib/excel/universal-import'
+import { AssignEmployees } from '@/components/work/AssignEmployees'
 
 const WORK_IMPORT_COLUMNS: ImportColumn[] = [
   { key: 'title', label: '任務標題', required: true, example: '完成第三季菜單研發測試', aliases: ['title', '任務標題', '工作事項', '任務', '項目'] },
@@ -754,6 +755,7 @@ function ItemRow({
             {isOwner && showMembers && (
               <ItemMembersPanel t={t} supabase={supabase} itemId={item.id} ownerId={me.id} contacts={contacts} onContactsChange={onContactsChange} />
             )}
+            {isOwner && <AssignEmployees itemId={item.id} />}
           </div>
 
           {/* 目前狀態：一行下拉（含自訂） */}
