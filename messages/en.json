@@ -14045,6 +14045,13 @@
     }
   },
   "WorkTasks": {
+    "goalTitle": "Goal completion rate",
+    "goalOpen": "In progress",
+    "goalState_ontime": "On time",
+    "goalState_late": "Done late",
+    "goalState_overdue": "Overdue",
+    "goalState_pending": "Due today",
+    "goalHint": "Counts goals (/work items) assigned to employees with a deadline in the range; items due today and not yet done are not counted. “In progress” = unfinished goals due after the range or with no deadline.",
     "viewReport": "Completion",
     "viewSetup": "Task setup",
     "today": "Today",

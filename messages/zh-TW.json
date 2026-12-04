@@ -14044,6 +14044,13 @@
     }
   },
   "WorkTasks": {
+    "goalTitle": "目標工作完成率",
+    "goalOpen": "進行中",
+    "goalState_ontime": "準時完成",
+    "goalState_late": "逾期完成",
+    "goalState_overdue": "逾期未完成",
+    "goalState_pending": "今天到期",
+    "goalHint": "統計期限落在區間內、已指派員工的目標工作（/work 工作項目）；今天到期尚未完成的不列入應完成。「進行中」＝期限在區間之後或未設期限的未完成目標。",
     "viewReport": "完成狀況",
     "viewSetup": "工作項目設定",
     "today": "今天",

@@ -4,7 +4,7 @@
 // 傳入 store＝門市排班頁（只管該門市的工作）；不傳＝人事頁（全部）
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslations } from 'next-intl'
-import { Loader2, Plus, Pencil, Trash2, CheckCircle2, Circle, ChevronLeft, ChevronRight, X, Bell, BellOff, Send, BarChart3, AlertTriangle } from 'lucide-react'
+import { Loader2, Plus, Pencil, Trash2, CheckCircle2, Circle, ChevronLeft, ChevronRight, X, Bell, BellOff, Send, BarChart3, AlertTriangle, Target } from 'lucide-react'
 import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { addDays } from '@/lib/shift/time'
@@ -462,7 +462,13 @@ interface StatsData {
   tasks: (Tally & { id: string; title: string })[]
   missed: { date: string; task: string; name: string }[]
   storeOptions: string[]
+  goals: {
+    total: Tally; open: number
+    employees: (Tally & { id: string; name: string; store: string })[]
+    items: { id: string; title: string; due: string; state: 'ontime' | 'late' | 'overdue' | 'pending'; names: string }[]
+  }
 }
+const GOAL_STATE: Record<string, string> = { ontime: 'bg-emerald-100 text-emerald-700', late: 'bg-amber-100 text-amber-700', overdue: 'bg-rose-100 text-rose-700', pending: 'bg-gray-100 text-gray-600' }
 const pctOf = (x: Tally) => (x.expected ? Math.round((x.done / x.expected) * 100) : null)
 const barCls = (p: number | null) => p === null ? 'bg-gray-200' : p >= 90 ? 'bg-emerald-500' : p >= 70 ? 'bg-amber-400' : 'bg-rose-500'
 const txtCls = (p: number | null) => p === null ? 'text-gray-400' : p >= 90 ? 'text-emerald-600' : p >= 70 ? 'text-amber-600' : 'text-rose-600'
@@ -519,9 +525,10 @@ function Stats({ store }: { store?: string }) {
       </Card>
 
       {!d ? <Card className="p-4"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></Card>
-        : d.total.expected === 0 ? <Card className="p-6 text-center text-sm text-gray-500">{t('statsEmpty')}</Card>
+        : d.total.expected === 0 && !d.goals.items.length && !d.goals.open ? <Card className="p-6 text-center text-sm text-gray-500">{t('statsEmpty')}</Card>
           : (
             <>
+              {d.total.expected > 0 && <>
               <div className="grid grid-cols-3 gap-3">
                 <Card className="p-4"><div className="text-xs text-gray-500">{t('statRate')}</div><div className={`text-3xl font-bold ${txtCls(pctOf(d.total))}`}>{pctOf(d.total)}%</div></Card>
                 <Card className="p-4"><div className="text-xs text-gray-500">{t('statDone')}</div><div className="text-3xl font-bold">{d.total.done}<span className="text-base text-gray-400">/{d.total.expected}</span></div></Card>
@@ -550,6 +557,36 @@ function Stats({ store }: { store?: string }) {
                       <div key={i} className="py-1.5 flex gap-3"><span className="text-gray-500 w-12 shrink-0">{m.date.slice(5)}</span><span className="flex-1 min-w-0 truncate">{m.task}</span><span className="text-gray-600 truncate max-w-[40%]">{m.name}</span></div>
                     ))}
                   </div>
+                </Card>
+              )}
+              </>}
+              {(d.goals.items.length > 0 || d.goals.open > 0) && (
+                <Card className="p-4 space-y-3">
+                  <div className="flex items-center gap-1.5 font-semibold"><Target className="h-4 w-4 text-indigo-600" />{t('goalTitle')}</div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div><div className="text-xs text-gray-500">{t('statRate')}</div><div className={`text-2xl font-bold ${txtCls(pctOf(d.goals.total))}`}>{pctOf(d.goals.total) ?? '—'}%</div></div>
+                    <div><div className="text-xs text-gray-500">{t('statDone')}</div><div className="text-2xl font-bold">{d.goals.total.done}<span className="text-sm text-gray-400">/{d.goals.total.expected}</span></div></div>
+                    <div><div className="text-xs text-gray-500">{t('statLate')}</div><div className="text-2xl font-bold text-amber-600">{d.goals.total.late}</div></div>
+                    <div><div className="text-xs text-gray-500">{t('goalOpen')}</div><div className="text-2xl font-bold text-indigo-600">{d.goals.open}</div></div>
+                  </div>
+                  {d.goals.employees.length > 0 && (
+                    <div><div className="text-sm font-medium mb-1">{t('statByEmployee')}</div>
+                      {[...d.goals.employees].sort((a, b) => (pctOf(a) ?? 0) - (pctOf(b) ?? 0)).map(x => <Row key={x.id} label={x.name} sub={x.store} x={x} />)}
+                    </div>
+                  )}
+                  {d.goals.items.length > 0 && (
+                    <div className="max-h-72 overflow-auto divide-y text-sm">
+                      {d.goals.items.map(g => (
+                        <div key={g.id} className="py-1.5 flex items-center gap-3">
+                          <span className="text-gray-500 w-12 shrink-0">{g.due.slice(5)}</span>
+                          <span className="flex-1 min-w-0 truncate">{g.title}</span>
+                          <span className="text-gray-600 truncate max-w-[30%]">{g.names}</span>
+                          <span className={`shrink-0 rounded-full px-2 text-[11px] ${GOAL_STATE[g.state]}`}>{t(`goalState_${g.state}`)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <p className="text-xs text-gray-500">{t('goalHint')}</p>
                 </Card>
               )}
             </>

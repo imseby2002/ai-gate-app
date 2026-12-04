@@ -14045,6 +14045,13 @@
     }
   },
   "WorkTasks": {
+    "goalTitle": "Tỷ lệ hoàn thành mục tiêu",
+    "goalOpen": "Đang thực hiện",
+    "goalState_ontime": "Đúng hạn",
+    "goalState_late": "Hoàn thành trễ",
+    "goalState_overdue": "Quá hạn",
+    "goalState_pending": "Hạn hôm nay",
+    "goalHint": "Thống kê các mục tiêu (mục /work) đã giao cho nhân viên có hạn trong khoảng thời gian; việc hạn hôm nay chưa xong không tính. “Đang thực hiện” = mục tiêu chưa xong có hạn sau khoảng thời gian hoặc không có hạn.",
     "viewReport": "Tình trạng",
     "viewSetup": "Thiết lập công việc",
     "today": "Hôm nay",
