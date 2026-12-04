@@ -15,14 +15,14 @@ async function cfg() {
   return { ...DEFAULTS, ...s };
 }
 
-async function postReservations(reservations) {
+async function postIngest(payload) {
   const { apiBase, token } = await cfg();
   if (!apiBase || !token) return { ok: false, error: '尚未設定 API 位址或配對 token' };
   try {
     const res = await fetch(`${apiBase.replace(/\/$/, '')}/api/connector/booking/ingest`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ reservations }),
+      body: JSON.stringify(payload),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) return { ok: false, error: data.error || `HTTP ${res.status}` };
@@ -31,6 +31,7 @@ async function postReservations(reservations) {
     return { ok: false, error: String(e) };
   }
 }
+const postReservations = (reservations) => postIngest({ reservations });
 
 function notify(title, message) {
   chrome.notifications.create({
@@ -53,6 +54,14 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         await chrome.storage.local.set({ lastError: r.error, lastErrorAt: Date.now() });
         sendResponse({ ok: false, error: r.error });
       }
+    } else if (msg?.type === 'reconcile' && msg.platform && Array.isArray(msg.confirmation_ids)) {
+      // 對帳請求：送出當次完整清單，系統標記「平台已看不到」的訂單為疑似取消（不自動刪）。
+      const r = await postIngest({ reconcile: {
+        platform: msg.platform, confirmation_ids: msg.confirmation_ids,
+        coverage_from: msg.coverage_from, coverage_to: msg.coverage_to,
+      } });
+      if (r.ok) await chrome.storage.local.set({ lastReconcile: Date.now(), lastReconcileResult: r.data?.reconcile ?? null });
+      sendResponse(r);
     } else if (msg?.type === 'logged_out') {
       const p = msg.platform || '平台';
       notify('後台已登出', `連接器偵測到 ${p} 後台已登出，請手動重新登入以繼續同步。`);
