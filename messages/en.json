@@ -14084,6 +14084,26 @@
     "remindChannels": "Available channels",
     "remindNoChannel": "No customer-service official account set up (LINE / Zalo / Telegram / WhatsApp)",
     "remindBound": "{n} people linked",
-    "remindHours": "Reminder times (multi-select)"
+    "remindHours": "Reminder times (multi-select)",
+    "viewStats": "Completion report",
+    "rangeToday": "Today",
+    "range7": "Last 7 days",
+    "range30": "Last 30 days",
+    "rangeMonth": "This month",
+    "allStores": "All stores",
+    "statsEmpty": "No tasks due in this period",
+    "statRate": "Completion rate",
+    "statDone": "Done / due",
+    "statLate": "Done late",
+    "statByDay": "Daily completion",
+    "statByStore": "By store",
+    "statByEmployee": "By employee (lowest first)",
+    "statByTask": "By task (lowest first)",
+    "statMissed": "Not done ({n})",
+    "reportTitle": "Daily completion report for managers",
+    "reportNow": "Send today's report now",
+    "reportNowDone": "Today's report sent",
+    "reportNowEmpty": "No tasks due today — nothing sent",
+    "reportHint": "Every day at the set time (Vietnam time) HR receives today's completion rate, per-store rates and unfinished staff/tasks: always as an in-app notice, plus Telegram / Email per the HR notification settings."
   }
 }

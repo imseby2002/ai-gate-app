@@ -14084,6 +14084,26 @@
     "remindChannels": "Kênh có thể liên kết",
     "remindNoChannel": "Chưa thiết lập tài khoản CSKH chính thức (LINE / Zalo / Telegram / WhatsApp)",
     "remindBound": "Đã liên kết {n} người",
-    "remindHours": "Giờ nhắc (chọn nhiều)"
+    "remindHours": "Giờ nhắc (chọn nhiều)",
+    "viewStats": "Báo cáo tỷ lệ hoàn thành",
+    "rangeToday": "Hôm nay",
+    "range7": "7 ngày",
+    "range30": "30 ngày",
+    "rangeMonth": "Tháng này",
+    "allStores": "Tất cả cửa hàng",
+    "statsEmpty": "Không có công việc đến hạn trong khoảng này",
+    "statRate": "Tỷ lệ hoàn thành",
+    "statDone": "Đã làm / cần làm",
+    "statLate": "Hoàn thành trễ",
+    "statByDay": "Theo ngày",
+    "statByStore": "Theo cửa hàng",
+    "statByEmployee": "Theo nhân viên (thấp → cao)",
+    "statByTask": "Theo công việc (thấp → cao)",
+    "statMissed": "Chưa hoàn thành ({n})",
+    "reportTitle": "Báo cáo hoàn thành hằng ngày cho quản lý",
+    "reportNow": "Gửi báo cáo hôm nay",
+    "reportNowDone": "Đã gửi báo cáo hôm nay",
+    "reportNowEmpty": "Hôm nay không có việc đến hạn, chưa gửi",
+    "reportHint": "Mỗi ngày vào giờ đã đặt (giờ Việt Nam) gửi cho nhân sự tỷ lệ hoàn thành trong ngày, theo cửa hàng và nhân viên/việc chưa làm: luôn có thông báo trong hệ thống, Telegram / Email theo cài đặt thông báo nhân sự."
   }
 }

@@ -4,7 +4,7 @@
 // 傳入 store＝門市排班頁（只管該門市的工作）；不傳＝人事頁（全部）
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslations } from 'next-intl'
-import { Loader2, Plus, Pencil, Trash2, CheckCircle2, Circle, ChevronLeft, ChevronRight, X, Bell, BellOff, Send } from 'lucide-react'
+import { Loader2, Plus, Pencil, Trash2, CheckCircle2, Circle, ChevronLeft, ChevronRight, X, Bell, BellOff, Send, BarChart3 } from 'lucide-react'
 import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { addDays } from '@/lib/shift/time'
@@ -27,17 +27,17 @@ const STATUS_CLS = { approved: 'bg-emerald-100 text-emerald-700', rejected: 'bg-
 
 export function WorkTasksAdmin({ store }: { store?: string }) {
   const t = useTranslations('WorkTasks')
-  const [view, setView] = useState<'report' | 'setup'>('report')
+  const [view, setView] = useState<'report' | 'stats' | 'setup'>('report')
   return (
     <div className="space-y-3">
       <div className="flex gap-1 rounded-lg bg-gray-100 dark:bg-gray-900 p-1 w-fit">
-        {(['report', 'setup'] as const).map(v => (
+        {(['report', 'stats', 'setup'] as const).map(v => (
           <button key={v} onClick={() => setView(v)} className={`px-3 py-1.5 rounded-md text-sm ${view === v ? 'bg-white dark:bg-gray-800 shadow-sm font-medium' : 'text-gray-500'}`}>
-            {v === 'report' ? t('viewReport') : t('viewSetup')}
+            {v === 'report' ? t('viewReport') : v === 'stats' ? t('viewStats') : t('viewSetup')}
           </button>
         ))}
       </div>
-      {view === 'report' ? <Reports store={store} /> : <Setup store={store} />}
+      {view === 'report' ? <Reports store={store} /> : view === 'stats' ? <Stats store={store} /> : <Setup store={store} />}
     </div>
   )
 }
@@ -351,7 +351,7 @@ const CH_LABEL: Record<string, string> = { line: 'LINE', zalo: 'Zalo', telegram:
 // 未完成提醒設定：提醒時段（越南時間整點）、啟用、立即提醒
 function RemindSettings() {
   const t = useTranslations('WorkTasks')
-  const [st, setSt] = useState<{ remind_enabled: boolean; remind_hours: number[]; channels: string[]; bound_employees: number; can_edit: boolean } | null>(null)
+  const [st, setSt] = useState<{ remind_enabled: boolean; remind_hours: number[]; report_enabled: boolean; report_hour: number; channels: string[]; bound_employees: number; can_edit: boolean } | null>(null)
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
   useEffect(() => {
@@ -359,7 +359,9 @@ function RemindSettings() {
   }, [])
   if (!st) return null
 
-  async function save(next: { remind_enabled: boolean; remind_hours: number[] }) {
+  async function save(patch: Partial<{ remind_enabled: boolean; remind_hours: number[]; report_enabled: boolean; report_hour: number }>) {
+    if (!st) return
+    const next = { remind_enabled: st.remind_enabled, remind_hours: st.remind_hours, report_enabled: st.report_enabled, report_hour: st.report_hour, ...patch }
     setSt(s => s && { ...s, ...next }); setMsg('')
     const r = await fetch('/api/work-tasks/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(next) })
     setMsg(r.ok ? t('saved') : t('failed'))
@@ -372,8 +374,14 @@ function RemindSettings() {
     setBusy(false)
     setMsg(r.ok ? t('remindNowDone', { employees: d.employees ?? 0, sent: d.sent ?? 0 }) : (d.error ?? t('failed')))
   }
+  async function reportNow() {
+    setBusy(true); setMsg('')
+    const r = await fetch('/api/work-tasks/settings?report=1', { method: 'POST' })
+    const d = await r.json().catch(() => ({}))
+    setBusy(false)
+    setMsg(r.ok ? (d.reports ? t('reportNowDone') : t('reportNowEmpty')) : (d.error ?? t('failed')))
+  }
   const toggleHour = (h: number) => save({
-    remind_enabled: st.remind_enabled,
     remind_hours: st.remind_hours.includes(h) ? st.remind_hours.filter(x => x !== h) : [...st.remind_hours, h].sort((a, b) => a - b),
   })
 
@@ -382,7 +390,7 @@ function RemindSettings() {
       <div className="flex flex-wrap items-center gap-2">
         <Bell className="h-4 w-4 text-indigo-600" /><span className="font-semibold">{t('remindTitle')}</span>
         <label className="flex items-center gap-1.5 text-sm ml-2">
-          <input type="checkbox" disabled={!st.can_edit} checked={st.remind_enabled} onChange={e => save({ remind_enabled: e.target.checked, remind_hours: st.remind_hours })} />{t('remindEnabled')}
+          <input type="checkbox" disabled={!st.can_edit} checked={st.remind_enabled} onChange={e => save({ remind_enabled: e.target.checked })} />{t('remindEnabled')}
         </label>
         {st.can_edit && <Button size="sm" variant="outline" className="ml-auto gap-1" disabled={busy} onClick={remindNow}>
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}{t('remindNow')}
@@ -406,8 +414,126 @@ function RemindSettings() {
           </div>
         </div>
       )}
+      <div className="border-t pt-3 flex flex-wrap items-center gap-2">
+        <BarChart3 className="h-4 w-4 text-indigo-600" /><span className="font-semibold">{t('reportTitle')}</span>
+        <label className="flex items-center gap-1.5 text-sm ml-2">
+          <input type="checkbox" disabled={!st.can_edit} checked={st.report_enabled} onChange={e => save({ report_enabled: e.target.checked })} />{t('remindEnabled')}
+        </label>
+        {st.report_enabled && (
+          <select disabled={!st.can_edit} value={st.report_hour} onChange={e => save({ report_hour: Number(e.target.value) })} className={inputCls}>
+            {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{String(h).padStart(2, '0')}:00</option>)}
+          </select>
+        )}
+        {st.can_edit && <Button size="sm" variant="outline" className="ml-auto gap-1" disabled={busy} onClick={reportNow}><Send className="h-4 w-4" />{t('reportNow')}</Button>}
+      </div>
+      <p className="text-xs text-gray-500">{t('reportHint')}</p>
       {msg && <p className="text-sm text-gray-600">{msg}</p>}
     </Card>
   )
 }
 
+
+interface Tally { expected: number; done: number; late: number }
+interface StatsData {
+  from: string; to: string; total: Tally
+  days: (Tally & { date: string })[]
+  employees: (Tally & { id: string; name: string; store: string })[]
+  stores: (Tally & { store: string })[]
+  tasks: (Tally & { id: string; title: string })[]
+  missed: { date: string; task: string; name: string }[]
+  storeOptions: string[]
+}
+const pctOf = (x: Tally) => (x.expected ? Math.round((x.done / x.expected) * 100) : null)
+const barCls = (p: number | null) => p === null ? 'bg-gray-200' : p >= 90 ? 'bg-emerald-500' : p >= 70 ? 'bg-amber-400' : 'bg-rose-500'
+const txtCls = (p: number | null) => p === null ? 'text-gray-400' : p >= 90 ? 'text-emerald-600' : p >= 70 ? 'text-amber-600' : 'text-rose-600'
+
+// 主管完成率報表：區間內每日／門市／員工／工作項目的完成率與未完成明細
+function Stats({ store }: { store?: string }) {
+  const t = useTranslations('WorkTasks')
+  const today = vnToday()
+  const [range, setRange] = useState({ from: addDays(today, -6), to: today })
+  const [storeF, setStoreF] = useState(store ?? '')
+  const [d, setD] = useState<StatsData | null>(null)
+  const load = useCallback(async () => {
+    const q = new URLSearchParams(range)
+    if (storeF) q.set('store', storeF)
+    const r = await fetch(`/api/work-tasks/stats?${q}`)
+    setD(r.ok ? await r.json() : null)
+  }, [range, storeF])
+  useEffect(() => { load() }, [load])
+
+  const presets: [string, string, string][] = [
+    [t('rangeToday'), today, today],
+    [t('range7'), addDays(today, -6), today],
+    [t('range30'), addDays(today, -29), today],
+    [t('rangeMonth'), today.slice(0, 8) + '01', today],
+  ]
+  const Row = ({ label, sub, x }: { label: string; sub?: string; x: Tally }) => {
+    const p = pctOf(x)
+    return (
+      <div className="flex items-center gap-3 py-1.5">
+        <div className="w-36 sm:w-48 min-w-0 truncate text-sm">{label}{sub && <span className="text-xs text-gray-400"> · {sub}</span>}</div>
+        <div className="flex-1 h-2.5 rounded-full bg-gray-100 dark:bg-gray-800 overflow-hidden"><div className={`h-full ${barCls(p)}`} style={{ width: `${p ?? 0}%` }} /></div>
+        <div className={`w-28 text-right text-sm tabular-nums ${txtCls(p)}`}>{p ?? '—'}% <span className="text-xs text-gray-400">{x.done}/{x.expected}</span></div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-3">
+      <Card className="p-4 flex flex-wrap items-end gap-2">
+        <div className="flex gap-1">
+          {presets.map(([label, f, to]) => (
+            <Button key={label} size="sm" variant={range.from === f && range.to === to ? 'default' : 'outline'} onClick={() => setRange({ from: f, to })}>{label}</Button>
+          ))}
+        </div>
+        <input type="date" value={range.from} max={range.to} onChange={e => e.target.value && setRange(r => ({ ...r, from: e.target.value }))} className={inputCls} />
+        <span className="text-gray-400 pb-2">~</span>
+        <input type="date" value={range.to} max={today} onChange={e => e.target.value && setRange(r => ({ ...r, to: e.target.value }))} className={inputCls} />
+        {!store && (d?.storeOptions.length ?? 0) > 1 && (
+          <select value={storeF} onChange={e => setStoreF(e.target.value)} className={inputCls}>
+            <option value="">{t('allStores')}</option>
+            {d!.storeOptions.map(s => <option key={s} value={s}>{s}</option>)}
+          </select>
+        )}
+      </Card>
+
+      {!d ? <Card className="p-4"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></Card>
+        : d.total.expected === 0 ? <Card className="p-6 text-center text-sm text-gray-500">{t('statsEmpty')}</Card>
+          : (
+            <>
+              <div className="grid grid-cols-3 gap-3">
+                <Card className="p-4"><div className="text-xs text-gray-500">{t('statRate')}</div><div className={`text-3xl font-bold ${txtCls(pctOf(d.total))}`}>{pctOf(d.total)}%</div></Card>
+                <Card className="p-4"><div className="text-xs text-gray-500">{t('statDone')}</div><div className="text-3xl font-bold">{d.total.done}<span className="text-base text-gray-400">/{d.total.expected}</span></div></Card>
+                <Card className="p-4"><div className="text-xs text-gray-500">{t('statLate')}</div><div className="text-3xl font-bold text-amber-600">{d.total.late}</div></Card>
+              </div>
+              {d.days.length > 1 && (
+                <Card className="p-4"><div className="font-semibold text-sm mb-1">{t('statByDay')}</div>
+                  {[...d.days].reverse().filter(x => x.expected).map(x => <Row key={x.date} label={x.date.slice(5)} x={x} />)}
+                </Card>
+              )}
+              {d.stores.length > 1 && (
+                <Card className="p-4"><div className="font-semibold text-sm mb-1">{t('statByStore')}</div>
+                  {d.stores.map(x => <Row key={x.store} label={x.store} x={x} />)}
+                </Card>
+              )}
+              <Card className="p-4"><div className="font-semibold text-sm mb-1">{t('statByEmployee')}</div>
+                {[...d.employees].sort((a, b) => (pctOf(a) ?? 0) - (pctOf(b) ?? 0)).map(x => <Row key={x.id} label={x.name} sub={x.store} x={x} />)}
+              </Card>
+              <Card className="p-4"><div className="font-semibold text-sm mb-1">{t('statByTask')}</div>
+                {[...d.tasks].sort((a, b) => (pctOf(a) ?? 0) - (pctOf(b) ?? 0)).map(x => <Row key={x.id} label={x.title} x={x} />)}
+              </Card>
+              {d.missed.length > 0 && (
+                <Card className="p-4"><div className="font-semibold text-sm mb-2">{t('statMissed', { n: d.missed.length })}</div>
+                  <div className="max-h-72 overflow-auto divide-y text-sm">
+                    {d.missed.map((m, i) => (
+                      <div key={i} className="py-1.5 flex gap-3"><span className="text-gray-500 w-12 shrink-0">{m.date.slice(5)}</span><span className="flex-1 min-w-0 truncate">{m.task}</span><span className="text-gray-600 truncate max-w-[40%]">{m.name}</span></div>
+                    ))}
+                  </div>
+                </Card>
+              )}
+            </>
+          )}
+    </div>
+  )
+}
