@@ -2369,7 +2369,11 @@
         "style": "風格轉換",
         "enhance": "超高解析度放大",
         "printHd": "列印高解析"
-      }
+      },
+      "archivedBadge": "已歸檔",
+      "archivedHint": "已歸檔到 Google Drive",
+      "restore": "還原",
+      "restoreFailed": "還原失敗"
     },
     "printHd": {
       "button": "列印高解析",

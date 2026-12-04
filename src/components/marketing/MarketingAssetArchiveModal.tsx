@@ -6,7 +6,7 @@ import { useTranslations } from 'next-intl'
 import {
   X, Download, Copy, Trash2, Eye, RefreshCw, Loader2,
   Sparkles, Image as ImageIcon, Video, ExternalLink, ArrowRight,
-  Check, AlertCircle, FolderArchive, Play
+  Check, AlertCircle, FolderArchive, Play, ArchiveRestore
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -35,6 +35,7 @@ export function MarketingAssetArchiveModal({
   const [previewAsset, setPreviewAsset] = useState<UserAssetItem | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [restoringId, setRestoringId] = useState<string | null>(null)
 
   const defaultSelectText = selectButtonText || t('loadToWorkbench')
 
@@ -75,6 +76,25 @@ export function MarketingAssetArchiveModal({
     navigator.clipboard.writeText(asset.url)
     setCopiedId(asset.id)
     setTimeout(() => setCopiedId(null), 2000)
+  }
+
+  const handleRestore = async (asset: UserAssetItem) => {
+    if (!asset.archiveId) return
+    setRestoringId(asset.id)
+    try {
+      const res = await fetch('/api/marketing/assets/restore', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ archiveId: asset.archiveId }),
+      })
+      const data = await res.json()
+      if (!res.ok || !data.ok) throw new Error(data.error || t('restoreFailed'))
+      await fetchAssets()
+    } catch (err: any) {
+      alert(err.message || t('restoreFailed'))
+    } finally {
+      setRestoringId(null)
+    }
   }
 
   const handleDelete = async (asset: UserAssetItem) => {
@@ -220,6 +240,34 @@ export function MarketingAssetArchiveModal({
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
               {filteredAssets.map(asset => {
                 const localizedType = getLocalizedTypeLabel(asset)
+                if (asset.archived) {
+                  return (
+                    <div key={asset.id} className="relative rounded-xl border bg-card overflow-hidden flex flex-col justify-between">
+                      <div className="relative aspect-square w-full bg-muted flex flex-col items-center justify-center gap-2 text-muted-foreground p-3 text-center">
+                        <FolderArchive className="h-8 w-8" />
+                        <span className="text-[11px]">{t('archivedHint')}</span>
+                        <div className="absolute top-2 left-2">
+                          <Badge className="text-[10px] px-1.5 py-0 bg-black/70 text-white font-semibold border-0">
+                            {localizedType}・{t('archivedBadge')}
+                          </Badge>
+                        </div>
+                      </div>
+                      <div className="p-2.5 space-y-1.5 border-t bg-card text-xs">
+                        <div className="text-muted-foreground text-[11px]">{formatTime(asset.createdAt)}</div>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={restoringId === asset.id}
+                          onClick={() => handleRestore(asset)}
+                          className="w-full h-7 text-[11px] gap-1 font-semibold"
+                        >
+                          {restoringId === asset.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <ArchiveRestore className="h-3 w-3" />}
+                          <span>{t('restore')}</span>
+                        </Button>
+                      </div>
+                    </div>
+                  )
+                }
                 return (
                   <div
                     key={asset.id}

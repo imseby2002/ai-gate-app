@@ -2,7 +2,7 @@
 
 import { Suspense, useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
-import { Database, Loader2, Play, Link2, CheckCircle2, XCircle } from 'lucide-react'
+import { Database, Loader2, Play, Link2, CheckCircle2, XCircle, FolderArchive } from 'lucide-react'
 
 interface BackupStatus {
   connected: boolean
@@ -32,6 +32,33 @@ function DbBackupContent() {
   }, [])
 
   useEffect(() => { load() }, [load])
+
+  const [archive, setArchive] = useState<{ count: number; sizeMb: number; lastArchivedAt: string | null } | null>(null)
+  const [archiving, setArchiving] = useState(false)
+  const [archiveMsg, setArchiveMsg] = useState('')
+  const loadArchive = useCallback(() => {
+    fetch('/api/admin/storage-archive').then(r => r.json()).then(setArchive)
+  }, [])
+  useEffect(() => { loadArchive() }, [loadArchive])
+
+  async function archiveNow(minAgeDays: number) {
+    setArchiving(true)
+    setArchiveMsg('')
+    try {
+      const res = await fetch('/api/admin/storage-archive', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ minAgeDays }),
+      })
+      const d = await res.json()
+      setArchiveMsg(d.ok
+        ? `✅ 已歸檔 ${d.archived} 個檔案（${d.sizeMb} MB）${d.failed ? `，失敗 ${d.failed} 個` : ''}${d.remaining ? '，還有剩餘，請再按一次' : ''}`
+        : `❌ ${d.error}`)
+      loadArchive()
+    } finally {
+      setArchiving(false)
+    }
+  }
 
   const [callbackUri, setCallbackUri] = useState('')
   useEffect(() => { setCallbackUri(`${window.location.origin}/api/admin/db-backup/callback`) }, [])
@@ -112,6 +139,41 @@ function DbBackupContent() {
           </button>
         </div>
         {msg && <p className="text-sm">{msg}</p>}
+      </div>
+
+      <div className="bg-card rounded-2xl border p-6 space-y-3 shadow-sm">
+        <div className="flex items-start gap-2">
+          <FolderArchive className="h-5 w-5 text-violet-500 mt-0.5" />
+          <div>
+            <div className="text-sm font-bold">素材歸檔</div>
+            <p className="text-xs text-muted-foreground">每天自動把行銷素材中沒被引用、超過 30 天的檔案搬到 Google Drive「AI-GATE 素材歸檔」，釋放 Supabase 空間；使用者可在素材庫一鍵還原。</p>
+          </div>
+        </div>
+        {archive && (
+          <div className="text-sm">
+            已歸檔：{archive.count} 個檔案（{archive.sizeMb} MB）
+            {archive.lastArchivedAt && <span className="text-muted-foreground">・最近 {new Date(archive.lastArchivedAt).toLocaleString('zh-TW')}</span>}
+          </div>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => archiveNow(30)}
+            disabled={archiving || !status.connected}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border hover:bg-accent disabled:opacity-60 text-sm font-medium transition-colors cursor-pointer"
+          >
+            {archiving ? <Loader2 className="h-4 w-4 animate-spin" /> : <FolderArchive className="h-4 w-4" />}
+            歸檔超過 30 天
+          </button>
+          <button
+            onClick={() => { if (confirm('把所有沒被引用的素材（略過 24 小時內的新檔）搬到 Google Drive？')) archiveNow(1) }}
+            disabled={archiving || !status.connected}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 disabled:opacity-60 text-white text-sm font-bold transition-colors cursor-pointer"
+          >
+            {archiving ? <Loader2 className="h-4 w-4 animate-spin" /> : <FolderArchive className="h-4 w-4" />}
+            全部歸檔
+          </button>
+        </div>
+        {archiveMsg && <p className="text-sm">{archiveMsg}</p>}
       </div>
 
       <div className="bg-card rounded-2xl border p-6 space-y-3 shadow-sm">
