@@ -14083,6 +14083,26 @@
     "remindChannels": "可綁定通道",
     "remindNoChannel": "尚未設定客服官方帳號（LINE／Zalo／Telegram／WhatsApp）",
     "remindBound": "已綁定 {n} 人",
-    "remindHours": "提醒時段（可多選）"
+    "remindHours": "提醒時段（可多選）",
+    "viewStats": "完成率報表",
+    "rangeToday": "今天",
+    "range7": "近 7 天",
+    "range30": "近 30 天",
+    "rangeMonth": "本月",
+    "allStores": "全部門市",
+    "statsEmpty": "此區間沒有到期的工作",
+    "statRate": "完成率",
+    "statDone": "已完成／應完成",
+    "statLate": "逾期完成",
+    "statByDay": "每日完成率",
+    "statByStore": "各門市",
+    "statByEmployee": "各員工（由低到高）",
+    "statByTask": "各工作項目（由低到高）",
+    "statMissed": "未完成明細（{n}）",
+    "reportTitle": "主管每日完成率報表",
+    "reportNow": "立即寄送今日報表",
+    "reportNowDone": "已寄送今日報表",
+    "reportNowEmpty": "今天沒有到期的工作，未寄送",
+    "reportHint": "每天在設定時間（越南時間）把當天完成率、各門市、未完成員工與項目寄給人事：站內通知一定會有，Telegram／Email 依人事設定的通知開關。"
   }
 }
