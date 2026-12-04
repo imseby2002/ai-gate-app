@@ -34,8 +34,11 @@ export async function buildPropertyICal(
       .eq('user_id', property.user_id).eq('property_id', property.id).in('status', ['pending', 'confirmed']),
     supabase.from('public_bookings').select('id, check_in, check_out')
       .eq('host_user_id', property.user_id).eq('property_id', property.id).in('status', ['pending', 'confirmed']),
-    supabase.from('blocked_dates').select('id, date')
-      .eq('user_id', property.user_id).eq('property_id', property.id).eq('reason', 'owner_block'),
+    // 匯出所有房況封鎖，不只手動關房（owner_block）：Trip iCal 等「只擋房況不建訂單」的
+    // 佔用是 reason='booking' 的 blocked_dates，若不匯出，下游（Booking→Agoda 等）就看不到
+    // 這些佔用而超賣。已被 bookings range 涵蓋的日期重複匯出無害（OTA 看重疊都關房）。
+    supabase.from('blocked_dates').select('id, date, reason')
+      .eq('user_id', property.user_id).eq('property_id', property.id),
   ])
 
   const ranges: Range[] = []
@@ -49,7 +52,7 @@ export async function buildPropertyICal(
   }
   for (const b of (blk ?? [])) {
     if (!b.date) continue
-    ranges.push({ start: b.date, end: addDay(b.date), uid: `bl-${b.id}@${uid}`, summary: '關房' })
+    ranges.push({ start: b.date, end: addDay(b.date), uid: `bl-${b.id}@${uid}`, summary: b.reason === 'owner_block' ? '關房' : '已佔用' })
   }
 
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
