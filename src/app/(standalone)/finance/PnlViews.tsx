@@ -14,6 +14,8 @@ interface SeriesRow { period: string; line_code: string; amount: number; source:
 type Vals = Record<string, number>
 
 const HQ_CODE = '__HQ__'
+/** 營業單位：門市、倉庫；辦公室與總部／未歸屬是費用中心，不算營業單位 */
+const isUnit = (s: Store) => s.code !== HQ_CODE && s.kind !== 'office' && s.kind !== 'group'
 const fmt = (n: number, locale: string) => n === 0 ? '–' : Math.round(n).toLocaleString(locale === 'vi' ? 'vi-VN' : locale === 'en' ? 'en-US' : 'zh-TW')
 const pct = (v: number, base: number) => base && v ? (v / base * 100).toFixed(1) + '%' : ''
 const thisMonth = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` }
@@ -46,7 +48,7 @@ export function resolveStore(vals: Vals, lines: PnlLine[], map: Record<string, P
 
 const rowBg = (kind: string) => kind === 'revenue' ? 'bg-blue-50 dark:bg-blue-950/40 font-bold' : kind === 'subtotal' ? 'bg-gray-100 dark:bg-gray-800 font-semibold' : 'bg-white dark:bg-gray-950'
 
-interface Col { key: string; title: string; sub?: string; vals: Vals; manual: Set<string>; logs?: Record<string, number>; storeId?: string; period?: string }
+interface Col { key: string; title: string; sub?: string; tone?: 'total' | 'office'; vals: Vals; manual: Set<string>; logs?: Record<string, number>; storeId?: string; period?: string }
 
 /** 把目前畫面上的表格（科目 × 欄）匯出成 Excel；第二張表列出人工修改過的格子 */
 function exportPnl(filename: string, sheetName: string, cols: Col[], lines: PnlLine[], hdr: { line: string; manualSheet: string; col: string; amount: string }) {
@@ -72,8 +74,8 @@ function PnlTable({ cols, lines, showPct, onCell }: { cols: Col[]; lines: PnlLin
         <thead>
           <tr>
             <th className="sticky left-0 top-0 z-30 bg-gray-50 dark:bg-gray-900 text-left px-2 py-2 border-b border-r w-40 min-w-40 max-w-40">{t('lineColHeader')}</th>
-            {cols.map(c => (
-              <th key={c.key} className="sticky top-0 z-20 bg-gray-50 dark:bg-gray-900 px-2 py-2 border-b border-r text-right min-w-[112px] max-w-[160px]">
+            {cols.map((c, i) => (
+              <th key={c.key} className={`sticky top-0 z-20 px-2 py-2 border-b border-r text-right min-w-[112px] max-w-[160px] ${c.tone === 'office' ? 'bg-slate-200 dark:bg-slate-800' : c.tone === 'total' ? 'bg-blue-50 dark:bg-blue-950' : 'bg-gray-50 dark:bg-gray-900'} ${c.tone === 'office' && cols[i - 1]?.tone !== 'office' ? 'border-l-4 border-l-slate-400' : ''}`}>
                 <div className="font-semibold truncate" title={c.title}>{c.title}</div>
                 {c.sub && <div className="text-[10px] font-normal text-gray-400 truncate">{c.sub}</div>}
               </th>
@@ -87,8 +89,9 @@ function PnlTable({ cols, lines, showPct, onCell }: { cols: Col[]; lines: PnlLin
                 <div className="truncate" title={`${line.zh} ${line.vi}`}>{line.zh}</div>
                 <div className="text-[10px] text-gray-400 font-normal truncate">{line.vi}</div>
               </td>
-              {cols.map(c => {
+              {cols.map((c, i) => {
                 const v = c.vals[line.code] ?? 0
+                const officeEdge = c.tone === 'office' && cols[i - 1]?.tone !== 'office'
                 const manual = c.manual.has(line.code)
                 const logs = c.logs?.[line.code] ?? 0
                 const click = onCell && c.storeId && c.period && editable(line)
@@ -96,7 +99,7 @@ function PnlTable({ cols, lines, showPct, onCell }: { cols: Col[]; lines: PnlLin
                   <td key={c.key}
                     onClick={click ? () => onCell!(c, line) : undefined}
                     title={manual ? t('pnlManualTip') : click ? t('pnlClickTip') : undefined}
-                    className={`px-2 py-1 border-b border-r text-right tabular-nums whitespace-nowrap ${rowBg(line.kind)} ${manual ? '!bg-amber-50 dark:!bg-amber-950/40' : ''} ${click ? 'cursor-pointer hover:!bg-blue-100 dark:hover:!bg-blue-900/40' : ''}`}>
+                    className={`px-2 py-1 border-b border-r text-right tabular-nums whitespace-nowrap ${rowBg(line.kind)} ${manual ? '!bg-amber-50 dark:!bg-amber-950/40' : ''} ${click ? 'cursor-pointer hover:!bg-blue-100 dark:hover:!bg-blue-900/40' : ''} ${officeEdge ? 'border-l-4 border-l-slate-400' : ''} ${c.tone === 'office' ? 'text-slate-600 dark:text-slate-300' : ''}`}>
                     <div className="flex items-center justify-end gap-1">
                       {manual && <span className="h-1.5 w-1.5 rounded-full bg-amber-500 shrink-0" />}
                       {!manual && logs > 0 && <History className="h-3 w-3 text-gray-300 shrink-0" />}
@@ -161,14 +164,19 @@ export function CompareView({ lines: allLines }: { lines: PnlLine[] }) {
       for (const [k, n] of Object.entries(logCounts)) { const [sid, lc] = k.split('|'); if (sid === s.id) logs[lc] = n }
       return {
         key: s.id, storeId: s.id, period, title: s.code === HQ_CODE ? t('pnlHqCol') : s.name,
-        sub: s.code === HQ_CODE ? t('pnlHqSub') : `${s.code} · ${STORE_KIND_LABEL[s.kind] ?? s.kind}`,
+        sub: s.code === HQ_CODE ? t('pnlHqSub') : s.kind === 'office' ? t('pnlOfficeSub') : `${s.code} · ${STORE_KIND_LABEL[s.kind] ?? s.kind}`,
+        tone: isUnit(s) ? undefined : 'office' as const,
         vals: resolveStore(valsBy[s.id], allLines, lineMap), manual: manualBy[s.id], logs,
       }
     })
     const visible = hideEmpty ? storeCols.filter(c => lines.some(l => l.kind !== 'subtotal' && (c.vals[l.code] ?? 0) !== 0)) : storeCols
-    const total: Vals = {}
-    for (const l of lines) total[l.code] = visible.reduce((s, c) => s + (c.vals[l.code] ?? 0), 0)
-    return [{ key: '__total', title: t('pnlTotalCol'), sub: t('pnlStoreCount', { n: visible.length }), vals: total, manual: new Set<string>() }, ...visible]
+    // 辦公室／總部不是營業單位：獨立放在最右側，不列入「營業單位合計」
+    const units = visible.filter(c => c.tone !== 'office')
+    const offices = visible.filter(c => c.tone === 'office')
+    const sum = (cs: Col[]) => { const v: Vals = {}; for (const l of lines) v[l.code] = cs.reduce((s, c) => s + (c.vals[l.code] ?? 0), 0); return v }
+    const head: Col[] = [{ key: '__total', title: t('pnlTotalCol'), sub: offices.length ? t('pnlTotalInclOffice') : t('pnlStoreCount', { n: units.length }), vals: sum(visible), manual: new Set<string>(), tone: 'total' }]
+    if (offices.length) head.push({ key: '__units', title: t('pnlUnitsTotalCol'), sub: t('pnlStoreCount', { n: units.length }), vals: sum(units), manual: new Set<string>(), tone: 'total' })
+    return [...head, ...units, ...offices]
   }, [stores, entries, auto, logCounts, allLines, lineMap, lines, hideEmpty, period, t, STORE_KIND_LABEL])
 
   return (
@@ -210,7 +218,7 @@ export function CompareView({ lines: allLines }: { lines: PnlLine[] }) {
 // ── 單店趨勢：選一門市，近 12 個月並排 ──
 export function TrendView({ stores, lines: allLines }: { stores: Store[]; lines: PnlLine[] }) {
   const t = useTranslations('FinancePage')
-  const [storeId, setStoreId] = useState(stores[0]?.id ?? '')
+  const [storeId, setStoreId] = useState((stores.find(isUnit) ?? stores[0])?.id ?? '')
   const [auto, setAuto] = useState<Record<string, Vals>>({})
   const [series, setSeries] = useState<SeriesRow[]>([])
   const [loading, setLoading] = useState(false)
@@ -219,7 +227,7 @@ export function TrendView({ stores, lines: allLines }: { stores: Store[]; lines:
 
   const lineMap = useMemo(() => Object.fromEntries(allLines.map(l => [l.code, l])), [allLines])
   const lines = useMemo(() => allLines.filter(l => l.section !== 'compare' && !l.archived), [allLines])
-  useEffect(() => { if (!storeId && stores[0]) setStoreId(stores[0].id) }, [stores, storeId])
+  useEffect(() => { const d = stores.find(isUnit) ?? stores[0]; if (!storeId && d) setStoreId(d.id) }, [stores, storeId])
 
   const load = useCallback(async () => {
     if (!storeId) return
@@ -248,7 +256,14 @@ export function TrendView({ stores, lines: allLines }: { stores: Store[]; lines:
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm text-gray-500">{t('storeLabel')}</span>
         <select value={storeId} onChange={e => setStoreId(e.target.value)} className="h-8 rounded-md border bg-background px-2 text-sm min-w-[140px]">
-          {stores.map(s => <option key={s.id} value={s.id}>{s.code === HQ_CODE ? t('pnlHqCol') : s.name}</option>)}
+          <optgroup label={t('pnlUnitsGroup')}>
+            {stores.filter(isUnit).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </optgroup>
+          {stores.some(s => !isUnit(s)) && (
+            <optgroup label={t('pnlOfficeGroup')}>
+              {stores.filter(s => !isUnit(s)).map(s => <option key={s.id} value={s.id}>{s.code === HQ_CODE ? t('pnlHqCol') : s.name}</option>)}
+            </optgroup>
+          )}
         </select>
         <Button variant="outline" size="sm" onClick={load} disabled={loading} className="gap-1.5 h-8">
           {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}{t('refresh')}
