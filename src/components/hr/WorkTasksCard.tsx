@@ -206,7 +206,7 @@ function TaskRow({ api, item, today, open, onToggle, onDone }: {
 const CH_LABEL: Record<string, string> = { line: 'LINE', zalo: 'Zalo', telegram: 'Telegram', whatsapp: 'WhatsApp' }
 interface ChannelData {
   bound: { channel: string; display_name: string }[]
-  available: { channel: string; link: string }[]
+  available: { channel: string; link: string; name?: string }[]
   code: string | null
   expires_at: string | null
 }
@@ -250,11 +250,11 @@ function NotifyBindCard({ api }: { api: string }) {
       )}
       {d.available.length > 0 && (!open || !d.code ? (
         <Button size="sm" variant="outline" onClick={getCode} disabled={busy} className="gap-1">
-          {busy && <Loader2 className="h-4 w-4 animate-spin" />}Liên kết {d.available.map(a => CH_LABEL[a.channel]).join(' / ')} / 綁定
+          {busy && <Loader2 className="h-4 w-4 animate-spin" />}<span data-lang="vi">Liên kết {d.available.map(a => CH_LABEL[a.channel]).join(', ')}</span><span data-lang="both"> / </span><span data-lang="zh">綁定 {d.available.map(a => CH_LABEL[a.channel]).join('、')}</span>
         </Button>
       ) : (
         <div className="space-y-2 rounded-xl bg-slate-50 p-3">
-          <p className="text-sm">Gửi mã này cho tài khoản chính thức của công ty (hiệu lực 30 phút):<br />把這組碼傳給公司官方帳號（30 分鐘內有效）：</p>
+          <p className="text-sm"><span data-lang="vi">Gửi mã này cho tài khoản chính thức của công ty (hiệu lực 30 phút):</span><br data-lang="both" /><span data-lang="zh">把這組碼傳給公司官方帳號（30 分鐘內有效）：</span></p>
           <div className="flex items-center gap-2">
             <code className="text-xl font-bold tracking-widest text-indigo-700">{msg}</code>
             <button onClick={() => navigator.clipboard?.writeText(msg)} className="p-1.5 rounded-md border bg-white"><Copy className="h-4 w-4" /></button>
@@ -262,10 +262,10 @@ function NotifyBindCard({ api }: { api: string }) {
           <div className="flex flex-wrap gap-2">
             {d.available.map(a => a.link ? (
               <a key={a.channel} href={a.link} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 h-9 px-3 rounded-lg bg-indigo-600 text-white text-sm">
-                {CH_LABEL[a.channel]}<ExternalLink className="h-3.5 w-3.5" />
+                {CH_LABEL[a.channel]}{a.name ? ` · ${a.name}` : ''}<ExternalLink className="h-3.5 w-3.5" />
               </a>
             ) : (
-              <span key={a.channel} className="inline-flex items-center h-9 px-3 rounded-lg border text-sm text-slate-600">{CH_LABEL[a.channel]}</span>
+              <span key={a.channel} className="inline-flex items-center h-9 px-3 rounded-lg border text-sm text-slate-600">{CH_LABEL[a.channel]}{a.name ? ` · ${a.name}` : ''}</span>
             ))}
           </div>
           <p className="text-[11px] text-slate-500">Sau khi gửi, bấm “Làm mới”. / 傳送後按「重新整理」。</p>

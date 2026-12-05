@@ -65,34 +65,36 @@ export async function tryEmployeeBind(ownerId: string, platform: string, fromId:
 }
 
 /** 公司客服官方帳號中可供綁定的通道與加好友／開啟對話連結（best-effort） */
-export async function availableChannels(ownerId: string, code?: string): Promise<{ channel: Channel; link: string }[]> {
+export async function availableChannels(ownerId: string, code?: string): Promise<{ channel: Channel; link: string; name?: string }[]> {
   const msg = code ? `NV${code}` : ''
   const get = (p: string) => loadChannelCredentials(ownerId, p, 'cs').catch(() => ({} as Record<string, string>))
   const timeout = () => AbortSignal.timeout(3000)
   const [line, zalo, tg, wa] = await Promise.all([get('line'), get('zalo'), get('telegram'), get('whatsapp')])
-  const out: { channel: Channel; link: string }[] = []
+  const out: { channel: Channel; link: string; name?: string }[] = []
 
   if (line.line_channel_access_token) {
-    let link = ''
+    let link = '', name = ''
     try {
       const r = await fetch('https://api.line.me/v2/bot/info', { headers: { Authorization: `Bearer ${line.line_channel_access_token}` }, signal: timeout() })
-      const basicId = r.ok ? String((await r.json()).basicId ?? '') : ''
+      const info = r.ok ? await r.json() : {}
+      const basicId = String(info.basicId ?? '')
+      name = [info.displayName, basicId].filter(Boolean).join(' ')
       if (basicId) link = `https://line.me/R/oaMessage/${encodeURIComponent(basicId)}/${msg ? `?${encodeURIComponent(msg)}` : ''}`
     } catch { /* ignore */ }
-    out.push({ channel: 'line', link })
+    out.push({ channel: 'line', link, name })
   }
   if (zalo.zalo_oa_access_token) {
     const oaId = zalo.zalo_oa_id ?? ''
     out.push({ channel: 'zalo', link: oaId ? `https://zalo.me/${encodeURIComponent(oaId)}` : '' })
   }
   if (tg.telegram_bot_token) {
-    let link = ''
+    let link = '', name = ''
     try {
       const r = await fetch(`https://api.telegram.org/bot${tg.telegram_bot_token}/getMe`, { signal: timeout() })
       const username = r.ok ? String((await r.json())?.result?.username ?? '') : ''
-      if (username) link = `https://t.me/${username}${msg ? `?start=${msg}` : ''}`
+      if (username) { link = `https://t.me/${username}${msg ? `?start=${msg}` : ''}`; name = `@${username}` }
     } catch { /* ignore */ }
-    out.push({ channel: 'telegram', link })
+    out.push({ channel: 'telegram', link, name })
   }
   if (wa.whatsapp_access_token && wa.whatsapp_phone_number_id) {
     let link = ''
