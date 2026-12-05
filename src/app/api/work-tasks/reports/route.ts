@@ -25,7 +25,7 @@ export async function GET(req: NextRequest) {
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   const emps = store ? allEmps.filter(e => e.store === store) : allEmps
   const list = ((tasks ?? []) as WorkTask[]).filter(t => canManage(ctx, t) && (!store || (t.scope === 'store' && t.store === store)))
-  const periods = [...new Set(list.map(t => periodStart(t.frequency, date)))]
+  const periods = [...new Set(list.map(t => periodStart(t, date)))]
   const { data: subs } = list.length
     ? await ctx.admin.from('work_report_submissions').select(SUB_COLS)
       .eq('owner_id', ctx.ownerId).in('task_id', list.map(t => t.id)).in('period_start', periods)
@@ -39,7 +39,7 @@ export async function GET(req: NextRequest) {
   }
 
   const items = list.map(t => {
-    const ps = periodStart(t.frequency, date)
+    const ps = periodStart(t, date)
     const submissions = (subs ?? []).filter(x => x.task_id === t.id && x.period_start === ps)
       .map(s => ({ ...s, photo_urls: (s.photos ?? []).map((p: string) => urls.get(p) ?? '') }))
     const assignees = emps.filter(e => assignedTo(t, e)).map(e => ({ id: e.id, name: e.name, store: e.store, channels: chanOf.get(e.id) ?? [] }))

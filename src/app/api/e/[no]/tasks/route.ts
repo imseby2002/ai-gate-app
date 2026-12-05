@@ -3,13 +3,13 @@ import { randomUUID } from 'crypto'
 import { portalEmployee } from '../_auth'
 import { ownerClock } from '@/lib/shift/work-time'
 import {
-  assignedTo, empStore, MAX_PHOTOS, MAX_PHOTO_SIZE, periodDue, periodStart, TASK_COLS, WORK_PHOTO_BUCKET,
+  assignedTo, empStore, MAX_PHOTOS, MAX_PHOTO_SIZE, periodDone, periodDue, periodStart, TASK_COLS, WORK_PHOTO_BUCKET,
   type TaskEmployee, type WorkTask,
 } from '@/lib/shift/work-tasks'
 
 type Ctx = { params: Promise<{ no: string }> }
 type Portal = NonNullable<Awaited<ReturnType<typeof portalEmployee>>>
-const SUB_COLS = 'id, task_id, period_start, employee_id, employee_name, note, photos, status, review_note, created_at'
+const SUB_COLS = 'id, task_id, period_start, employee_id, employee_name, note, photos, status, review_note, created_at, seq'
 const DONE_MSG = 'Đã có người hoàn thành / 此工作本期已完成'
 
 const meOf = ({ emp }: Portal): TaskEmployee => ({ id: emp.id, name: String(emp.name ?? ''), store: empStore(emp) })
@@ -29,7 +29,7 @@ export async function GET(req: NextRequest, { params }: Ctx) {
   const me = meOf(ctx)
   const { today } = await ownerClock(admin, company.ownerId)
   const list = await myTasks(ctx, me)
-  const periods = [...new Set(list.map(t => periodStart(t.frequency, today)))]
+  const periods = [...new Set(list.map(t => periodStart(t, today)))]
   const { data: subs } = list.length
     ? await admin.from('work_report_submissions').select(SUB_COLS)
       .eq('owner_id', company.ownerId).in('task_id', list.map(t => t.id)).in('period_start', periods)
@@ -41,18 +41,21 @@ export async function GET(req: NextRequest, { params }: Ctx) {
     for (const s of signed ?? []) if (s.path && s.signedUrl) urls.set(s.path, s.signedUrl)
   }
   const items = list.map(t => {
-    const ps = periodStart(t.frequency, today)
-    const mine = (subs ?? []).filter(x => x.task_id === t.id && x.period_start === ps)
-    // 一人完成即可：以有效（未退回）的提交為準，其次自己的；否則只看自己的
+    const ps = periodStart(t, today)
+    const all = (subs ?? []).filter(x => x.task_id === t.id && x.period_start === ps)
+      .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
+    const counted = all.filter(x => x.status !== 'rejected' && (t.shared || x.employee_id === me.id))
+    // 顯示最近一筆：一人完成即可＝任何人的有效提交，其次自己的；否則只看自己的
     const s = t.shared
-      ? mine.find(x => x.status !== 'rejected') ?? mine.find(x => x.employee_id === me.id)
-      : mine.find(x => x.employee_id === me.id)
+      ? all.find(x => x.status !== 'rejected') ?? all.find(x => x.employee_id === me.id)
+      : all.find(x => x.employee_id === me.id)
     return {
       task: {
-        id: t.id, title: t.title, description: t.description, frequency: t.frequency, shared: t.shared,
+        id: t.id, title: t.title, description: t.description, frequency: t.frequency, every: t.every, times: t.times, shared: t.shared,
         require_photo: t.require_photo, min_photos: t.min_photos,
       },
       period_start: ps, due: periodDue(t, today),
+      done_count: counted.length, finished: periodDone(t, all, me.id),
       submission: s ? {
         id: s.id, employee_name: s.employee_name, note: s.note, status: s.status, review_note: s.review_note,
         created_at: s.created_at, mine: s.employee_id === me.id,
@@ -63,7 +66,7 @@ export async function GET(req: NextRequest, { params }: Ctx) {
   return NextResponse.json({ today, items })
 }
 
-// 勾選完成並上傳照片（multipart：task_id, note, photos[]）。已提交且未退回者不可重複提交
+// 勾選完成並上傳照片（multipart：task_id, note, photos[]）。本期有效提交已達 times 次者不可再提交
 export async function POST(req: NextRequest, { params }: Ctx) {
   const { no } = await params
   const ctx = await portalEmployee(req, decodeURIComponent(no))
@@ -85,12 +88,16 @@ export async function POST(req: NextRequest, { params }: Ctx) {
   if (files.some(f => f.size > MAX_PHOTO_SIZE)) return NextResponse.json({ error: 'Ảnh quá 10MB / 照片超過 10MB' }, { status: 400 })
   if (files.some(f => f.type && !f.type.startsWith('image/'))) return NextResponse.json({ error: 'Chỉ nhận ảnh / 只接受照片' }, { status: 400 })
 
-  const ps = periodStart(task.frequency, (await ownerClock(admin, company.ownerId)).today)
-  const { data: existing } = await admin.from('work_report_submissions').select('id, employee_id, status, photos')
+  const ps = periodStart(task, (await ownerClock(admin, company.ownerId)).today)
+  const { data: existing } = await admin.from('work_report_submissions').select('id, employee_id, status, photos, seq')
     .eq('task_id', task.id).eq('period_start', ps)
-  const own = (existing ?? []).find(x => x.employee_id === me.id)
-  if (own && own.status !== 'rejected') return NextResponse.json({ error: 'Bạn đã nộp / 你本期已提交' }, { status: 409 })
-  if (task.shared && (existing ?? []).some(x => x.status !== 'rejected')) return NextResponse.json({ error: DONE_MSG }, { status: 409 })
+  // 本期已達應完成次數就不能再交；被退回的那筆會被這次提交取代
+  if (periodDone(task, existing ?? [], me.id)) {
+    return NextResponse.json({ error: task.shared ? DONE_MSG : 'Bạn đã nộp đủ / 你本期已完成' }, { status: 409 })
+  }
+  const mineRows = (existing ?? []).filter(x => x.employee_id === me.id)
+  const own = mineRows.find(x => x.status === 'rejected')
+  const seq = own ? own.seq : Math.max(0, ...mineRows.map(x => Number(x.seq) || 1)) + 1
 
   const paths: string[] = []
   for (const f of files) {
@@ -107,7 +114,7 @@ export async function POST(req: NextRequest, { params }: Ctx) {
 
   const row = {
     owner_id: company.ownerId, task_id: task.id, period_start: ps, employee_id: me.id, employee_name: me.name, store: me.store,
-    note, photos: paths, status: 'submitted', review_note: '', reviewed_at: null, created_at: new Date().toISOString(),
+    note, photos: paths, status: 'submitted', review_note: '', reviewed_at: null, created_at: new Date().toISOString(), seq,
   }
   const { error } = own
     ? await admin.from('work_report_submissions').update(row).eq('id', own.id)

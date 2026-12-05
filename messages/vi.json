@@ -14170,6 +14170,17 @@
     "groupRemove": "Gỡ",
     "groupRemoveConfirm": "Ngừng gửi thông báo vào nhóm này?",
     "groupCodeHint": "Thêm tài khoản chính thức ({accounts}) vào nhóm, sau đó gửi mã này trong nhóm (hiệu lực 30 phút):",
-    "groupCodeTelegram": "Nhóm Telegram gửi \"/bind {code}\""
+    "groupCodeTelegram": "Nhóm Telegram gửi \"/bind {code}\"",
+    "freqAdhoc": "Không định kỳ",
+    "freqEveryWeeks": "Mỗi {n} tuần",
+    "freqEveryMonths": "Mỗi {n} tháng",
+    "freqYearly": "Hằng năm",
+    "timesPer": "{n} lần/kỳ",
+    "every": "Chu kỳ",
+    "timesLabel": "Số lần mỗi kỳ",
+    "import": "Nhập",
+    "importHint": "Mỗi dòng một công việc, tần suất ghi phía sau, ví dụ: \"Lau khung nhôm(3次/周)\", \"Vệ sinh lưới lọc máy lạnh(2次/月)\", \"Giặt tấm bảo vệ nệm(1次/2月)\", \"Rửa máy lạnh(1次/年)\", \"Giặt dép 不定時\". Khoảng số lần lấy giá trị nhỏ; chữ bổ sung đưa vào mô tả; không nhận ra tần suất sẽ là không định kỳ. Hạn công việc tuần là Chủ nhật, tháng là cuối tháng; có thể sửa từng mục sau khi nhập.",
+    "importRun": "Nhập {n} công việc",
+    "importDone": "Đã nhập {n} công việc"
   }
 }

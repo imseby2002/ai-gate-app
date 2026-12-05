@@ -5,21 +5,23 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Loader2, CheckCircle2, Circle, Camera, X, Undo2, AlertTriangle, Bell, Copy, ExternalLink } from 'lucide-react'
 import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
-import { MAX_PHOTOS, type WorkTask } from '@/lib/shift/work-tasks'
+import { freqLabel, MAX_PHOTOS, type WorkTask } from '@/lib/shift/work-tasks'
 
-type PortalTask = Pick<WorkTask, 'id' | 'title' | 'description' | 'frequency' | 'shared' | 'require_photo' | 'min_photos'>
+type PortalTask = Pick<WorkTask, 'id' | 'title' | 'description' | 'frequency' | 'every' | 'times' | 'shared' | 'require_photo' | 'min_photos'>
 
 interface Item {
   task: PortalTask
   period_start: string
   due: string
+  done_count: number
+  finished: boolean
   submission: null | {
     id: string; employee_name: string; note: string; status: 'submitted' | 'approved' | 'rejected'
     review_note: string; created_at: string; mine: boolean; photo_urls: string[]
   }
 }
 
-const FREQ: Record<string, string> = { daily: 'Hằng ngày / 每日', weekly: 'Hằng tuần / 每週', monthly: 'Hằng tháng / 每月' }
+const FREQ: Record<string, string> = { daily: 'Hằng ngày / 每日', weekly: 'Hằng tuần / 每週', monthly: 'Định kỳ theo tháng / 每月或更久', adhoc: 'Không định kỳ / 不定時' }
 const STATUS: Record<string, [string, string]> = {
   submitted: ['Đã nộp / 已提交', 'bg-sky-100 text-sky-700'],
   approved: ['Đã duyệt / 已核准', 'bg-emerald-100 text-emerald-700'],
@@ -48,15 +50,16 @@ export function WorkTasksCard({ api, onCount }: { api: string; onCount?: (n: num
     const r = await fetch(`${api}/tasks`)
     const d = r.ok ? await r.json() : { today: '', items: [] }
     setData(d)
-    onCount?.((d.items as Item[]).filter(i => !i.submission || i.submission.status === 'rejected').length)
+    onCount?.((d.items as Item[]).filter(i => !i.finished && i.task.frequency !== 'adhoc').length)
   }, [api, onCount])
   useEffect(() => { load() }, [load])
 
   if (!data) return <Card className="p-5"><Loader2 className="h-5 w-5 animate-spin text-slate-400" /></Card>
   if (data.items.length === 0) return <div className="space-y-4"><NotifyBindCard api={api} /><Card className="p-5"><p className="text-sm text-slate-500">Chưa có công việc cố định. / 目前沒有固定工作項目。</p></Card></div>
 
-  const done = data.items.filter(i => i.submission && i.submission.status !== 'rejected').length
-  const groups = (['daily', 'weekly', 'monthly'] as const).map(f => [f, data.items.filter(i => i.task.frequency === f)] as const).filter(([, l]) => l.length)
+  const regular = data.items.filter(i => i.task.frequency !== 'adhoc')
+  const done = regular.filter(i => i.finished).length
+  const groups = (['daily', 'weekly', 'monthly', 'adhoc'] as const).map(f => [f, data.items.filter(i => i.task.frequency === f)] as const).filter(([, l]) => l.length)
 
   return (
     <div className="space-y-4">
@@ -66,7 +69,7 @@ export function WorkTasksCard({ api, onCount }: { api: string; onCount?: (n: num
           <div className="font-semibold">Báo cáo công việc / 工作回報</div>
         </div>
         <div className="text-right">
-          <div className="text-2xl font-bold text-indigo-600">{done}/{data.items.length}</div>
+          <div className="text-2xl font-bold text-indigo-600">{done}/{regular.length}</div>
           <div className="text-[11px] text-slate-500">Hoàn thành / 已完成</div>
         </div>
       </Card>
@@ -93,8 +96,11 @@ function TaskRow({ api, item, today, open, onToggle, onDone }: {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
-  const finished = !!s && s.status !== 'rejected'
+  const finished = item.finished
+  const times = Math.max(1, task.times ?? 1)
+  const partial = !finished && item.done_count > 0  // 每期多次：已交部分，可再交下一次
   const overdue = !finished && item.due < today
+  const fl = freqLabel(task)
   const need = task.require_photo ? Math.max(1, task.min_photos) : 0
 
   const urlsRef = useRef<string[]>([])
@@ -144,7 +150,9 @@ function TaskRow({ api, item, today, open, onToggle, onDone }: {
         <div className="min-w-0 flex-1">
           <div className={`font-medium ${finished ? 'text-slate-500' : ''}`}>{task.title}</div>
           <div className="text-xs text-slate-500 flex flex-wrap gap-x-2">
-            {task.frequency !== 'daily' && <span className={overdue ? 'text-rose-600 font-medium' : ''}>Hạn / 期限 {ddmm(item.due)}</span>}
+            {task.frequency !== 'daily' && <span><span data-lang="vi">{fl.vi}</span><span data-lang="both"> / </span><span data-lang="zh">{fl.zh}</span></span>}
+            {times > 1 && <span className="font-medium text-indigo-600">{Math.min(item.done_count, times)}/{times}</span>}
+            {task.frequency !== 'daily' && task.frequency !== 'adhoc' && <span className={overdue ? 'text-rose-600 font-medium' : ''}>Hạn / 期限 {ddmm(item.due)}</span>}
             {need > 0 && <span>📷 ≥{need}</span>}
             {task.shared && <span>Một người làm là đủ / 一人完成即可</span>}
             {s && <span>{s.employee_name}</span>}
@@ -159,7 +167,7 @@ function TaskRow({ api, item, today, open, onToggle, onDone }: {
           {s?.status === 'rejected' && s.review_note && (
             <p className="text-sm text-rose-700 flex gap-1.5"><AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />{s.review_note}</p>
           )}
-          {finished && s ? (
+          {(finished || partial) && s && (
             <div className="space-y-2">
               {s.note && <p className="text-sm whitespace-pre-wrap">{s.note}</p>}
               <div className="grid grid-cols-3 gap-2">
@@ -172,7 +180,8 @@ function TaskRow({ api, item, today, open, onToggle, onDone }: {
                 <Button size="sm" variant="outline" onClick={withdraw} disabled={busy} className="gap-1"><Undo2 className="h-4 w-4" />Rút lại / 撤回</Button>
               )}
             </div>
-          ) : (
+          )}
+          {!finished && (
             <div className="space-y-3">
               <div className="grid grid-cols-3 gap-2">
                 {files.map((f, i) => (

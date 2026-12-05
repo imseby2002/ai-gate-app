@@ -14170,6 +14170,17 @@
     "groupRemove": "Remove",
     "groupRemoveConfirm": "Stop notifications to this group?",
     "groupCodeHint": "Add the company official account ({accounts}) to the group, then send this code in the group (valid 30 minutes):",
-    "groupCodeTelegram": "In Telegram groups send \"/bind {code}\""
+    "groupCodeTelegram": "In Telegram groups send \"/bind {code}\"",
+    "freqAdhoc": "Irregular",
+    "freqEveryWeeks": "Every {n} weeks",
+    "freqEveryMonths": "Every {n} months",
+    "freqYearly": "Yearly",
+    "timesPer": "{n}× per period",
+    "every": "Period",
+    "timesLabel": "Times per period",
+    "import": "Import",
+    "importHint": "One task per line with its frequency, e.g. \"Wipe window frames (3次/周)\", \"Clean AC filters (2次/月)\", \"Wash mattress pads (1次/2月)\", \"Wash AC (1次/年)\", \"Wash slippers 不定時\". Ranges use the lower bound; extra text goes to the description; unrecognized frequency becomes irregular. Weekly tasks are due Sunday, monthly at month end; edit individually after import.",
+    "importRun": "Import {n} tasks",
+    "importDone": "Imported {n} tasks"
   }
 }

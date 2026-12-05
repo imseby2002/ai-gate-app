@@ -3,7 +3,7 @@
 // 同時彙整副本給直屬主管（managed_stores 含該員工門市），以及選用的主管群組。
 import type { createAdminClient } from '@/lib/supabase/admin'
 import { ownerClock } from '@/lib/shift/work-time'
-import { assignedTo, empStore, periodDue, periodStart, TASK_COLS, type WorkTask } from '@/lib/shift/work-tasks'
+import { assignedTo, empStore, periodDone, periodDue, periodStart, TASK_COLS, type WorkTask } from '@/lib/shift/work-tasks'
 import { sendToEmployee, sendToGroups } from '@/lib/hr/channel-bind'
 import { companySlugForOwner } from '@/lib/company/fromHost'
 import { dueBy, goalDue, loadOpenGoals } from '@/lib/work/goals'
@@ -52,7 +52,7 @@ export async function runWorkReminders(admin: Admin, opts: RunOpts = {}): Promis
     if (!emps?.length) continue
 
     // 今天到期或已逾期的週期
-    const due = tasks.map(t => ({ t, ps: periodStart(t.frequency, today), due: periodDue(t, today) })).filter(x => x.due <= today)
+    const due = tasks.map(t => ({ t, ps: periodStart(t, today), due: periodDue(t, today) })).filter(x => x.due <= today)
     // 目標性工作：期限（含）已到且未完成
     const goals = dueBy(await loadOpenGoals(admin, ownerId), today)
     if (!due.length && !goals.length) continue
@@ -68,8 +68,7 @@ export async function runWorkReminders(admin: Admin, opts: RunOpts = {}): Promis
       const me = { id: e.id as string, name: String(e.name ?? ''), store: empStore(e) }
       const pending = due.filter(({ t, ps }) => {
         if (!assignedTo(t, me)) return false
-        const done = valid.filter(s => s.task_id === t.id && s.period_start === ps)
-        return t.shared ? done.length === 0 : !done.some(s => s.employee_id === me.id)
+        return !periodDone(t, valid.filter(s => s.task_id === t.id && s.period_start === ps), me.id)
       })
       const myGoals = goals.filter(g => g.employee_ids.includes(me.id))
       if (!pending.length && !myGoals.length) continue
