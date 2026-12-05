@@ -6,6 +6,7 @@ import { useSearchParams } from 'next/navigation'
 import { Users, Tag, CheckCircle, BedDouble, ChevronLeft, Loader2 } from 'lucide-react'
 import { resolveDesign, headingCss } from '@/lib/booking/templates'
 import { availablePaymentMethods, PAYMENT_METHOD_LABEL, type BankTransferInfo, type PaymentMethod } from '@/lib/booking/payment'
+import BookingCalendar from '../BookingCalendar'
 
 interface BnbProfile {
   name: string; theme_color?: string | null; template_id?: string | null
@@ -328,20 +329,31 @@ export default function BookingPage({ params }: { params: Promise<{ slug: string
 
           <div className="bg-[var(--bnb-page)] rounded-2xl border p-5 space-y-4">
             <h3 className="font-semibold text-gray-900">入住資訊</h3>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-gray-600">入住日期 *</label>
-                <input type="date" value={form.check_in} min={todayStr}
-                  onChange={e => { setForm(f => ({ ...f, check_in: e.target.value })); setPromoValid(null); setPromoError('') }}
-                  className="w-full text-sm border rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-300" />
+            {selectedProp ? (
+              <BookingCalendar
+                unavailable={unavailable}
+                checkIn={form.check_in}
+                checkOut={form.check_out}
+                onChange={(ci, co) => { setForm(f => ({ ...f, check_in: ci, check_out: co })); setPromoValid(null); setPromoError('') }}
+                accent={accent}
+                minNights={profile?.min_nights ?? 1}
+              />
+            ) : (
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-gray-600">入住日期 *</label>
+                  <input type="date" value={form.check_in} min={todayStr}
+                    onChange={e => { setForm(f => ({ ...f, check_in: e.target.value })); setPromoValid(null); setPromoError('') }}
+                    className="w-full text-sm border rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-300" />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-gray-600">退房日期 *</label>
+                  <input type="date" value={form.check_out} min={form.check_in || todayStr}
+                    onChange={e => { setForm(f => ({ ...f, check_out: e.target.value })); setPromoValid(null); setPromoError('') }}
+                    className="w-full text-sm border rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-300" />
+                </div>
               </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-gray-600">退房日期 *</label>
-                <input type="date" value={form.check_out} min={form.check_in || todayStr}
-                  onChange={e => { setForm(f => ({ ...f, check_out: e.target.value })); setPromoValid(null); setPromoError('') }}
-                  className="w-full text-sm border rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-300" />
-              </div>
-            </div>
+            )}
             {datesInvalid && <p className="text-xs text-rose-500">退房日期必須晚於入住日期</p>}
             {!datesInvalid && dateConflict && <p className="text-xs text-rose-500">所選日期已被預訂，請改選其他日期</p>}
 
