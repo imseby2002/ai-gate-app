@@ -2563,7 +2563,9 @@ async function getAIReply(
   try {
     const langInstruction = isChineseTarget
       ? (knowledge.replyLanguage === 'auto'
-          ? '無論你自己的規則、知識庫、對話紀錄是用什麼語言寫的，都一律用「客人這一則訊息使用的語言」回覆，逐則判斷、跟著客人切換，絕對不要因為系統規則或知識庫是中文就用中文回覆說英文（或其他語言）的客人。'
+          // 系統已依客人這則與前幾則訊息判斷出要用中文（例如客人一直講中文，這則只傳英文拼音姓名「Hou chiang yen」或身分證字號），
+          // 直接指定語言；原本叫 AI 自己看「這一則訊息的語言」，英文拼音姓名就被回成英文。
+          ? `請用 ${targetLanguage} 回覆。系統已判斷客人使用中文：訊息裡的英文拼音姓名、訂單號碼、身分證字號等不代表客人改用英文。`
           : `無論你自己的規則、知識庫是用什麼語言寫的，一律用 ${knowledge.replyLanguage} 回覆客人。`)
       : `【語言強制最高指示——最高優先級，覆蓋所有中文模板與指示】\n目前客人使用的語言為：${targetLanguage}（非中文）。\n你的整個回覆「必須 100% 完全使用 ${targetLanguage}」！\n1. 絕對嚴禁在回覆中輸出任何中文字元（除繁體房型名稱或店名專有名詞外）！\n2. 下方系統資料若包含中文（如「旅客姓名」、「房間」、「房門密碼」、「大門密碼」、「停車資訊」、「早餐資訊」等），你「必須將所有標籤與說明文字翻譯為 ${targetLanguage}」後再輸出（例如翻譯為 Guest Name, Room, Room Door Code, Front Door Code, Parking Information, Breakfast Information...），嚴禁直接照抄繁體中文標籤！\n3. 開場親切表明 AI 身分時，也必須全程使用 ${targetLanguage}（例如 "Hello! I am Xiao Qiao, your AI assistant..."，嚴禁輸出「您好！我是喬民宿的 AI 智慧助理」或「您好！為您查詢到您的入住資訊如下」等中文句）！`
 
@@ -2765,7 +2767,10 @@ async function getAIReply(
         if (messagePlatform && !trimmed && !passwordFromDatasource) {
           // 客人只回了平台名稱（通常是回答「是透過哪個平台訂房」）——不查詢，依平台引導下一步
           externalDataSection = `\n\n${platformReplyGuidance(messagePlatform)}${externalDataSection}`
-        } else if (nameCandidate && !NON_NAME_ACK_RE.test(nameCandidate) && askedForName && !passwordFromDatasource) {
+        } else if (nameCandidate && !NON_NAME_ACK_RE.test(nameCandidate) && (askedForName || nameCandidate === trimmed) && !passwordFromDatasource) {
+          // 客人沒被問就直接傳一個姓名（整則訊息只有姓名）也要查。真實案例：入住當晚客人一開口就傳「侯江諺」「Hou chiang yen」，
+          // 訂單登記為 HOU/CHIANGYEN（302），AI 卻只回「請問需要什麼協助」，管家只好人工給密碼。
+          // 是否真的是在報姓名仍由下方 looksLikeGuestName 判斷（「我在門口」這類句子不會觸發）。
           // NAME_ONLY_RE 只能抓「形式像姓名（無數字無符號）」，抓不到語意——像「我在門口」
           // 這種完整句子一樣會通過形式檢查，所以再用 LLM 判斷這句話語意上是不是真的在報姓名，
           // 不是的話（例如在描述位置、回答是非題）就不觸發查詢，避免拿無關的話去比對訂單。
