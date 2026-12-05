@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { addDays, isDate } from '@/lib/shift/time'
-import { todayVN } from '@/lib/shift/rules'
+import { ownerClock } from '@/lib/shift/work-time'
 import { computeCompletion, loadStatTasks, MAX_STAT_DAYS } from '@/lib/shift/work-stats'
 import { computeGoalStats } from '@/lib/work/goals'
 import { activeEmployees, canManage, getWorkTaskContext } from '../_ctx'
@@ -12,7 +12,7 @@ export async function GET(req: NextRequest) {
   const ctx = await getWorkTaskContext()
   if (!ctx.ok) return deny(ctx.status)
   const sp = req.nextUrl.searchParams
-  const today = todayVN()
+  const { today } = await ownerClock(ctx.admin, ctx.ownerId)
   let to = isDate(sp.get('to')) ? sp.get('to')! : today
   if (to > today) to = today
   let from = isDate(sp.get('from')) ? sp.get('from')! : addDays(to, -6)

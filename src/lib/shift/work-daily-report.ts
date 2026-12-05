@@ -1,7 +1,7 @@
 // 主管每日完成率報表：每天在公司設定的整點（越南時間）把當天完成率彙總推給人事／主管
 // （站內通知必寫；Telegram／Email 依人事設定 hr_settings 開關）。
 import type { createAdminClient } from '@/lib/supabase/admin'
-import { todayVN } from '@/lib/shift/rules'
+import { ownerClock } from '@/lib/shift/work-time'
 import { empStore } from '@/lib/shift/work-tasks'
 import { computeCompletion, loadStatTasks, rate, type Tally } from '@/lib/shift/work-stats'
 import { notifyHR } from '@/lib/hr/notify'
@@ -10,7 +10,6 @@ import { ownersWithWork } from '@/lib/shift/work-overdue'
 
 type Admin = ReturnType<typeof createAdminClient>
 export const DEFAULT_REPORT_HOUR = 21
-const vnHour = () => new Date(Date.now() + 7 * 3600_000).getUTCHours()
 const ddmm = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`
 const pct = (t: Tally) => `${rate(t) ?? '—'}%（${t.done}/${t.expected}）`
 
@@ -35,11 +34,10 @@ export function buildDailyReport(date: string, s: Awaited<ReturnType<typeof comp
 
 /** force＋ownerId＝手動「立即寄送」 */
 export async function runDailyReports(admin: Admin, opts: { ownerId?: string; force?: boolean } = {}): Promise<{ sent: number }> {
-  const today = todayVN()
-  const hour = vnHour()
   const owners = await ownersWithWork(admin, opts.ownerId)
   let sent = 0
   for (const ownerId of owners) {
+    const { today, hour } = await ownerClock(admin, ownerId)
     if (!opts.force) {
       const { data: st } = await admin.from('work_report_settings').select('report_enabled, report_hour, report_sent_on').eq('owner_id', ownerId).maybeSingle()
       if (!(st?.report_enabled ?? true) || (st?.report_hour ?? DEFAULT_REPORT_HOUR) !== hour || st?.report_sent_on === today) continue
