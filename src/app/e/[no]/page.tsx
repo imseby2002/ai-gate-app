@@ -109,7 +109,7 @@ export default function EmployeePortalPage({ params }: { params: Promise<{ no: s
               <KeyRound className="h-5 w-5 text-indigo-600" />
               <h1 className="text-lg font-bold">{me.hasPin ? 'Đổi mật khẩu / 變更密碼' : 'Đặt mật khẩu của bạn / 設定您的密碼'}</h1>
             </div>
-            {!me.hasPin && <p className="text-sm text-slate-600">Xin chào {me.name}. Vui lòng đặt mật khẩu riêng (ít nhất 6 ký tự). Sau này đăng nhập bằng mật khẩu này. 請設定自己的密碼（至少 6 碼），之後改用密碼登入。</p>}
+            {!me.hasPin && <p className="text-sm text-slate-600"><span data-lang="vi">Xin chào {me.name}. Vui lòng đặt mật khẩu riêng (ít nhất 6 ký tự). Sau này đăng nhập bằng mật khẩu này. </span><span data-lang="zh">{me.name} 您好，請設定自己的密碼（至少 6 碼），之後改用密碼登入。</span></p>}
             <input type="password" autoComplete="new-password" className={input} value={pin} onChange={e => setPin(e.target.value)} placeholder="Mật khẩu mới / 新密碼" />
             <input type="password" autoComplete="new-password" className={input} value={pin2} onChange={e => setPin2(e.target.value)} placeholder="Nhập lại / 再輸入一次" />
             {err && <p className="text-sm text-red-600">{err}</p>}
@@ -514,7 +514,7 @@ function MultiDateCalendar({ value, onChange }: { value: Set<string>; onChange: 
         <button type="button" onClick={() => setOffset(o => Math.min(3, o + 1))} disabled={offset === 3} className="px-3 py-1 rounded-lg border disabled:opacity-30">›</button>
       </div>
       <div className="grid grid-cols-7 gap-1 text-center">
-        {WD_ORDER.map(n => <div key={n} className="text-[11px] text-slate-400">{WD[n]}<br />{WD_ZH[n]}</div>)}
+        {WD_ORDER.map(n => <div key={n} className="text-[11px] text-slate-400"><span data-lang="vi">{WD[n]}</span><br data-lang="both" /><span data-lang="zh">{WD_ZH[n]}</span></div>)}
         {cells.map((d, i) => {
           if (!d) return <div key={i} />
           const on = value.has(d), disabled = d < t0 || d > limit
@@ -614,7 +614,7 @@ function AvailCard({ api, rules, onChanged }: { api: string; rules: AvailRuleRow
                   {WD_ORDER.map(n => (
                     <button key={n} type="button" onClick={() => toggleWd(n)}
                       className={`h-10 rounded-lg border text-xs ${wk.weekdays.includes(n) ? 'bg-indigo-600 border-indigo-600 text-white' : 'bg-white'}`}>
-                      {WD[n]}<br />{WD_ZH[n]}
+                      <span data-lang="vi">{WD[n]}</span><br data-lang="both" /><span data-lang="zh">{WD_ZH[n]}</span>
                     </button>
                   ))}
                 </div>
@@ -1028,7 +1028,7 @@ function DayOffCard({ api, dayoffs, onChanged }: { api: string; dayoffs: { id: s
         <button onClick={() => setOffset(o => Math.min(3, o + 1))} disabled={offset === 3} className="px-3 py-1 rounded-lg border disabled:opacity-30">›</button>
       </div>
       <div className="grid grid-cols-7 gap-1 text-center">
-        {WD_ORDER.map(n => <div key={n} className="text-[11px] text-slate-400">{WD[n]}</div>)}
+        {WD_ORDER.map(n => <div key={n} className="text-[11px] text-slate-400"><span data-lang="vi">{WD[n]}</span><span data-lang="zh">{WD_ZH[n]}</span></div>)}
         {cells.map((d, i) => {
           if (!d) return <div key={i} />
           const off = picked.has(d), disabled = d < t0 || d > limit

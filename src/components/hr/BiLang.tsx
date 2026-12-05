@@ -11,6 +11,8 @@ type Mode = 'zh' | 'vi' | 'both'
 const CJK = /[㐀-鿿]/
 const LATIN = /[A-Za-zÀ-ỹ]/
 const ATTRS = ['placeholder', 'title', 'aria-label'] as const
+// 明確標記的雙語片段：<span data-lang="vi">…</span><span data-lang="zh">…</span>（data-lang="both" 只在雙語時顯示）
+const HIDE_CSS = '[data-bilang=zh] [data-lang=vi],[data-bilang=zh] [data-lang=both],[data-bilang=vi] [data-lang=zh],[data-bilang=vi] [data-lang=both]{display:none!important}'
 
 export function modeOf(locale: string): Mode {
   return locale === 'vi' ? 'vi' : locale.startsWith('zh') ? 'zh' : 'both'
@@ -99,16 +101,20 @@ export function BiLang({ children }: { children: ReactNode }) {
     return () => obs.disconnect()
   }, [mode])
 
-  const next: Mode = mode === 'zh' ? 'vi' : 'zh'
+  const opt = (m: Mode, label: string) => (
+    <button
+      type="button"
+      onClick={() => { if (m !== mode) { setCookie(m === 'zh' ? 'zh-TW' : 'vi'); window.location.reload() } }}
+      className={`h-7 px-2.5 rounded-full ${mode === m ? 'bg-indigo-600 text-white font-semibold' : 'text-slate-600'}`}
+    >{label}</button>
+  )
   return (
-    <div ref={ref} className="contents">
-      <button
-        type="button" data-bilang-skip
-        onClick={() => { setCookie(next === 'zh' ? 'zh-TW' : 'vi'); window.location.reload() }}
-        className="fixed bottom-3 left-3 z-50 inline-flex items-center gap-1 h-8 px-3 rounded-full border bg-white/90 text-xs text-slate-700 shadow-sm"
-      >
-        <Languages className="h-3.5 w-3.5" />{next === 'zh' ? '中文' : 'Tiếng Việt'}
-      </button>
+    <div ref={ref} className="contents" data-bilang={mode}>
+      <style>{HIDE_CSS}</style>
+      <div data-bilang-skip className="fixed bottom-3 left-3 z-50 inline-flex items-center gap-0.5 p-0.5 rounded-full border bg-white/95 text-xs shadow-sm">
+        <Languages className="h-3.5 w-3.5 mx-1.5 text-slate-500" />
+        {opt('zh', '中文')}{opt('vi', 'Tiếng Việt')}
+      </div>
       {children}
     </div>
   )
