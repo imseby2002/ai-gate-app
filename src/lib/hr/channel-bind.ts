@@ -23,6 +23,35 @@ export function channelOf(platform: string): Channel | null {
 
 // 「NV123456」「NV 123456」「/start NV123456」（Telegram 深層連結）
 const BIND_RE = /^\/?(?:start\s+)?NV[\s-]?(\d{6})$/i
+// 群組綁定碼：「GR123456」「/bind GR123456」「/bind@bot GR123456」（Telegram 群組隱私模式只收指令）
+const GROUP_RE = /^(?:\/bind(?:@\w+)?\s+)?GR[\s-]?(\d{6})$/i
+
+/** 產生群組綁定碼（store＝只收該門市；null＝全部門市） */
+export async function createGroupBindCode(admin: Admin, ownerId: string, store: string | null): Promise<{ code: string; expires_at: string }> {
+  await admin.from('hr_group_bind_codes').delete().lt('expires_at', new Date().toISOString())
+  for (let i = 0; i < 5; i++) {
+    const code = String(randomInt(0, 1_000_000)).padStart(6, '0')
+    const expires_at = new Date(Date.now() + CODE_TTL_MS).toISOString()
+    const { error } = await admin.from('hr_group_bind_codes').insert({ code, owner_id: ownerId, store, expires_at })
+    if (!error) return { code, expires_at }
+  }
+  throw new Error('無法產生綁定碼')
+}
+
+async function tryGroupBind(ownerId: string, platform: string, chatId: string, code: string, title?: string): Promise<string> {
+  const channel = channelOf(platform)!
+  const admin = createAdminClient()
+  const { data: row } = await admin.from('hr_group_bind_codes').select('code, store, expires_at').eq('code', code).eq('owner_id', ownerId).maybeSingle()
+  if (!row || new Date(row.expires_at).getTime() < Date.now()) return '❌ Mã không hợp lệ hoặc đã hết hạn.\n群組綁定碼無效或已過期，請到 Office 重新取得。'
+  const { error } = await admin.from('hr_notify_groups').upsert({
+    owner_id: ownerId, store: row.store ?? null, channel, platform, recipient_id: chatId,
+    display_name: (title ?? '').slice(0, 100), created_at: new Date().toISOString(),
+  }, { onConflict: 'owner_id,platform,recipient_id' })
+  if (error) return `⚠️ ${error.message}`
+  await admin.from('hr_group_bind_codes').delete().eq('code', row.code)
+  const scope = row.store ? `（${row.store}）` : ''
+  return `✅ Nhóm này sẽ nhận thông báo công việc${scope}.\n已綁定群組${scope}，之後工作通知會傳到這裡。`
+}
 
 /** 產生新的綁定碼（同員工舊碼作廢） */
 export async function createBindCode(admin: Admin, ownerId: string, employeeId: string): Promise<{ code: string; expires_at: string }> {
@@ -41,7 +70,9 @@ export async function createBindCode(admin: Admin, ownerId: string, employeeId: 
  * webhook 收到文字時先呼叫：是綁定碼就完成綁定並回傳要回覆的文字；不是綁定碼回傳 null（照原流程處理）。
  * ownerId＝webhook 網址上的帳號（公司 owner），只認該公司發出的綁定碼。
  */
-export async function tryEmployeeBind(ownerId: string, platform: string, fromId: string, text: string, displayName?: string): Promise<string | null> {
+export async function tryEmployeeBind(ownerId: string, platform: string, fromId: string, text: string, displayName?: string, groupId?: string): Promise<string | null> {
+  const g = GROUP_RE.exec(text.trim())
+  if (g && channelOf(platform) && (groupId || fromId)) return tryGroupBind(ownerId, platform, groupId || fromId, g[1], displayName)
   const m = BIND_RE.exec(text.trim())
   const channel = channelOf(platform)
   if (!m || !channel || !fromId) return null
@@ -122,4 +153,16 @@ export async function sendToEmployee(admin: Admin, ownerId: string, employeeId: 
     if (r.ok) sent.push(c.channel as Channel)
   }
   return sent
+}
+
+/** 推播到主管群組：store＝該門市的群組；null＝設為「全部門市」的群組 */
+export async function sendToGroups(admin: Admin, ownerId: string, store: string | null, text: string): Promise<number> {
+  const { data } = await admin.from('hr_notify_groups').select('platform, recipient_id, store').eq('owner_id', ownerId)
+  let n = 0
+  for (const g of data ?? []) {
+    if ((g.store ?? null) !== store) continue
+    const r = await sendToCustomer(ownerId, g.platform, g.recipient_id, text, { module: 'cs' }).catch(() => ({ ok: false }))
+    if (r.ok) n++
+  }
+  return n
 }

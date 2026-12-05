@@ -14158,6 +14158,17 @@
     "overdueNow": "立即通知（昨天逾期）",
     "overdueNowDone": "已通知：{items} 項逾期，推播 {managers} 位門市主管",
     "overdueNowEmpty": "昨天沒有逾期未完成的工作",
-    "overdueHint": "每天在設定時間（公司時區，人事頁右上角「時區」設定）檢查昨天到期仍未完成的工作：通知人事（站內通知必有，Telegram／Email 依人事設定），並推播給管理該門市且已綁定通訊帳號的主管。"
+    "overdueHint": "每天在設定時間（公司時區，人事頁右上角「時區」設定）檢查昨天到期仍未完成的工作：通知人事（站內通知必有，Telegram／Email 依人事設定），並推播給管理該門市且已綁定通訊帳號的主管。",
+    "remindManagers": "副本給直屬主管（門市主管）",
+    "remindGroups": "也發到主管群組",
+    "groupsHint": "選用：把公司官方帳號（LINE／Telegram）加入主管群組並綁定，該門市員工的未完成工作會彙整發到群組。",
+    "groupNone": "尚未綁定群組",
+    "groupAllStores": "全部門市",
+    "groupNewCode": "產生群組綁定碼",
+    "groupRefresh": "重新整理",
+    "groupRemove": "解除",
+    "groupRemoveConfirm": "解除這個群組的通知？",
+    "groupCodeHint": "先把公司官方帳號（{accounts}）加入群組，再在群組傳送下面這組碼（30 分鐘內有效）：",
+    "groupCodeTelegram": "Telegram 群組請傳「/bind {code}」"
   }
 }

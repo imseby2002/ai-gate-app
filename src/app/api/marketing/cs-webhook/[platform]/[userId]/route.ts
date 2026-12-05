@@ -3384,7 +3384,7 @@ export async function POST(
 
         // 員工通訊綁定碼（員工專區取得）：完成綁定後不進 AI 客服
         if (msgType === 'text') {
-          const bindReply = await tryEmployeeBind(userId, platform, customerId, text)
+          const bindReply = await tryEmployeeBind(userId, platform, customerId, text, undefined, event.source?.groupId ?? event.source?.roomId)
           if (bindReply) {
             if (token && replyToken) await replyLine(replyToken, bindReply, token)
             continue
@@ -3691,7 +3691,7 @@ export async function POST(
       const isAdmin = adminChatId && String(chatId) === String(adminChatId)
 
       // 員工通訊綁定碼（含 /start NV123456 深層連結）
-      const bindReply = chatId ? await tryEmployeeBind(userId, 'telegram', String(chatId), text, senderName) : null
+      const bindReply = chatId ? await tryEmployeeBind(userId, 'telegram', String(chatId), text, message.chat?.title || senderName) : null
       if (bindReply) {
         await replyTelegram(chatId, bindReply, botToken)
         return NextResponse.json({ ok: true })

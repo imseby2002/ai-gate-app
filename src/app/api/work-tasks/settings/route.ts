@@ -13,13 +13,15 @@ export async function GET() {
   const ctx = await getWorkTaskContext()
   if (!ctx.ok) return deny(ctx.status)
   const [{ data: st }, channels, { data: bound }] = await Promise.all([
-    ctx.admin.from('work_report_settings').select('remind_enabled, remind_hours, report_enabled, report_hour, overdue_enabled, overdue_hour, weekly_enabled, weekly_weekday, weekly_hour, monthly_enabled, monthly_day, monthly_hour').eq('owner_id', ctx.ownerId).maybeSingle(),
+    ctx.admin.from('work_report_settings').select('remind_enabled, remind_hours, remind_managers, remind_groups, report_enabled, report_hour, overdue_enabled, overdue_hour, weekly_enabled, weekly_weekday, weekly_hour, monthly_enabled, monthly_day, monthly_hour').eq('owner_id', ctx.ownerId).maybeSingle(),
     availableChannels(ctx.ownerId),
     ctx.admin.from('hr_employee_channels').select('employee_id').eq('owner_id', ctx.ownerId),
   ])
   return NextResponse.json({
     remind_enabled: st?.remind_enabled ?? true,
     remind_hours: st?.remind_hours ?? DEFAULT_REMIND_HOURS,
+    remind_managers: st?.remind_managers ?? true,
+    remind_groups: st?.remind_groups ?? true,
     report_enabled: st?.report_enabled ?? true,
     report_hour: st?.report_hour ?? DEFAULT_REPORT_HOUR,
     overdue_enabled: st?.overdue_enabled ?? true,
@@ -53,6 +55,7 @@ export async function PUT(req: NextRequest) {
   const mh = Number(b.monthly_hour)
   const { error } = await ctx.admin.from('work_report_settings').upsert({
     owner_id: ctx.ownerId, remind_enabled: b.remind_enabled !== false, remind_hours: hours,
+    remind_managers: b.remind_managers !== false, remind_groups: b.remind_groups !== false,
     report_enabled: b.report_enabled !== false, report_hour: Number.isInteger(rh) && rh >= 0 && rh <= 23 ? rh : DEFAULT_REPORT_HOUR,
     overdue_enabled: b.overdue_enabled !== false, overdue_hour: Number.isInteger(oh) && oh >= 0 && oh <= 23 ? oh : DEFAULT_OVERDUE_HOUR,
     weekly_enabled: b.weekly_enabled !== false, weekly_weekday: Number.isInteger(wd) && wd >= 0 && wd <= 6 ? wd : DEFAULT_WEEKLY_WEEKDAY,

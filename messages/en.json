@@ -14159,6 +14159,17 @@
     "overdueNow": "Notify now (yesterday)",
     "overdueNowDone": "Notified: {items} overdue items, pushed to {managers} store managers",
     "overdueNowEmpty": "No overdue tasks yesterday",
-    "overdueHint": "Daily at the set time (company time zone, set at the top right of the HR page), tasks due yesterday and still unfinished are sent to HR (in-app always; Telegram/Email per HR settings) and pushed to managers of that store who have a bound messaging account."
+    "overdueHint": "Daily at the set time (company time zone, set at the top right of the HR page), tasks due yesterday and still unfinished are sent to HR (in-app always; Telegram/Email per HR settings) and pushed to managers of that store who have a bound messaging account.",
+    "remindManagers": "Copy to direct supervisors (store managers)",
+    "remindGroups": "Also send to supervisor groups",
+    "groupsHint": "Optional: add the company official account (LINE/Telegram) to a supervisor group and bind it; unfinished work of that store is summarized to the group.",
+    "groupNone": "No group bound yet",
+    "groupAllStores": "All stores",
+    "groupNewCode": "Get group bind code",
+    "groupRefresh": "Refresh",
+    "groupRemove": "Remove",
+    "groupRemoveConfirm": "Stop notifications to this group?",
+    "groupCodeHint": "Add the company official account ({accounts}) to the group, then send this code in the group (valid 30 minutes):",
+    "groupCodeTelegram": "In Telegram groups send \"/bind {code}\""
   }
 }
