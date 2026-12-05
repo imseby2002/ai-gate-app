@@ -63,6 +63,12 @@ export default function BookingPage({ params }: { params: Promise<{ slug: string
   const [reportMsg, setReportMsg] = useState('')
   const [cardMsg, setCardMsg] = useState('')
 
+  // 訂房模式：日曆（預設）/ 房型（飯店模式）/ 日期（訂房網站模式）
+  const [mode, setMode] = useState<'calendar' | 'room' | 'date'>('calendar')
+  const [calRange, setCalRange] = useState<{ ci: string; co: string }>({ ci: '', co: '' })
+  const [dateRooms, setDateRooms] = useState<string[] | null>(null)
+  const [searching, setSearching] = useState(false)
+
   const todayStr = new Date().toISOString().slice(0, 10)
 
   useEffect(() => {
@@ -109,6 +115,25 @@ export default function BookingPage({ params }: { params: Promise<{ slug: string
       if (unavailable.has(new Date(t).toISOString().slice(0, 10))) return true
     }
     return false
+  }
+
+  // 日期優先模式：以所選日期查可訂房型
+  async function searchDateRooms(ci: string, co: string) {
+    if (!ci || !co || co <= ci) { setDateRooms(null); return }
+    setSearching(true)
+    try {
+      const r = await fetch(`/api/book/${slug}/available-rooms?check_in=${ci}&check_out=${co}`).then(r => r.json())
+      setDateRooms(Array.isArray(r.available) ? r.available : [])
+    } catch { setDateRooms([]) }
+    finally { setSearching(false) }
+  }
+
+  // 帶著已選房型與日期進入填資料步驟
+  function goForm(prop: Property | null, ci = '', co = '') {
+    setSelectedProp(prop)
+    setForm(f => ({ ...f, check_in: ci, check_out: co }))
+    setPromoValid(null); setPromoError('')
+    setStep('form')
   }
 
   async function checkPromo() {
@@ -463,15 +488,32 @@ export default function BookingPage({ params }: { params: Promise<{ slug: string
         </div>
       )}
 
-      {/* ── Select room ── */}
+      {/* ── Select ── */}
       {step === 'select' && (
         <div className="space-y-4">
+          {/* 模式切換 */}
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-gray-100 text-sm">
+            {([
+              ['calendar', '日曆訂房'],
+              ['room', '房型訂房'],
+              ['date', '日期訂房'],
+            ] as const).map(([k, label]) => (
+              <button key={k}
+                onClick={() => { setMode(k); setSelectedProp(null); setCalRange({ ci: '', co: '' }); setDateRooms(null) }}
+                className="py-2 rounded-lg font-medium transition-colors"
+                style={mode === k ? { ...aStyle, color: 'var(--bnb-on-accent)' } : { color: '#6b7280' }}>
+                {label}
+              </button>
+            ))}
+          </div>
+
           {properties.length === 0 ? (
             <div className="text-center py-16 text-gray-400">
               <BedDouble className="h-10 w-10 mx-auto mb-3 text-gray-200" />
               <p className="text-sm">目前無可訂房型</p>
             </div>
-          ) : (
+          ) : mode === 'room' ? (
+            /* 房型訂房（飯店模式）：先挑房型，再於下一步選日期 */
             <>
               <div className="space-y-3">
                 {properties.map(prop => {
@@ -492,7 +534,7 @@ export default function BookingPage({ params }: { params: Promise<{ slug: string
                           )}
                         </div>
                       </div>
-                      <button onClick={() => { setSelectedProp(prop); setStep('form') }}
+                      <button onClick={() => goForm(prop)}
                         className="shrink-0 px-4 py-2 text-[var(--bnb-on-accent)] text-sm font-medium hover:opacity-90 transition-opacity"
                         style={{ ...aStyle, ...btnStyle }}>
                         選擇
@@ -501,11 +543,100 @@ export default function BookingPage({ params }: { params: Promise<{ slug: string
                   )
                 })}
               </div>
-              <button onClick={() => { setSelectedProp(null); setStep('form') }}
+              <button onClick={() => goForm(null)}
                 className="w-full py-2.5 rounded-xl border text-sm text-gray-600 hover:bg-gray-50">
                 不指定房型
               </button>
             </>
+          ) : mode === 'calendar' ? (
+            /* 日曆訂房（預設）：先挑房型 → 月曆上直接點入住～退房 */
+            <div className="space-y-4">
+              <div className="flex flex-wrap gap-2">
+                {properties.map(prop => (
+                  <button key={prop.id}
+                    onClick={() => { setSelectedProp(prop); setCalRange({ ci: '', co: '' }) }}
+                    className="px-3 py-1.5 rounded-full text-sm border transition-colors"
+                    style={selectedProp?.id === prop.id ? { ...aStyle, color: 'var(--bnb-on-accent)', borderColor: accent } : { color: '#374151' }}>
+                    {prop.name}
+                  </button>
+                ))}
+              </div>
+              {selectedProp ? (
+                <div className="bg-[var(--bnb-page)] rounded-2xl border p-5 space-y-4">
+                  <BookingCalendar
+                    unavailable={unavailable}
+                    checkIn={calRange.ci}
+                    checkOut={calRange.co}
+                    onChange={(ci, co) => setCalRange({ ci, co })}
+                    accent={accent}
+                    minNights={profile?.min_nights ?? 1}
+                  />
+                  <button onClick={() => goForm(selectedProp, calRange.ci, calRange.co)}
+                    disabled={!calRange.ci || !calRange.co}
+                    className="w-full py-3 font-bold text-[var(--bnb-on-accent)] text-sm disabled:opacity-40 hover:opacity-90"
+                    style={{ ...aStyle, ...btnStyle }}>
+                    下一步：填聯絡資料
+                  </button>
+                </div>
+              ) : (
+                <p className="text-sm text-gray-400 text-center py-8">請先點選上方房型，即可在月曆上選擇日期</p>
+              )}
+            </div>
+          ) : (
+            /* 日期訂房（訂房網站模式）：先選日期 → 查詢可訂房型 */
+            <div className="space-y-4">
+              <div className="bg-[var(--bnb-page)] rounded-2xl border p-5 space-y-4">
+                <BookingCalendar
+                  unavailable={new Set<string>()}
+                  checkIn={calRange.ci}
+                  checkOut={calRange.co}
+                  onChange={(ci, co) => { setCalRange({ ci, co }); setDateRooms(null) }}
+                  accent={accent}
+                  minNights={profile?.min_nights ?? 1}
+                />
+                <button onClick={() => searchDateRooms(calRange.ci, calRange.co)}
+                  disabled={!calRange.ci || !calRange.co || searching}
+                  className="w-full py-3 font-bold text-[var(--bnb-on-accent)] text-sm disabled:opacity-40 hover:opacity-90"
+                  style={{ ...aStyle, ...btnStyle }}>
+                  {searching ? '查詢中…' : '查詢可訂房型'}
+                </button>
+              </div>
+
+              {dateRooms !== null && (
+                <div className="space-y-3">
+                  {properties.filter(p => dateRooms.includes(p.id)).length === 0 ? (
+                    <p className="text-sm text-gray-400 text-center py-6">所選日期無可訂房型，請改選其他日期</p>
+                  ) : (
+                    properties.filter(p => dateRooms.includes(p.id)).map(prop => {
+                      const img = (prop.images as string[] | null)?.[0]
+                      return (
+                        <div key={prop.id}
+                          className="bg-[var(--bnb-page)] rounded-xl border p-4 flex items-center justify-between gap-4 hover:shadow-sm transition-shadow">
+                          <div className="flex items-center gap-3 min-w-0">
+                            {img && (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img src={img} alt={prop.name} className="w-14 h-14 rounded-lg object-cover shrink-0" />
+                            )}
+                            <div className="min-w-0">
+                              <div className="font-medium text-gray-900 text-sm">{prop.name}</div>
+                              <div className="text-xs text-gray-500">最多 {prop.max_guests ?? 2} 人</div>
+                              {prop.base_price && (
+                                <div className="text-xs font-semibold mt-0.5" style={aText}>NT$ {fmt(prop.base_price)} / 晚</div>
+                              )}
+                            </div>
+                          </div>
+                          <button onClick={() => goForm(prop, calRange.ci, calRange.co)}
+                            className="shrink-0 px-4 py-2 text-[var(--bnb-on-accent)] text-sm font-medium hover:opacity-90 transition-opacity"
+                            style={{ ...aStyle, ...btnStyle }}>
+                            選擇
+                          </button>
+                        </div>
+                      )
+                    })
+                  )}
+                </div>
+              )}
+            </div>
           )}
 
           {profile?.cancellation_policy && (
