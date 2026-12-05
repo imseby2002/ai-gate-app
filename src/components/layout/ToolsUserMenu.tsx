@@ -29,13 +29,18 @@ export function ToolsUserMenu({ displayName, hasCompany }: { displayName: string
   const creditsHref = `/credits?from=${encodeURIComponent(pathname || '/apps')}`
   const [open, setOpen] = useState(false)
   // 帳號有綁定人事資料的員工：可一鍵進員工專區（班表、薪資條、請假…）
-  const [portalUrl, setPortalUrl] = useState<string | null>(null)
+  // 同時是多家公司員工：目前公司排第一，其餘公司另列
+  const [portals, setPortals] = useState<{ company_id: string; name: string; url: string; current: boolean }[] | null>(null)
   useEffect(() => {
-    if (!open || portalUrl !== null) return
+    if (!open || portals !== null) return
     let alive = true
-    fetch('/api/me/employee-portal').then(r => (r.ok ? r.json() : { url: '' })).then(d => { if (alive) setPortalUrl(d.url || '') }).catch(() => {})
+    fetch('/api/me/employee-portal').then(r => (r.ok ? r.json() : null)).then(d => {
+      if (!alive) return
+      const list = (d?.portals ?? []) as { company_id: string; name: string; url: string; current: boolean }[]
+      setPortals(d?.url ? [...list.filter(p => p.url === d.url), ...list.filter(p => p.url !== d.url)] : list)
+    }).catch(() => {})
     return () => { alive = false }
-  }, [open, portalUrl])
+  }, [open, portals])
 
   const handleSignOut = async () => {
     const supabase = createClient()
@@ -69,12 +74,12 @@ export function ToolsUserMenu({ displayName, hasCompany }: { displayName: string
                 {labels.csHub}
               </a>
             )}
-            {portalUrl && (
-              <a href={portalUrl} className="flex items-center gap-2 w-full px-3 py-2 text-xs text-indigo-700 hover:bg-indigo-50 transition-colors font-medium">
+            {(portals ?? []).map(p => (
+              <a key={p.company_id} href={p.url} className="flex items-center gap-2 w-full px-3 py-2 text-xs text-indigo-700 hover:bg-indigo-50 transition-colors font-medium">
                 <IdCard className="h-3.5 w-3.5 text-indigo-500" />
-                {labels.portal}
+                {labels.portal}{portals!.length > 1 ? `（${p.name}）` : ''}
               </a>
-            )}
+            ))}
             <a
               href={settingsHref}
               className="flex items-center gap-2 w-full px-3 py-2 text-xs text-gray-700 hover:bg-gray-50 transition-colors"
