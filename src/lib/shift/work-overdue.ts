@@ -2,7 +2,7 @@
 // 1) 通知人事（站內通知必寫；Telegram／Email 依 hr_settings）；
 // 2) 推播給該門市主管（hr_employees.managed_stores 含該門市、且已綁定 LINE／Zalo／Telegram／WhatsApp）。
 import type { createAdminClient } from '@/lib/supabase/admin'
-import { todayVN } from '@/lib/shift/rules'
+import { ownerClock } from '@/lib/shift/work-time'
 import { addDays } from '@/lib/shift/time'
 import { empStore } from '@/lib/shift/work-tasks'
 import { computeCompletion, loadStatTasks } from '@/lib/shift/work-stats'
@@ -12,7 +12,6 @@ import { dueOn, loadOpenGoals, type Goal } from '@/lib/work/goals'
 
 type Admin = ReturnType<typeof createAdminClient>
 export const DEFAULT_OVERDUE_HOUR = 9
-const vnHour = () => new Date(Date.now() + 7 * 3600_000).getUTCHours()
 const ddmm = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`
 type Missed = { task: string; name: string; stores: string[] }
 const fmt = (list: Missed[], max = 30) => [
@@ -39,12 +38,11 @@ export function goalMissed(goals: Goal[], emps: { id: string; name: string; stor
 
 /** force＋ownerId＝手動「立即通知」 */
 export async function runOverdueAlerts(admin: Admin, opts: { ownerId?: string; force?: boolean } = {}): Promise<{ owners: number; items: number; managers: number }> {
-  const today = todayVN()
-  const date = addDays(today, -1)
-  const hour = vnHour()
   const owners = await ownersWithWork(admin, opts.ownerId)
   let n = 0, items = 0, managers = 0
   for (const ownerId of owners) {
+    const { today, hour } = await ownerClock(admin, ownerId)
+    const date = addDays(today, -1)
     if (!opts.force) {
       const { data: st } = await admin.from('work_report_settings').select('overdue_enabled, overdue_hour, overdue_sent_on').eq('owner_id', ownerId).maybeSingle()
       if (!(st?.overdue_enabled ?? true) || (st?.overdue_hour ?? DEFAULT_OVERDUE_HOUR) !== hour || st?.overdue_sent_on === today) continue

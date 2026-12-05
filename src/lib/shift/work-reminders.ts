@@ -1,7 +1,7 @@
 // 工作回報未完成提醒：每小時排程檢查各公司設定的提醒整點（越南時間），
 // 對已綁定 LINE／Zalo／Telegram／WhatsApp 的員工推送「今天到期或已逾期、尚未完成」的工作。
 import type { createAdminClient } from '@/lib/supabase/admin'
-import { todayVN } from '@/lib/shift/rules'
+import { ownerClock } from '@/lib/shift/work-time'
 import { assignedTo, empStore, periodDue, periodStart, TASK_COLS, type WorkTask } from '@/lib/shift/work-tasks'
 import { sendToEmployee } from '@/lib/hr/channel-bind'
 import { companySlugForOwner } from '@/lib/company/fromHost'
@@ -9,15 +9,12 @@ import { dueBy, goalDue, loadOpenGoals } from '@/lib/work/goals'
 
 type Admin = ReturnType<typeof createAdminClient>
 export const DEFAULT_REMIND_HOURS = [17]
-const vnHour = () => new Date(Date.now() + 7 * 3600_000).getUTCHours()
 const ddmm = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`
 
 interface RunOpts { ownerId?: string; force?: boolean }
 
 /** force＝手動「立即提醒」：不看整點、不看今日是否已發 */
 export async function runWorkReminders(admin: Admin, opts: RunOpts = {}): Promise<{ owners: number; employees: number; sent: number }> {
-  const today = todayVN()
-  const hour = vnHour()
   let tq = admin.from('work_report_tasks').select(`owner_id, ${TASK_COLS}`).eq('active', true)
   if (opts.ownerId) tq = tq.eq('owner_id', opts.ownerId)
   let gq = admin.from('work_docs').select('hr_owner_id').eq('done', false).neq('employee_ids', '{}').not('hr_owner_id', 'is', null)
@@ -31,6 +28,7 @@ export async function runWorkReminders(admin: Admin, opts: RunOpts = {}): Promis
 
   let owners = 0, employees = 0, sent = 0
   for (const [ownerId, tasks] of byOwner) {
+    const { today, hour } = await ownerClock(admin, ownerId)
     if (!opts.force) {
       const { data: st } = await admin.from('work_report_settings').select('remind_enabled, remind_hours').eq('owner_id', ownerId).maybeSingle()
       const enabled = st?.remind_enabled ?? true

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { isDate } from '@/lib/shift/time'
-import { todayVN } from '@/lib/shift/rules'
+import { ownerClock } from '@/lib/shift/work-time'
 import { assignedTo, periodDue, periodStart, TASK_COLS, WORK_PHOTO_BUCKET, type WorkTask } from '@/lib/shift/work-tasks'
 import { activeEmployees, canManage, getWorkTaskContext } from '../_ctx'
 
@@ -12,7 +12,7 @@ export async function GET(req: NextRequest) {
   const ctx = await getWorkTaskContext()
   if (!ctx.ok) return deny(ctx.status)
   const sp = req.nextUrl.searchParams
-  const date = isDate(sp.get('date')) ? sp.get('date')! : todayVN()
+  const date = isDate(sp.get('date')) ? sp.get('date')! : (await ownerClock(ctx.admin, ctx.ownerId)).today
   const store = (sp.get('store') ?? '').trim()
 
   const [{ data: tasks, error }, allEmps, { data: chans }] = await Promise.all([

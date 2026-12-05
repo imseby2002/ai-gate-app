@@ -3,7 +3,7 @@
 // 各員工、逾期未完成清單與「本週到期」清單寄給人事（站內通知必寫；Telegram／Email 依 hr_settings），
 // 並附上週週期性工作完成率。
 import type { createAdminClient } from '@/lib/supabase/admin'
-import { todayVN } from '@/lib/shift/rules'
+import { ownerClock } from '@/lib/shift/work-time'
 import { addDays, weekdayOf } from '@/lib/shift/time'
 import { empStore } from '@/lib/shift/work-tasks'
 import { computeCompletion, loadStatTasks, rate } from '@/lib/shift/work-stats'
@@ -14,7 +14,6 @@ import { computeGoalStats, goalDue, loadOpenGoals, type GoalTally } from '@/lib/
 type Admin = ReturnType<typeof createAdminClient>
 export const DEFAULT_WEEKLY_WEEKDAY = 1
 export const DEFAULT_WEEKLY_HOUR = 9
-const vnHour = () => new Date(Date.now() + 7 * 3600_000).getUTCHours()
 const ddmm = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`
 const pct = (t: GoalTally) => `${rate(t) ?? '—'}%（${t.done}/${t.expected}）`
 
@@ -35,7 +34,7 @@ export function lastMonth(today: string) {
   return { from: prevEnd.slice(0, 8) + '01', to: prevEnd, periodEnd: addDays(nextFirst, -1) }
 }
 
-export async function buildWeeklyReport(admin: Admin, ownerId: string, today = todayVN(), kind: 'week' | 'month' = 'week') {
+export async function buildWeeklyReport(admin: Admin, ownerId: string, today: string, kind: 'week' | 'month' = 'week') {
   const lw = lastWeek(today)
   const lm = lastMonth(today)
   const { from, to } = kind === 'month' ? lm : lw
@@ -86,11 +85,10 @@ export async function buildWeeklyReport(admin: Admin, ownerId: string, today = t
 
 /** force＋ownerId＝手動「立即寄送」 */
 export async function runWeeklyReports(admin: Admin, opts: { ownerId?: string; force?: boolean } = {}): Promise<{ sent: number }> {
-  const today = todayVN()
-  const hour = vnHour()
   const owners = await ownersWithWork(admin, opts.ownerId)
   let sent = 0
   for (const ownerId of owners) {
+    const { today, hour } = await ownerClock(admin, ownerId)
     if (!opts.force) {
       const { data: st } = await admin.from('work_report_settings').select('weekly_enabled, weekly_weekday, weekly_hour, weekly_sent_on').eq('owner_id', ownerId).maybeSingle()
       if (!(st?.weekly_enabled ?? true) || (st?.weekly_weekday ?? DEFAULT_WEEKLY_WEEKDAY) !== weekdayOf(today)
@@ -108,11 +106,10 @@ export async function runWeeklyReports(admin: Admin, opts: { ownerId?: string; f
 
 /** 每月設定日＋整點寄上個月月報。force＋ownerId＝手動「立即寄送」 */
 export async function runMonthlyReports(admin: Admin, opts: { ownerId?: string; force?: boolean } = {}): Promise<{ sent: number }> {
-  const today = todayVN()
-  const hour = vnHour()
   const owners = await ownersWithWork(admin, opts.ownerId)
   let sent = 0
   for (const ownerId of owners) {
+    const { today, hour } = await ownerClock(admin, ownerId)
     if (!opts.force) {
       const { data: st } = await admin.from('work_report_settings').select('monthly_enabled, monthly_day, monthly_hour, monthly_sent_on').eq('owner_id', ownerId).maybeSingle()
       if (!(st?.monthly_enabled ?? true) || (st?.monthly_day ?? DEFAULT_MONTHLY_DAY) !== Number(today.slice(8, 10))

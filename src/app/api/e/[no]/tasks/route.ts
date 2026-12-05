@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { randomUUID } from 'crypto'
 import { portalEmployee } from '../_auth'
-import { todayVN } from '@/lib/shift/rules'
+import { ownerClock } from '@/lib/shift/work-time'
 import {
   assignedTo, empStore, MAX_PHOTOS, MAX_PHOTO_SIZE, periodDue, periodStart, TASK_COLS, WORK_PHOTO_BUCKET,
   type TaskEmployee, type WorkTask,
@@ -27,7 +27,7 @@ export async function GET(req: NextRequest, { params }: Ctx) {
   if (!ctx) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const { admin, company } = ctx
   const me = meOf(ctx)
-  const today = todayVN()
+  const { today } = await ownerClock(admin, company.ownerId)
   const list = await myTasks(ctx, me)
   const periods = [...new Set(list.map(t => periodStart(t.frequency, today)))]
   const { data: subs } = list.length
@@ -85,7 +85,7 @@ export async function POST(req: NextRequest, { params }: Ctx) {
   if (files.some(f => f.size > MAX_PHOTO_SIZE)) return NextResponse.json({ error: 'Ảnh quá 10MB / 照片超過 10MB' }, { status: 400 })
   if (files.some(f => f.type && !f.type.startsWith('image/'))) return NextResponse.json({ error: 'Chỉ nhận ảnh / 只接受照片' }, { status: 400 })
 
-  const ps = periodStart(task.frequency, todayVN())
+  const ps = periodStart(task.frequency, (await ownerClock(admin, company.ownerId)).today)
   const { data: existing } = await admin.from('work_report_submissions').select('id, employee_id, status, photos')
     .eq('task_id', task.id).eq('period_start', ps)
   const own = (existing ?? []).find(x => x.employee_id === me.id)
