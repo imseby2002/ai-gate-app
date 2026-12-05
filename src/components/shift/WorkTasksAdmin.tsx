@@ -349,9 +349,65 @@ function Setup({ store }: { store?: string }) {
 const CH_LABEL: Record<string, string> = { line: 'LINE', zalo: 'Zalo', telegram: 'Telegram', whatsapp: 'WhatsApp' }
 
 // 未完成提醒設定：提醒時段（越南時間整點）、啟用、立即提醒
+// 主管通知群組（選用）：產生 GR 綁定碼 → 把公司官方帳號加入 LINE／Telegram 群組 → 在群組傳碼
+function NotifyGroups() {
+  const t = useTranslations('WorkTasks')
+  const [d, setD] = useState<{ groups: { id: string; store: string | null; channel: string; display_name: string }[]; stores: string[]; accounts: { channel: string; label: string; name: string }[]; can_edit: boolean } | null>(null)
+  const [store, setStore] = useState('')
+  const [code, setCode] = useState('')
+  const [busy, setBusy] = useState(false)
+  const load = useCallback(() => fetch('/api/work-tasks/groups').then(r => r.ok ? r.json() : null).then(setD).catch(() => {}), [])
+  useEffect(() => { void load() }, [load])
+  if (!d) return null
+  async function newCode() {
+    setBusy(true)
+    const r = await fetch('/api/work-tasks/groups', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ store }) })
+    const x = await r.json().catch(() => ({}))
+    setBusy(false)
+    if (r.ok) setCode(x.code)
+  }
+  async function remove(id: string) {
+    if (!confirm(t('groupRemoveConfirm'))) return
+    await fetch('/api/work-tasks/groups', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) })
+    load()
+  }
+  return (
+    <div className="rounded-lg border bg-gray-50 dark:bg-gray-900/40 p-3 space-y-2">
+      <p className="text-xs text-gray-500">{t('groupsHint')}</p>
+      {d.groups.length === 0 ? <p className="text-sm text-gray-400">{t('groupNone')}</p> : (
+        <div className="flex flex-wrap gap-2">
+          {d.groups.map(g => (
+            <span key={g.id} className="text-xs px-2 py-1 rounded-full bg-emerald-100 text-emerald-700 inline-flex items-center gap-1">
+              {CH_LABEL[g.channel] ?? g.channel}{g.display_name ? ` · ${g.display_name}` : ''} · {g.store || t('groupAllStores')}
+              {d.can_edit && <button onClick={() => remove(g.id)} className="ml-0.5 hover:text-rose-600" aria-label={t('groupRemove')}><X className="h-3 w-3" /></button>}
+            </span>
+          ))}
+        </div>
+      )}
+      {d.can_edit && (
+        <div className="flex flex-wrap items-center gap-2">
+          <select value={store} onChange={e => { setStore(e.target.value); setCode('') }} className={inputCls}>
+            <option value="">{t('groupAllStores')}</option>
+            {d.stores.map(s => <option key={s} value={s}>{s}</option>)}
+          </select>
+          <Button size="sm" variant="outline" disabled={busy} onClick={newCode}>{busy && <Loader2 className="h-4 w-4 animate-spin" />}{t('groupNewCode')}</Button>
+          <Button size="sm" variant="ghost" onClick={() => { setCode(''); load() }}>{t('groupRefresh')}</Button>
+        </div>
+      )}
+      {code && (
+        <div className="text-sm space-y-1">
+          <div>{t('groupCodeHint', { accounts: d.accounts.map(a => `${a.label}${a.name ? ` ${a.name}` : ''}`).join('、') || '—' })}</div>
+          <div className="font-mono text-lg font-bold text-indigo-700">{code}</div>
+          <div className="text-xs text-gray-500">{t('groupCodeTelegram', { code })}</div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function RemindSettings() {
   const t = useTranslations('WorkTasks')
-  const [st, setSt] = useState<{ remind_enabled: boolean; remind_hours: number[]; report_enabled: boolean; report_hour: number; overdue_enabled: boolean; overdue_hour: number; weekly_enabled: boolean; weekly_weekday: number; weekly_hour: number; monthly_enabled: boolean; monthly_day: number; monthly_hour: number; channels: string[]; bound_employees: number; can_edit: boolean } | null>(null)
+  const [st, setSt] = useState<{ remind_enabled: boolean; remind_hours: number[]; remind_managers: boolean; remind_groups: boolean; report_enabled: boolean; report_hour: number; overdue_enabled: boolean; overdue_hour: number; weekly_enabled: boolean; weekly_weekday: number; weekly_hour: number; monthly_enabled: boolean; monthly_day: number; monthly_hour: number; channels: string[]; bound_employees: number; can_edit: boolean } | null>(null)
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
   useEffect(() => {
@@ -359,9 +415,9 @@ function RemindSettings() {
   }, [])
   if (!st) return null
 
-  async function save(patch: Partial<{ remind_enabled: boolean; remind_hours: number[]; report_enabled: boolean; report_hour: number; overdue_enabled: boolean; overdue_hour: number; weekly_enabled: boolean; weekly_weekday: number; weekly_hour: number; monthly_enabled: boolean; monthly_day: number; monthly_hour: number }>) {
+  async function save(patch: Partial<{ remind_enabled: boolean; remind_hours: number[]; remind_managers: boolean; remind_groups: boolean; report_enabled: boolean; report_hour: number; overdue_enabled: boolean; overdue_hour: number; weekly_enabled: boolean; weekly_weekday: number; weekly_hour: number; monthly_enabled: boolean; monthly_day: number; monthly_hour: number }>) {
     if (!st) return
-    const next = { remind_enabled: st.remind_enabled, remind_hours: st.remind_hours, report_enabled: st.report_enabled, report_hour: st.report_hour, overdue_enabled: st.overdue_enabled, overdue_hour: st.overdue_hour, weekly_enabled: st.weekly_enabled, weekly_weekday: st.weekly_weekday, weekly_hour: st.weekly_hour, monthly_enabled: st.monthly_enabled, monthly_day: st.monthly_day, monthly_hour: st.monthly_hour, ...patch }
+    const next = { remind_enabled: st.remind_enabled, remind_hours: st.remind_hours, remind_managers: st.remind_managers, remind_groups: st.remind_groups, report_enabled: st.report_enabled, report_hour: st.report_hour, overdue_enabled: st.overdue_enabled, overdue_hour: st.overdue_hour, weekly_enabled: st.weekly_enabled, weekly_weekday: st.weekly_weekday, weekly_hour: st.weekly_hour, monthly_enabled: st.monthly_enabled, monthly_day: st.monthly_day, monthly_hour: st.monthly_hour, ...patch }
     setSt(s => s && { ...s, ...next }); setMsg('')
     const r = await fetch('/api/work-tasks/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(next) })
     setMsg(r.ok ? t('saved') : t('failed'))
@@ -433,6 +489,15 @@ function RemindSettings() {
               </button>
             ))}
           </div>
+          <div className="flex flex-wrap gap-4 pt-1">
+            <label className="flex items-center gap-1.5 text-sm">
+              <input type="checkbox" disabled={!st.can_edit} checked={st.remind_managers} onChange={e => save({ remind_managers: e.target.checked })} />{t('remindManagers')}
+            </label>
+            <label className="flex items-center gap-1.5 text-sm">
+              <input type="checkbox" disabled={!st.can_edit} checked={st.remind_groups} onChange={e => save({ remind_groups: e.target.checked })} />{t('remindGroups')}
+            </label>
+          </div>
+          {st.remind_groups && <NotifyGroups />}
         </div>
       )}
       <div className="border-t pt-3 flex flex-wrap items-center gap-2">

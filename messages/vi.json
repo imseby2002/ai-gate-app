@@ -14159,6 +14159,17 @@
     "overdueNow": "Báo ngay (hôm qua)",
     "overdueNowDone": "Đã báo: {items} việc quá hạn, gửi {managers} quản lý cửa hàng",
     "overdueNowEmpty": "Hôm qua không có việc quá hạn",
-    "overdueHint": "Mỗi ngày vào giờ đã đặt (múi giờ công ty, cài ở góc phải trang Nhân sự), các việc đến hạn hôm qua chưa hoàn thành sẽ được báo cho nhân sự (luôn có thông báo trong ứng dụng; Telegram/Email theo cài đặt nhân sự) và gửi cho quản lý cửa hàng đã liên kết tài khoản nhắn tin."
+    "overdueHint": "Mỗi ngày vào giờ đã đặt (múi giờ công ty, cài ở góc phải trang Nhân sự), các việc đến hạn hôm qua chưa hoàn thành sẽ được báo cho nhân sự (luôn có thông báo trong ứng dụng; Telegram/Email theo cài đặt nhân sự) và gửi cho quản lý cửa hàng đã liên kết tài khoản nhắn tin.",
+    "remindManagers": "Gửi bản sao cho quản lý trực tiếp (quản lý cửa hàng)",
+    "remindGroups": "Gửi thêm vào nhóm quản lý",
+    "groupsHint": "Tuỳ chọn: thêm tài khoản chính thức của công ty (LINE/Telegram) vào nhóm quản lý và liên kết; công việc chưa hoàn thành của cửa hàng sẽ được tổng hợp gửi vào nhóm.",
+    "groupNone": "Chưa liên kết nhóm",
+    "groupAllStores": "Tất cả cửa hàng",
+    "groupNewCode": "Lấy mã liên kết nhóm",
+    "groupRefresh": "Làm mới",
+    "groupRemove": "Gỡ",
+    "groupRemoveConfirm": "Ngừng gửi thông báo vào nhóm này?",
+    "groupCodeHint": "Thêm tài khoản chính thức ({accounts}) vào nhóm, sau đó gửi mã này trong nhóm (hiệu lực 30 phút):",
+    "groupCodeTelegram": "Nhóm Telegram gửi \"/bind {code}\""
   }
 }

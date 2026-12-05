@@ -7,7 +7,7 @@ import { addDays } from '@/lib/shift/time'
 import { empStore } from '@/lib/shift/work-tasks'
 import { computeCompletion, loadStatTasks } from '@/lib/shift/work-stats'
 import { notifyHR } from '@/lib/hr/notify'
-import { sendToEmployee } from '@/lib/hr/channel-bind'
+import { sendToEmployee, sendToGroups } from '@/lib/hr/channel-bind'
 import { dueOn, loadOpenGoals, type Goal } from '@/lib/work/goals'
 
 type Admin = ReturnType<typeof createAdminClient>
@@ -74,6 +74,16 @@ export async function runOverdueAlerts(admin: Admin, opts: { ownerId?: string; f
       const text = `⏰ Công việc quá hạn chưa hoàn thành / 逾期未完成工作（${ddmm(date)}）\n${fmt(mine, 20)}`
       const ok = await sendToEmployee(admin, ownerId, m.id as string, text)
       if (ok.length) managers++
+    }
+
+    // 主管群組（選用）：門市群組收該門市項目，「全部門市」群組收全部
+    const { data: st } = await admin.from('work_report_settings').select('remind_groups').eq('owner_id', ownerId).maybeSingle()
+    if (st?.remind_groups ?? true) {
+      const { data: groups } = await admin.from('hr_notify_groups').select('store').eq('owner_id', ownerId)
+      for (const store of new Set((groups ?? []).map(g => (g.store as string | null) ?? ''))) {
+        const list = store ? missed.filter(x => x.stores.includes(store)) : missed
+        if (list.length) await sendToGroups(admin, ownerId, store || null, `⏰ Công việc quá hạn chưa hoàn thành / 逾期未完成工作（${ddmm(date)}）\n${fmt(list, 20)}`)
+      }
     }
   }
   return { owners: n, items, managers }
