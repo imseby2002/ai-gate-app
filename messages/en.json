@@ -14045,6 +14045,12 @@
     }
   },
   "WorkTasks": {
+    "monthlyTitle": "Monthly goal report",
+    "monthlyDay": "Day {d} of month",
+    "monthlyNow": "Send last month's report now",
+    "monthlyNowDone": "Monthly report sent",
+    "monthlyNowEmpty": "No goal data last month, nothing sent",
+    "monthlyHint": "Every month on the set day and time (Vietnam time), last month's goal completion rate, per-employee rates, overdue items and goals due this month, plus the periodic task rate, are sent to HR (in-app always; Telegram/Email per HR settings).",
     "weeklyTitle": "Weekly goal report",
     "weeklyNow": "Send last week's report now",
     "weeklyNowDone": "Weekly report sent",
