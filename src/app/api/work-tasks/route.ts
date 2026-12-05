@@ -22,7 +22,18 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const ctx = await getWorkTaskContext()
   if (!ctx.ok) return deny(ctx.status)
-  const t = cleanTask(await req.json().catch(() => ({})))
+  const body = await req.json().catch(() => ({}))
+  // 批次匯入：{ tasks: [...] }（最多 200 筆，每筆同單筆欄位）
+  if (Array.isArray(body.tasks)) {
+    const rows = body.tasks.slice(0, 200).map((x: Record<string, unknown>) => cleanTask(x))
+      .filter((x: ReturnType<typeof cleanTask>) => x.title && !(x.scope === 'store' && !x.store) && !(x.scope === 'employees' && !x.employee_ids.length))
+    if (!rows.length) return NextResponse.json({ error: 'no tasks' }, { status: 400 })
+    if (rows.some((x: ReturnType<typeof cleanTask>) => !canManage(ctx, x))) return deny(403)
+    const { data, error } = await ctx.admin.from('work_report_tasks').insert(rows.map((x: ReturnType<typeof cleanTask>) => ({ ...x, owner_id: ctx.ownerId }))).select('id')
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+    return NextResponse.json({ inserted: data?.length ?? 0 })
+  }
+  const t = cleanTask(body)
   if (!t.title) return NextResponse.json({ error: 'title required' }, { status: 400 })
   if (t.scope === 'store' && !t.store) return NextResponse.json({ error: 'store required' }, { status: 400 })
   if (t.scope === 'employees' && !t.employee_ids.length) return NextResponse.json({ error: 'employees required' }, { status: 400 })

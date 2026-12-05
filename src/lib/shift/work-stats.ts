@@ -31,7 +31,7 @@ export async function computeCompletion(admin: Admin, ownerId: string, tasks: St
   // 每個日期上到期的 (task, period)
   const occ: { date: string; t: WorkTask; ps: string }[] = []
   for (const date of dates) for (const t of tasks) {
-    if (date >= vnDate(t.created_at) && periodDue(t, date) === date) occ.push({ date, t, ps: periodStart(t.frequency, date) })
+    if (date >= vnDate(t.created_at) && periodDue(t, date) === date) occ.push({ date, t, ps: periodStart(t, date) })
   }
   const periods = [...new Set(occ.map(o => o.ps))]
   const ids = [...new Set(occ.map(o => o.t.id))]
@@ -56,11 +56,13 @@ export async function computeCompletion(admin: Admin, ownerId: string, tasks: St
   const add = (t: Tally, done: boolean, late: boolean) => { t.expected++; if (done) t.done++; if (late) t.late++ }
 
   for (const { date, t, ps } of occ) {
-    const list = valid.get(`${t.id}|${ps}`) ?? []
+    const list = [...(valid.get(`${t.id}|${ps}`) ?? [])].sort((a, b) => a.created_at.localeCompare(b.created_at))
+    const need = Math.max(1, t.times ?? 1)
     const assignees = emps.filter(e => assignedTo(t, e))
     if (!assignees.length) continue
     if (t.shared) {
-      const s = list[0]
+      // 第 times 筆有效提交＝完成（每期多次）
+      const s = list[need - 1]
       const late = !!s && vnDate(s.created_at) > date
       add(total, !!s, late); add(byDay.get(date)!, !!s, late); add(byTask.get(t.id)!, !!s, late)
       // 一人完成即可：算給完成者；未完成則每位對象都記一筆未完成
@@ -74,7 +76,7 @@ export async function computeCompletion(admin: Admin, ownerId: string, tasks: St
       continue
     }
     for (const a of assignees) {
-      const s = list.find(x => x.employee_id === a.id)
+      const s = list.filter(x => x.employee_id === a.id)[need - 1]
       const late = !!s && vnDate(s.created_at) > date
       add(total, !!s, late); add(byDay.get(date)!, !!s, late); add(byTask.get(t.id)!, !!s, late); add(byEmp.get(a.id)!, !!s, late)
       const st = byStore.get(a.store || '—') ?? byStore.set(a.store || '—', blank()).get(a.store || '—')!

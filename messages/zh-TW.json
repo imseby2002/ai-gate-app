@@ -14169,6 +14169,17 @@
     "groupRemove": "解除",
     "groupRemoveConfirm": "解除這個群組的通知？",
     "groupCodeHint": "先把公司官方帳號（{accounts}）加入群組，再在群組傳送下面這組碼（30 分鐘內有效）：",
-    "groupCodeTelegram": "Telegram 群組請傳「/bind {code}」"
+    "groupCodeTelegram": "Telegram 群組請傳「/bind {code}」",
+    "freqAdhoc": "不定時",
+    "freqEveryWeeks": "每 {n} 週",
+    "freqEveryMonths": "每 {n} 個月",
+    "freqYearly": "每年",
+    "timesPer": "每期 {n} 次",
+    "every": "週期",
+    "timesLabel": "每期次數",
+    "import": "匯入",
+    "importHint": "一行一項工作，頻率寫在後面，例：「擦拭鋁框與玻璃(3次/周)」「冷氣機濾網清潔(2次/月)」「洗保潔墊(1次/2月或髒汙)」「洗冷氣機(1次/年)」「拖鞋清洗 不定時」。次數範圍取下限，其餘補充文字放進說明；看不懂頻率的會列為不定時。週工作期限為週日、月工作為月底，匯入後可再個別修改。",
+    "importRun": "匯入 {n} 項",
+    "importDone": "已匯入 {n} 項工作"
   }
 }

@@ -4,11 +4,11 @@
 // 傳入 store＝門市排班頁（只管該門市的工作）；不傳＝人事頁（全部）
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslations } from 'next-intl'
-import { Loader2, Plus, Pencil, Trash2, CheckCircle2, Circle, ChevronLeft, ChevronRight, X, Bell, BellOff, Send, BarChart3, AlertTriangle, Target } from 'lucide-react'
+import { Loader2, Upload, Plus, Pencil, Trash2, CheckCircle2, Circle, ChevronLeft, ChevronRight, X, Bell, BellOff, Send, BarChart3, AlertTriangle, Target } from 'lucide-react'
 import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { addDays } from '@/lib/shift/time'
-import type { Frequency, Scope, TaskEmployee, WorkTask } from '@/lib/shift/work-tasks'
+import { parseTaskLine, type Frequency, type Scope, type TaskEmployee, type WorkTask } from '@/lib/shift/work-tasks'
 
 interface Submission {
   id: string; employee_id: string; employee_name: string; note: string; status: 'submitted' | 'approved' | 'rejected'
@@ -20,7 +20,7 @@ const vnToday = () => new Date(Date.now() + 7 * 3600_000).toISOString().slice(0,
 const inputCls = 'h-9 px-2 rounded-md border text-sm bg-white dark:bg-gray-900'
 const EMPTY = {
   scope: 'all' as Scope, store: '', employee_ids: [] as string[], shared: false,
-  title: '', description: '', frequency: 'daily' as Frequency, weekday: 1, month_day: 31, require_photo: true, min_photos: 1, sort: 0, active: true,
+  title: '', description: '', frequency: 'daily' as Frequency, every: 1, times: 1, weekday: 1, month_day: 31, require_photo: true, min_photos: 1, sort: 0, active: true,
 }
 type Draft = typeof EMPTY & { id?: string }
 const STATUS_CLS = { approved: 'bg-emerald-100 text-emerald-700', rejected: 'bg-rose-100 text-rose-700', submitted: 'bg-sky-100 text-sky-700' }
@@ -45,10 +45,16 @@ export function WorkTasksAdmin({ store }: { store?: string }) {
 function useLabels() {
   const t = useTranslations('WorkTasks')
   const wd = [t('wd0'), t('wd1'), t('wd2'), t('wd3'), t('wd4'), t('wd5'), t('wd6')]
-  const freq = (task: Pick<WorkTask, 'frequency' | 'weekday' | 'month_day'>) =>
-    task.frequency === 'weekly' ? t('freqWeeklyOn', { day: wd[task.weekday ?? 0] })
-      : task.frequency === 'monthly' ? (task.month_day && task.month_day < 29 ? t('freqMonthlyOn', { day: task.month_day }) : t('freqMonthlyEnd'))
+  const freq = (task: Pick<WorkTask, 'frequency' | 'weekday' | 'month_day' | 'every' | 'times'>) => {
+    const n = Math.max(1, task.every ?? 1), k = Math.max(1, task.times ?? 1)
+    if (task.frequency === 'adhoc') return t('freqAdhoc')
+    const base = task.frequency === 'weekly'
+      ? (n > 1 ? t('freqEveryWeeks', { n }) + ' · ' : '') + t('freqWeeklyOn', { day: wd[task.weekday ?? 0] })
+      : task.frequency === 'monthly'
+        ? (n === 12 ? t('freqYearly') + ' · ' : n > 1 ? t('freqEveryMonths', { n }) + ' · ' : '') + (task.month_day && task.month_day < 29 ? t('freqMonthlyOn', { day: task.month_day }) : t('freqMonthlyEnd'))
         : t('freqDaily')
+    return k > 1 ? `${base} · ${t('timesPer', { n: k })}` : base
+  }
   const scope = (task: Pick<WorkTask, 'scope' | 'store' | 'employee_ids'>) =>
     task.scope === 'store' ? t('scopeStoreOf', { store: task.store ?? '' })
       : task.scope === 'employees' ? t('scopeEmployeesOf', { n: task.employee_ids.length })
@@ -83,7 +89,8 @@ function Reports({ store }: { store?: string }) {
   }
 
   const valid = (i: ReportItem) => i.submissions.filter(s => s.status !== 'rejected')
-  const isDone = (i: ReportItem) => i.task.shared ? valid(i).length > 0 : i.assignees.length > 0 && i.assignees.every(a => valid(i).some(s => s.employee_id === a.id))
+  const need = (i: ReportItem) => Math.max(1, i.task.times ?? 1)
+  const isDone = (i: ReportItem) => i.task.shared ? valid(i).length >= need(i) : i.assignees.length > 0 && i.assignees.every(a => valid(i).filter(s => s.employee_id === a.id).length >= need(i))
   const done = items?.filter(isDone).length ?? 0
 
   return (
@@ -109,7 +116,7 @@ function Reports({ store }: { store?: string }) {
                       <div className="flex flex-wrap items-center gap-x-2">
                         <span className="font-medium">{i.task.title}</span>
                         <span className="text-xs text-gray-500">
-                          {freq(i.task)}{i.task.frequency !== 'daily' ? ` · ${t('due')} ${i.due.slice(5)}` : ''} · {scope(i.task)}{i.task.shared ? ` · ${t('sharedShort')}` : ''}
+                          {freq(i.task)}{i.task.frequency !== 'daily' && i.task.frequency !== 'adhoc' ? ` · ${t('due')} ${i.due.slice(5)}` : ''} · {scope(i.task)}{i.task.shared ? ` · ${t('sharedShort')}` : ''}
                         </span>
                         {!i.task.shared && <span className="text-xs font-semibold">{v.length}/{i.assignees.length}</span>}
                       </div>
@@ -163,6 +170,7 @@ function Setup({ store }: { store?: string }) {
   const { t, wd, freq, scope } = useLabels()
   const [data, setData] = useState<{ tasks: WorkTask[]; employees: TaskEmployee[]; stores: string[]; full: boolean } | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
+  const [importing, setImporting] = useState(false)
   const [search, setSearch] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
@@ -203,7 +211,7 @@ function Setup({ store }: { store?: string }) {
   })
   const edit = (task: WorkTask) => setDraft({
     id: task.id, scope: task.scope, store: task.store ?? '', employee_ids: task.employee_ids ?? [], shared: task.shared,
-    title: task.title, description: task.description, frequency: task.frequency,
+    title: task.title, description: task.description, frequency: task.frequency, every: task.every ?? 1, times: task.times ?? 1,
     weekday: task.weekday ?? 1, month_day: task.month_day ?? 31, require_photo: task.require_photo,
     min_photos: Math.max(1, task.min_photos), sort: task.sort, active: task.active,
   })
@@ -217,8 +225,17 @@ function Setup({ store }: { store?: string }) {
     <Card className="p-4 space-y-3">
       <div className="flex items-center justify-between gap-3">
         <p className="text-sm text-gray-500">{t('setupHint')}</p>
-        {!draft && data && <Button size="sm" className="gap-1 shrink-0" onClick={() => setDraft(newDraft())}><Plus className="h-4 w-4" />{t('add')}</Button>}
+        {!draft && data && (
+          <div className="flex gap-2 shrink-0">
+            <Button size="sm" variant="outline" className="gap-1" onClick={() => setImporting(v => !v)}><Upload className="h-4 w-4" />{t('import')}</Button>
+            <Button size="sm" className="gap-1" onClick={() => setDraft(newDraft())}><Plus className="h-4 w-4" />{t('add')}</Button>
+          </div>
+        )}
       </div>
+      {importing && data && !draft && (
+        <ImportTasks base={newDraft()} stores={data.stores} storeLocked={!!store} storeOnly={storeOnly} freq={freq}
+          onDone={() => { setImporting(false); load() }} />
+      )}
 
       {draft && (
         <div className="rounded-lg border p-3 space-y-3 bg-gray-50 dark:bg-gray-900/40">
@@ -277,8 +294,25 @@ function Setup({ store }: { store?: string }) {
                 <option value="daily">{t('freqDaily')}</option>
                 <option value="weekly">{t('freqWeekly')}</option>
                 <option value="monthly">{t('freqMonthly')}</option>
+                <option value="adhoc">{t('freqAdhoc')}</option>
               </select>
             </label>
+            {(draft.frequency === 'weekly' || draft.frequency === 'monthly') && (
+              <label className="space-y-1">
+                <span className="block text-xs text-gray-500">{t('every')}</span>
+                <select value={draft.every} onChange={e => setDraft({ ...draft, every: Number(e.target.value) })} className={inputCls}>
+                  {(draft.frequency === 'weekly' ? [1, 2, 3, 4] : [1, 2, 3, 4, 6, 12]).map(n => (
+                    <option key={n} value={n}>{draft.frequency === 'weekly' ? (n === 1 ? t('freqWeekly') : t('freqEveryWeeks', { n })) : n === 1 ? t('freqMonthly') : n === 12 ? t('freqYearly') : t('freqEveryMonths', { n })}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {draft.frequency !== 'adhoc' && (
+              <label className="space-y-1">
+                <span className="block text-xs text-gray-500">{t('timesLabel')}</span>
+                <input type="number" min={1} max={31} value={draft.times} onChange={e => setDraft({ ...draft, times: Math.max(1, Math.min(31, Number(e.target.value) || 1)) })} className={`${inputCls} w-20`} />
+              </label>
+            )}
             {draft.frequency === 'weekly' && (
               <label className="space-y-1">
                 <span className="block text-xs text-gray-500">{t('dueWeekday')}</span>
@@ -347,6 +381,77 @@ function Setup({ store }: { store?: string }) {
 }
 
 const CH_LABEL: Record<string, string> = { line: 'LINE', zalo: 'Zalo', telegram: 'Telegram', whatsapp: 'WhatsApp' }
+
+// 批次匯入：一行一項，例「擦拭鋁框與玻璃(3次/周)」「洗保潔墊(1次/2月或髒汙)」「拖鞋清洗 不定時」
+function ImportTasks({ base, stores, storeLocked, storeOnly, freq, onDone }: {
+  base: Draft; stores: string[]; storeLocked: boolean; storeOnly: boolean
+  freq: (t: Pick<WorkTask, 'frequency' | 'weekday' | 'month_day' | 'every' | 'times'>) => string
+  onDone: () => void
+}) {
+  const t = useTranslations('WorkTasks')
+  const [text, setText] = useState('')
+  const [scope, setScope] = useState<Scope>(base.scope === 'employees' ? 'all' : base.scope)
+  const [store, setStore] = useState(base.store || stores[0] || '')
+  const [shared, setShared] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const rows = useMemo(() => text.split('\n').map(parseTaskLine).filter((x): x is NonNullable<typeof x> => !!x), [text])
+  async function run() {
+    if (!rows.length) return
+    if (scope === 'store' && !store) { setErr(t('storeRequired')); return }
+    setBusy(true); setErr('')
+    const tasks = rows.map((x, i) => ({
+      ...EMPTY, ...x, scope, store: scope === 'store' ? store : '', shared, sort: base.sort + i * 10,
+      weekday: 0, month_day: 31,
+    }))
+    const r = await fetch('/api/work-tasks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tasks }) })
+    const d = await r.json().catch(() => ({}))
+    setBusy(false)
+    if (!r.ok) { setErr(d.error ?? t('failed')); return }
+    alert(t('importDone', { n: d.inserted ?? 0 }))
+    onDone()
+  }
+  return (
+    <div className="rounded-lg border p-3 space-y-3 bg-gray-50 dark:bg-gray-900/40">
+      <p className="text-xs text-gray-500">{t('importHint')}</p>
+      <textarea value={text} onChange={e => setText(e.target.value)} rows={8} placeholder={'擦拭鋁框與玻璃(3次/周)\n冷氣機濾網清潔(2次/月)\n洗保潔墊(1次/2月或髒汙)\n洗冷氣機(1次/年)\n拖鞋清洗 不定時'}
+        className="w-full px-2 py-1.5 rounded-md border text-sm bg-white dark:bg-gray-900 font-mono" />
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="space-y-1">
+          <span className="block text-xs text-gray-500">{t('scope')}</span>
+          <select value={scope} disabled={storeOnly} onChange={e => setScope(e.target.value as Scope)} className={inputCls}>
+            <option value="all">{t('scopeAll')}</option>
+            <option value="store">{t('scopeStore')}</option>
+          </select>
+        </label>
+        {scope === 'store' && (
+          <label className="space-y-1">
+            <span className="block text-xs text-gray-500">{t('store')}</span>
+            <select value={store} disabled={storeLocked} onChange={e => setStore(e.target.value)} className={inputCls}>
+              <option value="">—</option>
+              {stores.map(s => <option key={s} value={s}>{s}</option>)}
+            </select>
+          </label>
+        )}
+        <label className="flex items-center gap-1.5 text-sm h-9">
+          <input type="checkbox" checked={shared} onChange={e => setShared(e.target.checked)} />{t('shared')}
+        </label>
+      </div>
+      {rows.length > 0 && (
+        <div className="max-h-64 overflow-auto rounded-md border bg-white dark:bg-gray-900 divide-y text-sm">
+          {rows.map((x, i) => (
+            <div key={i} className="px-2 py-1.5 flex gap-3">
+              <span className="flex-1 truncate">{x.title}{x.description && <span className="text-xs text-gray-400"> · {x.description}</span>}</span>
+              <span className={`text-xs shrink-0 ${x.frequency === 'adhoc' ? 'text-amber-600' : 'text-gray-500'}`}>{freq({ ...x, weekday: 0, month_day: 31 })}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      {err && <p className="text-sm text-rose-600">{err}</p>}
+      <Button size="sm" onClick={run} disabled={busy || !rows.length}>{busy && <Loader2 className="h-4 w-4 animate-spin mr-1" />}{t('importRun', { n: rows.length })}</Button>
+    </div>
+  )
+}
 
 // 未完成提醒設定：提醒時段（越南時間整點）、啟用、立即提醒
 // 主管通知群組（選用）：產生 GR 綁定碼 → 把公司官方帳號加入 LINE／Telegram 群組 → 在群組傳碼
