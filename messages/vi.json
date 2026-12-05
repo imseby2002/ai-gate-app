@@ -14045,6 +14045,12 @@
     }
   },
   "WorkTasks": {
+    "monthlyTitle": "Báo cáo mục tiêu hằng tháng",
+    "monthlyDay": "Ngày {d} hằng tháng",
+    "monthlyNow": "Gửi báo cáo tháng trước ngay",
+    "monthlyNowDone": "Đã gửi báo cáo tháng",
+    "monthlyNowEmpty": "Tháng trước không có dữ liệu mục tiêu, không gửi",
+    "monthlyHint": "Mỗi tháng vào ngày và giờ đã đặt (giờ Việt Nam), tỷ lệ hoàn thành mục tiêu tháng trước, tỷ lệ từng nhân viên, việc quá hạn và việc đến hạn tháng này, kèm tỷ lệ công việc định kỳ, sẽ được gửi cho nhân sự (luôn có thông báo trong ứng dụng; Telegram/Email theo cài đặt nhân sự).",
     "weeklyTitle": "Báo cáo mục tiêu hằng tuần",
     "weeklyNow": "Gửi báo cáo tuần trước ngay",
     "weeklyNowDone": "Đã gửi báo cáo tuần",

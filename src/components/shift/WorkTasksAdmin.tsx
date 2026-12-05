@@ -351,7 +351,7 @@ const CH_LABEL: Record<string, string> = { line: 'LINE', zalo: 'Zalo', telegram:
 // 未完成提醒設定：提醒時段（越南時間整點）、啟用、立即提醒
 function RemindSettings() {
   const t = useTranslations('WorkTasks')
-  const [st, setSt] = useState<{ remind_enabled: boolean; remind_hours: number[]; report_enabled: boolean; report_hour: number; overdue_enabled: boolean; overdue_hour: number; weekly_enabled: boolean; weekly_weekday: number; weekly_hour: number; channels: string[]; bound_employees: number; can_edit: boolean } | null>(null)
+  const [st, setSt] = useState<{ remind_enabled: boolean; remind_hours: number[]; report_enabled: boolean; report_hour: number; overdue_enabled: boolean; overdue_hour: number; weekly_enabled: boolean; weekly_weekday: number; weekly_hour: number; monthly_enabled: boolean; monthly_day: number; monthly_hour: number; channels: string[]; bound_employees: number; can_edit: boolean } | null>(null)
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
   useEffect(() => {
@@ -359,9 +359,9 @@ function RemindSettings() {
   }, [])
   if (!st) return null
 
-  async function save(patch: Partial<{ remind_enabled: boolean; remind_hours: number[]; report_enabled: boolean; report_hour: number; overdue_enabled: boolean; overdue_hour: number; weekly_enabled: boolean; weekly_weekday: number; weekly_hour: number }>) {
+  async function save(patch: Partial<{ remind_enabled: boolean; remind_hours: number[]; report_enabled: boolean; report_hour: number; overdue_enabled: boolean; overdue_hour: number; weekly_enabled: boolean; weekly_weekday: number; weekly_hour: number; monthly_enabled: boolean; monthly_day: number; monthly_hour: number }>) {
     if (!st) return
-    const next = { remind_enabled: st.remind_enabled, remind_hours: st.remind_hours, report_enabled: st.report_enabled, report_hour: st.report_hour, overdue_enabled: st.overdue_enabled, overdue_hour: st.overdue_hour, weekly_enabled: st.weekly_enabled, weekly_weekday: st.weekly_weekday, weekly_hour: st.weekly_hour, ...patch }
+    const next = { remind_enabled: st.remind_enabled, remind_hours: st.remind_hours, report_enabled: st.report_enabled, report_hour: st.report_hour, overdue_enabled: st.overdue_enabled, overdue_hour: st.overdue_hour, weekly_enabled: st.weekly_enabled, weekly_weekday: st.weekly_weekday, weekly_hour: st.weekly_hour, monthly_enabled: st.monthly_enabled, monthly_day: st.monthly_day, monthly_hour: st.monthly_hour, ...patch }
     setSt(s => s && { ...s, ...next }); setMsg('')
     const r = await fetch('/api/work-tasks/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(next) })
     setMsg(r.ok ? t('saved') : t('failed'))
@@ -380,6 +380,13 @@ function RemindSettings() {
     const d = await r.json().catch(() => ({}))
     setBusy(false)
     setMsg(r.ok ? (d.reports ? t('reportNowDone') : t('reportNowEmpty')) : (d.error ?? t('failed')))
+  }
+  async function monthlyNow() {
+    setBusy(true); setMsg('')
+    const r = await fetch('/api/work-tasks/settings?monthly=1', { method: 'POST' })
+    const d = await r.json().catch(() => ({}))
+    setBusy(false)
+    setMsg(r.ok ? (d.reports ? t('monthlyNowDone') : t('monthlyNowEmpty')) : (d.error ?? t('failed')))
   }
   async function weeklyNow() {
     setBusy(true); setMsg('')
@@ -470,6 +477,22 @@ function RemindSettings() {
         {st.can_edit && <Button size="sm" variant="outline" className="ml-auto gap-1" disabled={busy} onClick={weeklyNow}><Send className="h-4 w-4" />{t('weeklyNow')}</Button>}
       </div>
       <p className="text-xs text-gray-500">{t('weeklyHint')}</p>
+      <div className="border-t pt-3 flex flex-wrap items-center gap-2">
+        <Target className="h-4 w-4 text-indigo-600" /><span className="font-semibold">{t('monthlyTitle')}</span>
+        <label className="flex items-center gap-1.5 text-sm ml-2">
+          <input type="checkbox" disabled={!st.can_edit} checked={st.monthly_enabled} onChange={e => save({ monthly_enabled: e.target.checked })} />{t('remindEnabled')}
+        </label>
+        {st.monthly_enabled && <>
+          <select disabled={!st.can_edit} value={st.monthly_day} onChange={e => save({ monthly_day: Number(e.target.value) })} className={inputCls}>
+            {Array.from({ length: 28 }, (_, i) => i + 1).map(d => <option key={d} value={d}>{t('monthlyDay', { d })}</option>)}
+          </select>
+          <select disabled={!st.can_edit} value={st.monthly_hour} onChange={e => save({ monthly_hour: Number(e.target.value) })} className={inputCls}>
+            {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{String(h).padStart(2, '0')}:00</option>)}
+          </select>
+        </>}
+        {st.can_edit && <Button size="sm" variant="outline" className="ml-auto gap-1" disabled={busy} onClick={monthlyNow}><Send className="h-4 w-4" />{t('monthlyNow')}</Button>}
+      </div>
+      <p className="text-xs text-gray-500">{t('monthlyHint')}</p>
       {msg && <p className="text-sm text-gray-600">{msg}</p>}
     </Card>
   )
