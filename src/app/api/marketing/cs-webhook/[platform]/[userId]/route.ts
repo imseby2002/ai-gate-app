@@ -23,7 +23,7 @@ import { buildBookingSystemPrompt, BOOKING_HUMAN_CONFIRM_NOTICE, type BookingFlo
 import { sendTicketNotification, type NotifyWebhook } from '@/lib/cs/ticket-notify'
 import { buildSellSection, type CsCustomerRow } from '@/lib/cs/sell-section'
 import { buildCrmSection } from '@/lib/crm/cs-context'
-import { queryBnbCheckin, checkBeforeCheckin, PASSWORD_READY_MARKER, queryBookingByGuestName, queryBookingByPhone, noDataFoundSuffix, NAME_VERIFY_ASK_RE, wrapImageDerivedResultForConfirm, looksLikeGuestName, isAffirmativeReply, detectBookingPlatform, stripPlatformMention, orderLookupAltMethods, platformReplyGuidance } from '@/lib/cs/checkin-lookup'
+import { queryBnbCheckin, checkBeforeCheckin, PASSWORD_READY_MARKER, queryBookingByGuestName, queryBookingByPhone, noDataFoundSuffix, NAME_VERIFY_ASK_RE, CHECKIN_INTENT_ASK, wrapUnknownIntentResult, wrapImageDerivedResultForConfirm, looksLikeGuestName, isAffirmativeReply, detectBookingPlatform, stripPlatformMention, orderLookupAltMethods, platformReplyGuidance } from '@/lib/cs/checkin-lookup'
 import { detectMessageLanguage } from '@/lib/marketing/lang'
 import { getCsEntitlements } from '@/lib/cs/entitlements'
 import { commitCsRoomBooking, getCsBookingMode, getOfficialBookingUrl, buildReferInstruction, buildReferStandingRule, ROOM_BOOKING_TEXT_RE, type CsBookingMode } from '@/lib/cs/booking-commit'
@@ -2666,6 +2666,16 @@ async function getAIReply(
       const lastAssistantMsg = [...history].reverse().find(m => m.role === 'assistant')?.content ?? ''
       const verifyMatch = lastAssistantMsg.match(NAME_VERIFY_ASK_RE)
       let handledByConfirm = false
+      // 客人來意：上一輪 AI 已在要求身份資料，或客人最近幾則訊息有提到入住／密碼，就算已知
+      // 是來取密碼的——比對成功可以直接給；來意不明（一開口就丟姓名或單號）時，查到資料
+      // 也要先跟客人確認（姓名＋入住日期，或是否要查入住密碼），客人肯定後才給。
+      const CHECKIN_INTENT_RE = /入住|密碼|房號|開門|check\s*in|鑰匙|門鎖|進房|到(了|門口|現場)|password/i
+      const recentUserMsgs = [...history.filter(m => m.role === 'user').slice(-3).map(m => m.content), message]
+      const intentKnown = /大名|姓名|訂單編號|訂單號碼|電話號碼|手機號碼/.test(lastAssistantMsg)
+        || recentUserMsgs.some(t => CHECKIN_INTENT_RE.test(t))
+      const withIntent = (r: string) => (intentKnown ? r : wrapUnknownIntentResult(r))
+      const intentConfirmed = lastAssistantMsg.includes(CHECKIN_INTENT_ASK)
+        && (await isAffirmativeReply(message.trim(), google('gemini-3.1-flash-lite'))) === 'yes'
       if (verifyMatch && !NUMERIC_ORDER_RE.test(message) && !ALPHANUMERIC_ORDER_RE.test(message) && !PHONE_RE.test(message)
         && (await isAffirmativeReply(message.trim(), google('gemini-3.1-flash-lite'))) === 'yes') {
         handledByConfirm = true
@@ -2696,7 +2706,7 @@ async function getAIReply(
             const bnbResult = await queryBnbCheckin(getServiceClient(), userId, orderNum)
             currentLookupFailed = !bnbResult || bnbResult.includes('查無')
             if (!currentLookupFailed) void saveConfirmedFacts(userId, platform, customerId, knowledge.industry, { orderNumber: orderNum })
-            const bnb = bnbResult ?? `【入住資訊查詢結果】\n查無訂單「${orderNum}」的資料。\n${noDataFoundSuffix(orderLookupAltMethods(platformHint))}`
+            const bnb = bnbResult ? withIntent(bnbResult) : `【入住資訊查詢結果】\n查無訂單「${orderNum}」的資料。\n${noDataFoundSuffix(orderLookupAltMethods(platformHint))}`
             externalDataSection = `\n\n${bnb}${externalDataSection}`
           } else {
             // 資料來源密碼表路徑：未到入住時間加最高優先禁止指令
@@ -2720,7 +2730,7 @@ async function getAIReply(
           if (byPhone) {
             currentLookupFailed = byPhone.includes('查無')
             if (!currentLookupFailed) void saveConfirmedFacts(userId, platform, customerId, knowledge.industry, { phone })
-            externalDataSection = `\n\n${byPhone}${externalDataSection}`
+            externalDataSection = `\n\n${withIntent(byPhone)}${externalDataSection}`
           }
         } catch { /* 不中斷主流程 */ }
       } else if (ALPHANUMERIC_ORDER_RE.test(message)) {
@@ -2736,7 +2746,7 @@ async function getAIReply(
             const bnbResult = await queryBnbCheckin(getServiceClient(), userId, altOrderNum)
             currentLookupFailed = !bnbResult || bnbResult.includes('查無')
             if (!currentLookupFailed) void saveConfirmedFacts(userId, platform, customerId, knowledge.industry, { orderNumber: altOrderNum })
-            const bnb = bnbResult ?? `【入住資訊查詢結果】\n查無訂單「${altOrderNum}」的資料，系統中沒有這筆訂單（有些訂房平台顯示給客人的訂單號跟系統收到的不同）。\n${noDataFoundSuffix(orderLookupAltMethods(platformHint))}`
+            const bnb = bnbResult ? withIntent(bnbResult) : `【入住資訊查詢結果】\n查無訂單「${altOrderNum}」的資料，系統中沒有這筆訂單（有些訂房平台顯示給客人的訂單號跟系統收到的不同）。\n${noDataFoundSuffix(orderLookupAltMethods(platformHint))}`
             externalDataSection = `\n\n${bnb}${externalDataSection}`
           } else {
             const { before, checkinTime, stayTime, nowHHMM } = await checkBeforeCheckin(getServiceClient(), userId)
@@ -2778,7 +2788,7 @@ async function getAIReply(
             orderLookupDone = true
             currentLookupKind = 'name'
             try {
-              const byName = await queryBookingByGuestName(getServiceClient(), userId, nameCandidate, google('gemini-3.1-flash-lite'), undefined, platformHint)
+              const byName = await queryBookingByGuestName(getServiceClient(), userId, nameCandidate, google('gemini-3.1-flash-lite'), undefined, platformHint, !intentKnown)
               if (byName) {
                 currentLookupFailed = byName.includes('查無')
                 if (!currentLookupFailed) await saveConfirmedFacts(userId, platform, customerId, knowledge.industry, { confirmedName: nameCandidate })
@@ -2792,7 +2802,7 @@ async function getAIReply(
       // 客人之前已提供過訂單號碼或手機（儲存於 customerFacts），若本輪對話提出入住或詢問密碼需求（例如「我到了」「我要辦理入住」「請問密碼」），
       // 自動引用已知身分查詢入住資訊；若已到入住日 15:00 後自動給密碼，若未到入住日/時間則自動提醒，免去客人重複打同一組號碼的困擾。
       if (!orderLookupDone && !passwordFromDatasource && customerFacts) {
-        const hasCheckinIntent = /入住|密碼|房號|開門|check\s*in|鑰匙|門鎖|進房|辦理入住|到(了|門口|現場)|行李|寄放|提早|提前到|先進去|休息/i.test(message)
+        const hasCheckinIntent = intentConfirmed || /入住|密碼|房號|開門|check\s*in|鑰匙|門鎖|進房|辦理入住|到(了|門口|現場)|行李|寄放|提早|提前到|先進去|休息/i.test(message)
         if (hasCheckinIntent) {
           // 依序用記住的訂單號碼、手機、核對過的姓名重查，前一種查無就換下一種。
           // 真實案例：客人早上用姓名核對身分拿到大門密碼，記住的手機查不到訂單，下午要房門密碼時

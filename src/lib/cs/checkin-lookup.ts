@@ -81,10 +81,29 @@ export function platformReplyGuidance(hint: BookingPlatformHint): string {
   return `【訂房平台】客人表示是透過「${PLATFORM_LABEL[hint]}」訂房（尚未查詢任何訂單資料，嚴禁提供或捏造密碼、房號）。${ask}。`
 }
 
-export const NAME_VERIFY_ASK_RE =/請問訂房登記的姓名是不是「([^」]{1,40})」呢/
+export const NAME_VERIFY_ASK_RE =/請問訂房登記的姓名是不是「([^」]{1,40})」/
 
-function buildNameVerifyPrompt(candidateName: string): string {
-  return `【訂單查詢結果】\n系統找到一筆疑似相符的旅客資料，但姓名不是逐字對上，需要先跟客人核對身份，絕對不能直接提供密碼。\n請一字不改照抄以下這句話回覆客人，不要加其他文字：\n請問訂房登記的姓名是不是「${candidateName}」呢？\n只有客人下一則訊息明確回覆「是/對/沒錯」等肯定語，系統才會在下一輪提供密碼；客人否認、不確定、或給了別的名字，一律不可提供任何密碼、房號，並引導客人改用訂單號碼或手機號碼查詢。`
+// 客人沒說明來意就直接丟訂單號碼／手機號碼時，查到可給密碼的訂單也要先問這句，客人肯定才給
+export const CHECKIN_INTENT_ASK = '請問您是今天要入住、需要查詢入住密碼嗎？'
+
+/** 客人來意不明（沒問密碼、AI 也沒要求身份資料）時，查到可提供密碼的結果先不給，改問來意 */
+export function wrapUnknownIntentResult(result: string): string {
+  if (!result.includes(PASSWORD_READY_MARKER)) return result
+  return `【訂單查詢結果】\n系統已找到客人的訂單，但客人還沒說明來意，現在絕對不能提供任何密碼或房號。\n請一字不改照抄以下這句話回覆客人，不要加其他文字：\n${CHECKIN_INTENT_ASK}`
+}
+
+function formatCheckinDate(date?: string | null): string {
+  if (!date) return ''
+  const m = date.match(/^\d{4}-(\d{2})-(\d{2})/)
+  if (!m) return ''
+  const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' })
+  return `${Number(m[1])}/${Number(m[2])}${date.slice(0, 10) === today ? '（今天）' : ''}`
+}
+
+function buildNameVerifyPrompt(candidateName: string, checkinDate?: string | null): string {
+  const d = formatCheckinDate(checkinDate)
+  const ask = d ? `請問訂房登記的姓名是不是「${candidateName}」，入住日期是 ${d} 嗎？` : `請問訂房登記的姓名是不是「${candidateName}」呢？`
+  return `【訂單查詢結果】\n系統找到一筆相符的旅客資料，需要先跟客人核對身份與入住日期，絕對不能直接提供密碼。\n請一字不改照抄以下這句話回覆客人，不要加其他文字：\n${ask}\n只有客人下一則訊息明確回覆「是/對/沒錯」等肯定語，系統才會在下一輪提供密碼；客人否認、不確定、或給了別的名字，一律不可提供任何密碼、房號，並引導客人改用訂單號碼或手機號碼查詢。`
 }
 
 // 用來判斷「客人這則訊息是不是在報一個人名」的正規表達式，只能抓「看起來像姓名的字串
@@ -775,7 +794,7 @@ function matchByTransliteration<T extends { guest_name: string | null }>(
   return best.candidate
 }
 
-export async function queryBookingByGuestName(supabase: any, userId: string, candidateName: string, model: LanguageModel, confirmedExactName?: string, platformHint?: BookingPlatformHint | null): Promise<string | null> {
+export async function queryBookingByGuestName(supabase: any, userId: string, candidateName: string, model: LanguageModel, confirmedExactName?: string, platformHint?: BookingPlatformHint | null, confirmFirst = false): Promise<string | null> {
   const { features } = await getBookingEntitlements(supabase, userId)
   if (!features.csIntegration) return null
 
@@ -892,7 +911,7 @@ export async function queryBookingByGuestName(supabase: any, userId: string, can
         // 已驗證可以直接洩漏；只要是子字串比對或 LLM 模糊猜測、不是完全一樣，一律先跟客人
         // 核對候選姓名——真實案例：客人打「鄭妃君」，模糊比對配對到完全不同發音的
         // 「Ting Fen Cheng」就直接把密碼給了。
-        if (norm(dailyMatched[0].guest_name ?? '') !== n) return buildNameVerifyPrompt(dailyMatched[0].guest_name)
+        if (norm(dailyMatched[0].guest_name ?? '') !== n || (confirmFirst && !confirmedExactName)) return buildNameVerifyPrompt(dailyMatched[0].guest_name, dailyMatched[0].date)
         const orderNum = dailyMatched[0].order_number
         // 同一組訂單號涵蓋的房型全部列出——客人可能包棟或一次訂多間房，身份已經逐字核對過
         // （見上面的 exact-match 檢查），不再另外用房間數量設上限卡住合法的多房訂單。
@@ -990,7 +1009,7 @@ export async function queryBookingByGuestName(supabase: any, userId: string, can
   // 過的姓名）才視為身份已核對可以直接給密碼；子字串比對或 LLM 模糊猜測只要不是完全一樣，
   // 一律先跟客人核對候選姓名。比對到多筆（同名撞號）也不可洩漏，只列摘要讓客人自己指認。
   if (matched.length === 1) {
-    if (norm(matched[0].guest_name ?? '') !== n) return buildNameVerifyPrompt(matched[0].guest_name)
+    if (norm(matched[0].guest_name ?? '') !== n || (confirmFirst && !confirmedExactName)) return buildNameVerifyPrompt(matched[0].guest_name, matched[0].check_in)
     const { checkinTime, nowHHMM, checkoutTime } = await checkBeforeCheckin(supabase, userId)
     const todayDate = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' })
     const b = matched[0]
