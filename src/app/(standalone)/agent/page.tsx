@@ -9,8 +9,9 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/com
 import { Badge } from '@/components/ui/badge'
 import { Textarea } from '@/components/ui/textarea'
 import MissionsPanel from './MissionsPanel'
+import DraftsPanel from './DraftsPanel'
 
-type Tab = 'missions' | 'roles' | 'runs' | 'approvals'
+type Tab = 'drafts' | 'missions' | 'roles' | 'runs' | 'approvals'
 
 interface AgentRole {
   id: string
@@ -42,6 +43,7 @@ interface AgentApproval {
 
 export default function AgentPage() {
   const t = useTranslations('AgentPage')
+  const td = useTranslations('AgentDraft')
   const tm = useTranslations('AgentMission')
   const locale = useLocale()
   const dateLocale = locale === 'vi' ? 'vi-VN' : locale === 'en' ? 'en-US' : 'zh-TW'
@@ -55,7 +57,7 @@ export default function AgentPage() {
     failed: { label: t('statusFailed'), variant: 'destructive' },
     cancelled: { label: t('statusCancelled'), variant: 'secondary' },
   }
-  const [tab, setTab] = useState<Tab>('missions')
+  const [tab, setTab] = useState<Tab>('drafts')
   const [roles, setRoles] = useState<AgentRole[]>([])
   const [runs, setRuns] = useState<AgentRun[]>([])
   const [approvals, setApprovals] = useState<AgentApproval[]>([])
@@ -135,6 +137,7 @@ export default function AgentPage() {
 
       <div className="flex gap-2 border-b">
         {([
+          ['drafts', td('tab')],
           ['missions', tm('tabMissions')],
           ['roles', t('tabRoles')],
           ['runs', t('tabRuns')],
@@ -154,6 +157,8 @@ export default function AgentPage() {
 
       {loading ? (
         <div className="flex justify-center py-12"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
+      ) : tab === 'drafts' ? (
+        <DraftsPanel />
       ) : tab === 'missions' ? (
         <MissionsPanel roles={roles.filter(r => r.userRole?.enabled).map(r => ({ id: r.id, label: r.label }))} />
       ) : tab === 'roles' ? (

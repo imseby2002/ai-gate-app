@@ -14187,5 +14187,23 @@
     "importHint": "One task per line with its frequency, e.g. \"Wipe window frames (3次/周)\", \"Clean AC filters (2次/月)\", \"Wash mattress pads (1次/2月)\", \"Wash AC (1次/年)\", \"Wash slippers 不定時\". Ranges use the lower bound; extra text goes to the description; unrecognized frequency becomes irregular. Weekly tasks are due Sunday, monthly at month end; edit individually after import.",
     "importRun": "Import {n} tasks",
     "importDone": "Imported {n} tasks"
+  },
+  "AgentDraft": {
+    "tab": "Content drafts",
+    "title": "Content drafts",
+    "desc": "Write one specific request. The agent uses {brand}'s brand profile and company knowledge to produce drafts in one pass and saves them to the Marketing Center for review. It does not plan or publish on its own.",
+    "noBrand": "the current company (no brand profile yet)",
+    "placeholder": "e.g. For selling points 1–5, write a 40-second demo video script and a Facebook post aimed at business owners for each",
+    "channels": "Channels:",
+    "generate": "Generate drafts",
+    "generating": "Generating…",
+    "reviewInMkt": "Review and publish in Marketing Center",
+    "empty": "No drafts yet",
+    "videoScript": "Short video script",
+    "status_review": "In review",
+    "status_approved": "Approved",
+    "status_scheduled": "Scheduled",
+    "status_published": "Published",
+    "status_rejected": "Rejected"
   }
 }
