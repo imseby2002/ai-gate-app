@@ -120,6 +120,11 @@ const BOOKING_SUBJECT_KEYWORDS = [
   'agoda booking id', '- cancelled', 'cancelled ciao', 'cancelled',
 ]
 
+// 高信心「取消」語句：AI 漏判時用來強制標記取消。
+// 刻意只收「明確取消完成」的措辭，避開確認信裡常見的「取消政策 / 免費取消 / cancellation policy /
+// free cancellation」等會誤判的字（這些不含在下列任一樣式中）。
+const STRONG_CANCEL_RE = /訂單已取消|您的訂單已取消|訂房已取消|預訂已取消|預約已取消|已為您取消|已成功取消|取消成功|訂單取消確認|取消確認通知|行程已取消|此訂單已取消|booking (?:has been )?cancel?led|reservation (?:has been )?cancel?led|has been cancel?led|cancellation confirmed|cancellation request accepted|successfully cancel?led/i
+
 // ── HTML → structured text ───────────────────────────────────
 // Keep table rows / cells / line breaks so field labels stay attached to their
 // values. The old approach flattened everything to single spaces, which scrambled
@@ -544,6 +549,13 @@ export async function syncEmailForSetting(settingId: string): Promise<EmailSyncR
       }
       // 來自「取消」資料夾的信一律視為取消（不靠 AI 判斷取消意圖）。
       if (forceCancel) { extracted.is_cancellation = true; extracted.is_booking = true }
+      // AI 漏判取消時的保險：主旨/內文含「高信心取消語句」就強制標記取消（避開取消政策等誤判字）。
+      // Agoda 取消信主旨常用全大寫 CANCELLED（區分大小寫、只看主旨，避免誤判確認信內文的 "cancelled"）
+      const agodaSubjectCancelled = /\bCANCELLED\b/.test(subject)
+      if (!extracted.is_cancellation && (agodaSubjectCancelled || STRONG_CANCEL_RE.test(subject + '\n' + body.slice(0, 2000)))) {
+        extracted.is_cancellation = true
+        addLog(`[取消-關鍵字補判] ${platform} | ${subj80}`)
+      }
       if (!extracted.is_booking) {
         result.debug.skipped_not_booking++; addLog(`[非訂房] ${platform} | ${subj80}`)
         await logSkip('ai_says_not_booking', { platform, subject, from, body })
@@ -800,7 +812,10 @@ export async function syncEmailForSetting(settingId: string): Promise<EmailSyncR
           if (resolvedPropertyId && !existingBookingForConf.property_id)
             patch.property_id = resolvedPropertyId
           const hadPatch = Object.keys(patch).length > 0
-          if (hadPatch && existingBookingForConf.status === 'pending' && !isPartial) {
+          // 兩段式：收到「完整確認信」(非部分、非取消) 就把 pending 升級 confirmed，
+          // 即使這封信沒有補到新欄位（例如入住前通知已把資料補齊、當天確認信才到）。
+          const promoting = existingBookingForConf.status === 'pending' && !isPartial && !extracted.is_cancellation
+          if (promoting) {
             patch.status = 'confirmed'
             patch.notes = null
           }
@@ -811,7 +826,7 @@ export async function syncEmailForSetting(settingId: string): Promise<EmailSyncR
             await supabase.from('bookings').update(patch).eq('id', existingBookingForConf.id)
             const updated = { ...existingBookingForConf, ...patch }
             await syncDailyRecordForBooking(supabase, setting.user_id, updated).catch(() => {})
-            if (hadPatch) result.added++; else result.debug.skipped_duplicate++
+            if (hadPatch || promoting) result.added++; else result.debug.skipped_duplicate++
           } else {
             result.debug.skipped_duplicate++
           }
