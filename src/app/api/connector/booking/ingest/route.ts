@@ -8,6 +8,7 @@ import { requireBookingDevice } from '@/lib/connector/booking-auth'
 import { findOrCreateOrder } from '@/lib/booking/orders'
 import { syncDailyRecordForBooking } from '@/lib/booking/daily-sync'
 import { hasRealGuestName, deduplicateBookings } from '@/lib/booking/dedup'
+import { detectAndAlertConflicts } from '@/lib/booking/conflict-alert'
 import { matchPropertyByName } from '@/lib/booking/email-sync'
 
 // 連接器支援的平台（讀各家後台）。別名正規化：ctrip→trip_com、expedia 保留。
@@ -252,6 +253,11 @@ export async function POST(req: NextRequest) {
   // 收斂跨來源重複（連接器新建的那筆 vs 既有 iCal 佔位，日期重疊 → 保留資料最完整者）。
   for (const pid of affectedProps) {
     await deduplicateBookings(admin, { userId, propertyId: pid }).catch(() => {})
+  }
+
+  // 收斂後仍有同房同晚超賣（跨平台真實衝突）→ 立即寄警示信給房主（不自動刪）
+  if (affectedProps.size > 0) {
+    await detectAndAlertConflicts(admin, userId, [...affectedProps]).catch(() => {})
   }
 
   // ── 對帳：找出「系統有、平台這次列表已看不到」的訂單，標疑似已取消 ─────────────
