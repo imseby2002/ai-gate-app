@@ -543,10 +543,6 @@ export default function BookingPage({ params }: { params: Promise<{ slug: string
                   )
                 })}
               </div>
-              <button onClick={() => goForm(null)}
-                className="w-full py-2.5 rounded-xl border text-sm text-gray-600 hover:bg-gray-50">
-                不指定房型
-              </button>
             </>
           ) : mode === 'calendar' ? (
             /* 日曆訂房（預設）：先挑房型 → 月曆上直接點入住～退房 */

@@ -63,6 +63,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ slu
   if (!check_in || !check_out || !guest_name || !guest_email) {
     return NextResponse.json({ error: '請填寫必填欄位' }, { status: 400 })
   }
+  // 一律要求指定房型：沒有房型就無法檢查空房，會造成全滿仍可訂（房型未定）
+  if (!property_id) {
+    return NextResponse.json({ error: '請選擇房型' }, { status: 400 })
+  }
   if (new Date(check_out) <= new Date(check_in)) {
     return NextResponse.json({ error: '退房日期必須晚於入住日期' }, { status: 400 })
   }
