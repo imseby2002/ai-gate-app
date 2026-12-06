@@ -3,6 +3,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { findOrCreateOrder } from './orders'
 import { safeFetch } from '@/lib/ssrf'
 import { isBookingFilled, datesOverlap, deduplicateBookings, BookingRow } from './dedup'
+import { detectAndAlertConflicts } from './conflict-alert'
 
 export const ICAL_PLATFORMS: Record<string, { name: string; color: string }> = {
   booking_com:  { name: 'Booking.com',  color: '#003580' },
@@ -521,7 +522,13 @@ export async function syncAllICalForUser(userId: string, options?: { force?: boo
     .eq('sync_enabled', true)
 
   if (!settings?.length) return []
-  return Promise.all(settings.map((s: { id: string }) => syncICalForSetting(s.id, options)))
+  const results = await Promise.all(settings.map((s: { id: string }) => syncICalForSetting(s.id, options)))
+  // 同步完成後掃描全房型：同房同晚超賣 → 立即通知房主（dedup，不重複寄，不自動刪）
+  try {
+    const { data: props } = await supabase.from('properties').select('id').eq('user_id', userId).eq('status', 'active')
+    if (props?.length) await detectAndAlertConflicts(supabase, userId, props.map((p: { id: string }) => p.id))
+  } catch { /* 通知失敗不影響同步結果 */ }
+  return results
 }
 
 // ── Lightweight iCal parser ───────────────────────────────────

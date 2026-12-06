@@ -3,6 +3,7 @@ import { simpleParser } from 'mailparser'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { decryptSecret, encryptSecret, isEncrypted } from '@/lib/crypto/secret'
 import { findOrCreateOrder } from './orders'
+import { detectAndAlertConflicts } from './conflict-alert'
 import { generateTextByChain, looksLikeJson } from '@/lib/ai/proxy-fallback'
 import { isBookingFilled, deduplicateBookings } from './dedup'
 import { syncDailyRecordForBooking } from './daily-sync'
@@ -1057,7 +1058,13 @@ export async function syncAllEmailForUser(userId: string, onlyEnabled = false) {
 
   const { data: settings } = await query
   if (!settings?.length) return []
-  return Promise.all(settings.map((s: { id: string }) => syncEmailForSetting(s.id)))
+  const results = await Promise.all(settings.map((s: { id: string }) => syncEmailForSetting(s.id)))
+  // 同步完成後掃描全房型：同房同晚超賣 → 立即通知房主（dedup，不重複寄，不自動刪）
+  try {
+    const { data: props } = await supabase.from('properties').select('id').eq('user_id', userId).eq('status', 'active')
+    if (props?.length) await detectAndAlertConflicts(supabase, userId, props.map((p: { id: string }) => p.id))
+  } catch { /* 通知失敗不影響同步結果 */ }
+  return results
 }
 
 // ── Platform-specific extraction hints (derived from real sample emails) ──

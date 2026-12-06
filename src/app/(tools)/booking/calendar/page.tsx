@@ -270,6 +270,13 @@ export default function CalendarPage() {
   const suspectedCancelled = (bk: Booking) =>
     !!bk.ical_missing_since && bk.status !== 'cancelled' &&
     (Date.now() - new Date(bk.ical_missing_since).getTime()) >= 60 * 60 * 1000
+  // 衝突（同房型同一晚有超過房數的有效訂單）。排除佔位單與疑似已取消，避免誤報。
+  function conflictProps(ds: string): Property[] {
+    const bks = (dateBookings[ds] ?? []).filter(b => !isPlaceholder(b) && !suspectedCancelled(b))
+    return visibleProps.filter(p =>
+      bks.filter(b => b.property_id === p.id).length > p.room_count)
+  }
+
   async function releaseBooking(id: string) {
     if (!window.confirm(t('calendar.releaseConfirm'))) return
     try {
@@ -441,18 +448,24 @@ export default function CalendarPage() {
               const daybks = dateBookings[ds] ?? []
               const avail  = totalRooms > 0 ? availableCount(ds) : null
               const isFull = avail !== null && avail === 0
+              const conflicts = conflictProps(ds)
+              const hasConflict = conflicts.length > 0
               const isToday = ds === todayStr
               const isSel   = ds === selected
               const col = (firstDay + i) % 7
               return (
                 <div key={ds} onClick={() => selectDate(ds)}
+                  title={hasConflict ? `房型重複：${conflicts.map(p => p.name).join('、')}` : undefined}
                   className={`h-14 sm:h-16 border-b border-r p-1 cursor-pointer transition-colors
-                    ${isSel ? 'bg-sky-50 ring-2 ring-inset ring-sky-400' : isFull ? 'bg-red-50/50 hover:bg-red-50' : 'hover:bg-gray-50'}
+                    ${hasConflict ? 'bg-red-100 ring-2 ring-inset ring-red-400 hover:bg-red-100'
+                      : isSel ? 'bg-sky-50 ring-2 ring-inset ring-sky-400' : isFull ? 'bg-red-50/50 hover:bg-red-50' : 'hover:bg-gray-50'}
                     ${col === 0 ? 'text-red-500' : col === 6 ? 'text-blue-500' : ''}`}>
                   <div className="flex items-start justify-between">
                     <span className={`text-xs font-semibold w-5 h-5 flex items-center justify-center rounded-full
                       ${isToday ? 'bg-sky-500 text-white' : ''}`}>{day}</span>
-                    {avail !== null && totalRooms > 0 && (
+                    {hasConflict ? (
+                      <span className="text-[9px] font-bold leading-none px-1 py-0.5 rounded bg-red-600 text-white">重複</span>
+                    ) : avail !== null && totalRooms > 0 && (
                       <span className={`text-[9px] font-bold leading-none px-1 py-0.5 rounded ${isFull ? 'text-red-600' : 'text-gray-400'}`}>
                         {isFull ? t('calendar.full') : `${avail}/${totalRooms}`}
                       </span>
