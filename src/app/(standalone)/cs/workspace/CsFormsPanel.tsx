@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { useTranslations, useLocale } from 'next-intl'
 import { Plus, Trash2, Copy, Check, Loader2, ChevronDown, ChevronUp, ExternalLink, RefreshCw } from 'lucide-react'
 import type { CsFormField, CsFormNotifyTarget, CsFormPricingRule } from '@/app/api/marketing/cs-forms/route'
+import { PhoneRelayPanel, usePhoneRelayDevices } from './PhoneRelayPanel'
 
 interface CsForm {
   id: string
@@ -77,6 +78,7 @@ export function CsFormsPanel({ industry, appUrl }: { industry: string; appUrl: s
   const WEEKDAY_LABELS = getWeekdayLabels(t)
   const FIELD_TYPES = getFieldTypes(t)
   const [forms, setForms] = useState<CsForm[]>([])
+  const phoneRelay = usePhoneRelayDevices()
   const [loading, setLoading] = useState(true)
   const [creating, setCreating] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -258,6 +260,7 @@ export function CsFormsPanel({ industry, appUrl }: { industry: string; appUrl: s
 
   return (
     <div className="space-y-4">
+      <PhoneRelayPanel {...phoneRelay} />
       <div className="flex items-center justify-between">
         <div>
           <div className="text-sm font-medium text-gray-700">{t('selfBuiltForms')}</div>
@@ -407,13 +410,14 @@ export function CsFormsPanel({ industry, appUrl }: { industry: string; appUrl: s
                 className="rounded-lg border border-gray-300 px-2 py-1.5 text-sm">
                 <option value="">{t('notifyNone')}</option>
                 <option value="line">{t('notifyLine')}</option>
+                <option value="phone-line">{t('notifyPhoneLine')}</option>
                 <option value="telegram">{t('notifyTelegram')}</option>
                 <option value="email">{t('notifyEmail')}</option>
                 <option value="webhook">{t('notifyWebhook')}</option>
               </select>
               {notifyTarget.platform && (
                 <input value={notifyTarget.to} onChange={e => setNotifyTarget(prev => ({ ...prev, to: e.target.value }))}
-                  placeholder={notifyTarget.platform === 'line' ? t('notifyToLinePlaceholder') : notifyTarget.platform === 'telegram' ? t('notifyToTelegramPlaceholder') : notifyTarget.platform === 'email' ? t('notifyToEmailPlaceholder') : t('notifyToWebhookPlaceholder')}
+                  placeholder={notifyTarget.platform === 'phone-line' ? t('notifyToPhoneLinePlaceholder') : notifyTarget.platform === 'line' ? t('notifyToLinePlaceholder') : notifyTarget.platform === 'telegram' ? t('notifyToTelegramPlaceholder') : notifyTarget.platform === 'email' ? t('notifyToEmailPlaceholder') : t('notifyToWebhookPlaceholder')}
                   className="flex-1 rounded-lg border border-gray-300 px-2.5 py-1.5 text-sm focus:outline-none focus:border-gray-500" />
               )}
             </div>
@@ -423,6 +427,16 @@ export function CsFormsPanel({ industry, appUrl }: { industry: string; appUrl: s
                   placeholder={t('lineTokenPlaceholder')}
                   className="w-full rounded-lg border border-gray-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-gray-500" />
                 <div className="text-[10px] text-gray-400 mt-0.5">{t('lineTokenHint')}</div>
+              </div>
+            )}
+            {notifyTarget.platform === 'phone-line' && (
+              <div className="space-y-1">
+                <select value={notifyTarget.deviceId ?? ''} onChange={e => setNotifyTarget(prev => ({ ...prev, deviceId: e.target.value }))}
+                  className="w-full rounded-lg border border-gray-300 px-2 py-1.5 text-xs">
+                  <option value="">{t('phoneLineAnyDevice')}</option>
+                  {phoneRelay.devices.filter(d => d.paired_at).map(d => <option key={d.id} value={d.id}>{d.name || 'Android'}</option>)}
+                </select>
+                <div className="text-[10px] text-gray-400">{t('phoneLineHint')}</div>
               </div>
             )}
             {notifyTarget.platform === 'telegram' && (

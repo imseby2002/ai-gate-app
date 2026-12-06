@@ -5,6 +5,7 @@
  */
 import { sendToCustomer } from '@/lib/cs/send'
 import { isSafeWebhookUrl } from '@/lib/ssrf'
+import { enqueuePhoneRelay } from '@/lib/phone-relay'
 import type { CsFormField, CsFormNotifyTarget } from '@/app/api/marketing/cs-forms/route'
 
 // 通知只留必要內容，給員工快速看：
@@ -121,6 +122,9 @@ export async function notifyFormSubmission(
       }
       const r = await sendToCustomer(userId, 'line', notifyTarget.to, text)
       return { ok: r.ok, error: r.error }
+    } else if (notifyTarget.platform === 'phone-line') {
+      // 手機中繼：排進佇列，由使用者自己的 Android 手機用個人 LINE 發到指定聊天室／群組（不吃官方帳號額度）
+      return await enqueuePhoneRelay(userId, { deviceId: notifyTarget.deviceId, chatName: notifyTarget.to, text, source: `表單：${formName}` })
     } else if (notifyTarget.platform === 'telegram') {
       if (notifyTarget.telegramBotToken?.trim()) {
         return await pushTelegramWithToken(notifyTarget.telegramBotToken.trim(), notifyTarget.to, text)

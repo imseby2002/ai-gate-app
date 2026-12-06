@@ -28,12 +28,14 @@ export function ToolsUserMenu({ displayName, hasCompany }: { displayName: string
   const settingsHref = pathname?.startsWith('/booking') ? '/booking/account' : '/settings'
   const creditsHref = `/credits?from=${encodeURIComponent(pathname || '/apps')}`
   const [open, setOpen] = useState(false)
-  // 帳號有綁定人事資料的員工：可一鍵進員工專區（班表、薪資條、請假…）
-  const [portalUrl, setPortalUrl] = useState<string | null>(null)
+  // 帳號有綁定人事資料的員工：只顯示「目前切換的公司」的員工專區（換公司就跟著換）
+  const [portalUrl, setPortalUrl] = useState<string | null | undefined>(undefined)
   useEffect(() => {
-    if (!open || portalUrl !== null) return
+    if (!open || portalUrl !== undefined) return
     let alive = true
-    fetch('/api/me/employee-portal').then(r => (r.ok ? r.json() : { url: '' })).then(d => { if (alive) setPortalUrl(d.url || '') }).catch(() => {})
+    fetch('/api/me/employee-portal').then(r => (r.ok ? r.json() : null)).then(d => {
+      if (alive) setPortalUrl((d?.url as string | null) ?? null)
+    }).catch(() => {})
     return () => { alive = false }
   }, [open, portalUrl])
 

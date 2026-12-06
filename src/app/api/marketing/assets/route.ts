@@ -12,6 +12,8 @@ export interface UserAssetItem {
   createdAt: string
   size: number
   isVideo: boolean
+  archived?: boolean
+  archiveId?: string
 }
 
 function parseAssetType(name: string): { type: UserAssetItem['type']; typeKey: string; typeLabel: string; subType?: string } {
@@ -104,6 +106,35 @@ export async function GET(req: NextRequest) {
           isVideo,
         }
       })
+
+    // 已歸檔到 Google Drive 的素材（可還原）
+    const { data: archivedRows } = await supabase
+      .from('storage_archive')
+      .select('id, path, size, file_created_at, archived_at')
+      .eq('bucket', 'marketing-assets')
+      .eq('owner_id', user.id)
+      .is('restored_at', null)
+      .order('file_created_at', { ascending: false })
+      .limit(200)
+
+    for (const r of archivedRows ?? []) {
+      const name = String(r.path).slice(user.id.length + 1)
+      const { type, typeKey, typeLabel, subType } = parseAssetType(name)
+      assets.push({
+        id: `archive-${r.id}`,
+        name,
+        url: '',
+        type,
+        typeKey,
+        typeLabel,
+        subType,
+        createdAt: r.file_created_at || r.archived_at,
+        size: Number(r.size) || 0,
+        isVideo: name.endsWith('.mp4') || name.endsWith('.webm') || name.startsWith('sora-'),
+        archived: true,
+        archiveId: r.id,
+      })
+    }
 
     return NextResponse.json({ ok: true, assets })
   } catch (err: any) {

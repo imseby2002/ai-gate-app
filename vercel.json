@@ -102,6 +102,10 @@
       "schedule": "0 19 * * *"
     },
     {
+      "path": "/api/cron/storage-archive",
+      "schedule": "30 19 * * *"
+    },
+    {
       "path": "/api/cron/adspower-managed-renew",
       "schedule": "35 2 * * *"
     },
@@ -132,6 +136,10 @@
     {
       "path": "/api/cron/esim-plans",
       "schedule": "25 * * * *"
+    },
+    {
+      "path": "/api/cron/work-reminders",
+      "schedule": "0 * * * *"
     }
   ]
 }

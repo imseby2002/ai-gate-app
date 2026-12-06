@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AI-GATE 手機中繼</string>
+    <string name="accessibility_label">AI-GATE 手機中繼（LINE 自動發送）</string>
+    <string name="accessibility_desc">讓 AI-GATE 手機中繼替你在個人 LINE 裡選擇指定聊天室並按下傳送，用來把客服系統的通知（例如賞鯨報名）自動發到群組。只會操作 LINE。</string>
+</resources>

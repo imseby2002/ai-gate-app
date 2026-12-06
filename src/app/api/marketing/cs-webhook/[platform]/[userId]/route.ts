@@ -10,6 +10,7 @@ import { fireGroupNotify } from '@/lib/marketing/group-notify'
 import { reserveContextForCs } from '@/lib/reserve/cs-context'
 import { loadChannelCredentials } from '@/lib/channels/resolve'
 import { NextRequest, NextResponse } from 'next/server'
+import { tryEmployeeBind } from '@/lib/hr/channel-bind'
 import { createClient as createSupabaseClient } from '@supabase/supabase-js'
 import { createGoogleGenerativeAI } from '@ai-sdk/google'
 import { chainText } from '@/lib/ai/proxy-fallback'
@@ -22,7 +23,7 @@ import { buildBookingSystemPrompt, BOOKING_HUMAN_CONFIRM_NOTICE, type BookingFlo
 import { sendTicketNotification, type NotifyWebhook } from '@/lib/cs/ticket-notify'
 import { buildSellSection, type CsCustomerRow } from '@/lib/cs/sell-section'
 import { buildCrmSection } from '@/lib/crm/cs-context'
-import { queryBnbCheckin, checkBeforeCheckin, PASSWORD_READY_MARKER, queryBookingByGuestName, queryBookingByPhone, noDataFoundSuffix, NAME_VERIFY_ASK_RE, wrapImageDerivedResultForConfirm, looksLikeGuestName, isAffirmativeReply, detectBookingPlatform, stripPlatformMention, orderLookupAltMethods, platformReplyGuidance } from '@/lib/cs/checkin-lookup'
+import { queryBnbCheckin, checkBeforeCheckin, PASSWORD_READY_MARKER, queryBookingByGuestName, queryBookingByPhone, noDataFoundSuffix, NAME_VERIFY_ASK_RE, CHECKIN_INTENT_ASK, wrapUnknownIntentResult, wrapImageDerivedResultForConfirm, looksLikeGuestName, isAffirmativeReply, detectBookingPlatform, stripPlatformMention, orderLookupAltMethods, platformReplyGuidance } from '@/lib/cs/checkin-lookup'
 import { detectMessageLanguage } from '@/lib/marketing/lang'
 import { getCsEntitlements } from '@/lib/cs/entitlements'
 import { commitCsRoomBooking, getCsBookingMode, getOfficialBookingUrl, buildReferInstruction, buildReferStandingRule, ROOM_BOOKING_TEXT_RE, type CsBookingMode } from '@/lib/cs/booking-commit'
@@ -802,7 +803,18 @@ const SCAM_VERDICT_FALLBACK = '感謝您特地來詢問！我們會請管家確�
 // 只有簡訊、陌生電話、其他帳號等「其他管道」才可疑。客人提到官方管道時，AI 說是詐騙一律換成這句。
 const OFFICIAL_CHANNEL_RE = /booking|繽客|agoda|官方|line|對話框|訊息框|站內|平台/i
 const OFFICIAL_CHANNEL_REPLY = '您好！Booking 等訂房平台的對話框、本民宿官方 LINE 與官方帳號傳送的訊息，都是我們民宿本人發出的，不是詐騙，請放心 😊 台灣的 Booking 訂單是由民宿直接收取訂金，請依訊息指示匯款即可。若是透過簡訊、陌生電話或其他帳號收到的匯款要求，請先不要匯款，並來這裡跟我們確認 🙏'
-const PAYMENT_QUESTION_RE = /付款|付了|先付|再付|補付|要付|匯款|轉帳|繳費|尾款|餘款|訂金|金額|多少錢|國旅補助|補助/
+// 寄放行李分兩種：入住前提早到 vs 退房後。真實案例：客人問「若提早到方便寄放行李嗎」，
+// 知識庫兩題都有，AI 卻回了退房後那題。依客人用詞明確告訴 AI 是哪一種。
+function luggageHint(message: string): string {
+  if (!/行李|寄放/.test(message)) return ''
+  const early = /提早|提前|早到|先到|早點到|入住前|還沒入住|check.?in\s*前|中午到|上午到/i.test(message)
+  const after = /退房後|退房之後|退房完|check.?out\s*後|離開後/i.test(message)
+  if (early && !after) return '\n\n【系統判斷】客人問的是「入住前提早抵達、先寄放行李」，請依知識庫中「早到可以寄放行李」的答案回覆，不要回答退房後寄放行李的內容。'
+  if (after && !early) return '\n\n【系統判斷】客人問的是「退房後寄放行李」，請依知識庫中「退房後可以寄放行李」的答案回覆。'
+  return ''
+}
+
+const PAYMENT_QUESTION_RE =/付款|付了|先付|再付|補付|要付|匯款|轉帳|繳費|尾款|餘款|訂金|金額|多少錢|國旅補助|補助/
 const COMPENSATION_FALLBACK = '非常抱歉造成您的不便！補償方式需要由管家確認，已通知管家，管家會盡快與您聯繫說明。'
 // 管家還在處理客人先前反映的現場狀況：AI 照常回答其他問題，但這件事只能說「管家處理中」。
 // 真實案例：客人沒熱水，員工處理中閒置 1 分鐘，AI 接回自己承諾「退一半房費」。
@@ -2526,7 +2538,14 @@ async function getAIReply(
   onsiteSection = '',
   clientLocale = '',
 ): Promise<string> {
-  const detectedLang = detectMessageLanguage(message, clientLocale || customerFacts?.clientLanguage)
+  const rawDetectedLang = detectMessageLanguage(message, clientLocale || customerFacts?.clientLanguage)
+  // 客人前面都講中文、這則只是很短的內容（身分證字號、車牌、OK…）→ 沿用中文。
+  // 真實案例：客人一直講中文，傳身分證字號「L224788183」，AI 判成英文、用英文回覆。
+  const recentUserZh = history.filter(m => m.role === 'user').slice(-4).some(m => /[一-龥]/.test(m.content))
+  const shortMessage = message.trim().split(/\s+/).filter(Boolean).length <= 3
+  const detectedLang = rawDetectedLang !== '繁體中文' && rawDetectedLang !== '简体中文' && recentUserZh && shortMessage
+    ? '繁體中文'
+    : rawDetectedLang
   const targetLanguage = (knowledge.replyLanguage && knowledge.replyLanguage !== 'auto')
     ? knowledge.replyLanguage
     : detectedLang
@@ -2544,7 +2563,9 @@ async function getAIReply(
   try {
     const langInstruction = isChineseTarget
       ? (knowledge.replyLanguage === 'auto'
-          ? '無論你自己的規則、知識庫、對話紀錄是用什麼語言寫的，都一律用「客人這一則訊息使用的語言」回覆，逐則判斷、跟著客人切換，絕對不要因為系統規則或知識庫是中文就用中文回覆說英文（或其他語言）的客人。'
+          // 系統已依客人這則與前幾則訊息判斷出要用中文（例如客人一直講中文，這則只傳英文拼音姓名「Hou chiang yen」或身分證字號），
+          // 直接指定語言；原本叫 AI 自己看「這一則訊息的語言」，英文拼音姓名就被回成英文。
+          ? `請用 ${targetLanguage} 回覆。系統已判斷客人使用中文：訊息裡的英文拼音姓名、訂單號碼、身分證字號等不代表客人改用英文。`
           : `無論你自己的規則、知識庫是用什麼語言寫的，一律用 ${knowledge.replyLanguage} 回覆客人。`)
       : `【語言強制最高指示——最高優先級，覆蓋所有中文模板與指示】\n目前客人使用的語言為：${targetLanguage}（非中文）。\n你的整個回覆「必須 100% 完全使用 ${targetLanguage}」！\n1. 絕對嚴禁在回覆中輸出任何中文字元（除繁體房型名稱或店名專有名詞外）！\n2. 下方系統資料若包含中文（如「旅客姓名」、「房間」、「房門密碼」、「大門密碼」、「停車資訊」、「早餐資訊」等），你「必須將所有標籤與說明文字翻譯為 ${targetLanguage}」後再輸出（例如翻譯為 Guest Name, Room, Room Door Code, Front Door Code, Parking Information, Breakfast Information...），嚴禁直接照抄繁體中文標籤！\n3. 開場親切表明 AI 身分時，也必須全程使用 ${targetLanguage}（例如 "Hello! I am Xiao Qiao, your AI assistant..."，嚴禁輸出「您好！我是喬民宿的 AI 智慧助理」或「您好！為您查詢到您的入住資訊如下」等中文句）！`
 
@@ -2610,6 +2631,8 @@ async function getAIReply(
     // 預約系統串接：客人問預約／時段或提供手機號碼時，附上服務、空檔、預約連結與該客人的預約紀錄
     if (userId) externalDataSection += await reserveContextForCs(userId, message).catch(() => '')
 
+    externalDataSection += luggageHint(message)
+
     // 真實案例：管家人工提示客人「輸入『帳號』二字取得付款資訊」（民宿慣用的付款觸發詞，
     // 知識庫的賞鯨付款說明也是這樣寫），但客人真的只回一個「帳號」時，這則訊息完全沒有
     // 上下文可依循（跟管家提示之間常常隔了好幾小時，系統會判斷成新的一輪對話），AI 只能
@@ -2643,6 +2666,16 @@ async function getAIReply(
       const lastAssistantMsg = [...history].reverse().find(m => m.role === 'assistant')?.content ?? ''
       const verifyMatch = lastAssistantMsg.match(NAME_VERIFY_ASK_RE)
       let handledByConfirm = false
+      // 客人來意：上一輪 AI 已在要求身份資料，或客人最近幾則訊息有提到入住／密碼，就算已知
+      // 是來取密碼的——比對成功可以直接給；來意不明（一開口就丟姓名或單號）時，查到資料
+      // 也要先跟客人確認（姓名＋入住日期，或是否要查入住密碼），客人肯定後才給。
+      const CHECKIN_INTENT_RE = /入住|密碼|房號|開門|check\s*in|鑰匙|門鎖|進房|到(了|門口|現場)|password/i
+      const recentUserMsgs = [...history.filter(m => m.role === 'user').slice(-3).map(m => m.content), message]
+      const intentKnown = /大名|姓名|訂單編號|訂單號碼|電話號碼|手機號碼/.test(lastAssistantMsg)
+        || recentUserMsgs.some(t => CHECKIN_INTENT_RE.test(t))
+      const withIntent = (r: string) => (intentKnown ? r : wrapUnknownIntentResult(r))
+      const intentConfirmed = lastAssistantMsg.includes(CHECKIN_INTENT_ASK)
+        && (await isAffirmativeReply(message.trim(), google('gemini-3.1-flash-lite'))) === 'yes'
       if (verifyMatch && !NUMERIC_ORDER_RE.test(message) && !ALPHANUMERIC_ORDER_RE.test(message) && !PHONE_RE.test(message)
         && (await isAffirmativeReply(message.trim(), google('gemini-3.1-flash-lite'))) === 'yes') {
         handledByConfirm = true
@@ -2673,7 +2706,7 @@ async function getAIReply(
             const bnbResult = await queryBnbCheckin(getServiceClient(), userId, orderNum)
             currentLookupFailed = !bnbResult || bnbResult.includes('查無')
             if (!currentLookupFailed) void saveConfirmedFacts(userId, platform, customerId, knowledge.industry, { orderNumber: orderNum })
-            const bnb = bnbResult ?? `【入住資訊查詢結果】\n查無訂單「${orderNum}」的資料。\n${noDataFoundSuffix(orderLookupAltMethods(platformHint))}`
+            const bnb = bnbResult ? withIntent(bnbResult) : `【入住資訊查詢結果】\n查無訂單「${orderNum}」的資料。\n${noDataFoundSuffix(orderLookupAltMethods(platformHint))}`
             externalDataSection = `\n\n${bnb}${externalDataSection}`
           } else {
             // 資料來源密碼表路徑：未到入住時間加最高優先禁止指令
@@ -2697,7 +2730,7 @@ async function getAIReply(
           if (byPhone) {
             currentLookupFailed = byPhone.includes('查無')
             if (!currentLookupFailed) void saveConfirmedFacts(userId, platform, customerId, knowledge.industry, { phone })
-            externalDataSection = `\n\n${byPhone}${externalDataSection}`
+            externalDataSection = `\n\n${withIntent(byPhone)}${externalDataSection}`
           }
         } catch { /* 不中斷主流程 */ }
       } else if (ALPHANUMERIC_ORDER_RE.test(message)) {
@@ -2713,7 +2746,7 @@ async function getAIReply(
             const bnbResult = await queryBnbCheckin(getServiceClient(), userId, altOrderNum)
             currentLookupFailed = !bnbResult || bnbResult.includes('查無')
             if (!currentLookupFailed) void saveConfirmedFacts(userId, platform, customerId, knowledge.industry, { orderNumber: altOrderNum })
-            const bnb = bnbResult ?? `【入住資訊查詢結果】\n查無訂單「${altOrderNum}」的資料，系統中沒有這筆訂單（有些訂房平台顯示給客人的訂單號跟系統收到的不同）。\n${noDataFoundSuffix(orderLookupAltMethods(platformHint))}`
+            const bnb = bnbResult ? withIntent(bnbResult) : `【入住資訊查詢結果】\n查無訂單「${altOrderNum}」的資料，系統中沒有這筆訂單（有些訂房平台顯示給客人的訂單號跟系統收到的不同）。\n${noDataFoundSuffix(orderLookupAltMethods(platformHint))}`
             externalDataSection = `\n\n${bnb}${externalDataSection}`
           } else {
             const { before, checkinTime, stayTime, nowHHMM } = await checkBeforeCheckin(getServiceClient(), userId)
@@ -2744,7 +2777,10 @@ async function getAIReply(
         if (messagePlatform && !trimmed && !passwordFromDatasource) {
           // 客人只回了平台名稱（通常是回答「是透過哪個平台訂房」）——不查詢，依平台引導下一步
           externalDataSection = `\n\n${platformReplyGuidance(messagePlatform)}${externalDataSection}`
-        } else if (nameCandidate && !NON_NAME_ACK_RE.test(nameCandidate) && askedForName && !passwordFromDatasource) {
+        } else if (nameCandidate && !NON_NAME_ACK_RE.test(nameCandidate) && (askedForName || nameCandidate === trimmed) && !passwordFromDatasource) {
+          // 客人沒被問就直接傳一個姓名（整則訊息只有姓名）也要查。真實案例：入住當晚客人一開口就傳「侯江諺」「Hou chiang yen」，
+          // 訂單登記為 HOU/CHIANGYEN（302），AI 卻只回「請問需要什麼協助」，管家只好人工給密碼。
+          // 是否真的是在報姓名仍由下方 looksLikeGuestName 判斷（「我在門口」這類句子不會觸發）。
           // NAME_ONLY_RE 只能抓「形式像姓名（無數字無符號）」，抓不到語意——像「我在門口」
           // 這種完整句子一樣會通過形式檢查，所以再用 LLM 判斷這句話語意上是不是真的在報姓名，
           // 不是的話（例如在描述位置、回答是非題）就不觸發查詢，避免拿無關的話去比對訂單。
@@ -2752,7 +2788,7 @@ async function getAIReply(
             orderLookupDone = true
             currentLookupKind = 'name'
             try {
-              const byName = await queryBookingByGuestName(getServiceClient(), userId, nameCandidate, google('gemini-3.1-flash-lite'), undefined, platformHint)
+              const byName = await queryBookingByGuestName(getServiceClient(), userId, nameCandidate, google('gemini-3.1-flash-lite'), undefined, platformHint, !intentKnown)
               if (byName) {
                 currentLookupFailed = byName.includes('查無')
                 if (!currentLookupFailed) await saveConfirmedFacts(userId, platform, customerId, knowledge.industry, { confirmedName: nameCandidate })
@@ -2766,7 +2802,7 @@ async function getAIReply(
       // 客人之前已提供過訂單號碼或手機（儲存於 customerFacts），若本輪對話提出入住或詢問密碼需求（例如「我到了」「我要辦理入住」「請問密碼」），
       // 自動引用已知身分查詢入住資訊；若已到入住日 15:00 後自動給密碼，若未到入住日/時間則自動提醒，免去客人重複打同一組號碼的困擾。
       if (!orderLookupDone && !passwordFromDatasource && customerFacts) {
-        const hasCheckinIntent = /入住|密碼|房號|開門|check\s*in|鑰匙|門鎖|進房|辦理入住|到(了|門口|現場)|行李|寄放|提早|提前到|先進去|休息/i.test(message)
+        const hasCheckinIntent = intentConfirmed || /入住|密碼|房號|開門|check\s*in|鑰匙|門鎖|進房|辦理入住|到(了|門口|現場)|行李|寄放|提早|提前到|先進去|休息/i.test(message)
         if (hasCheckinIntent) {
           // 依序用記住的訂單號碼、手機、核對過的姓名重查，前一種查無就換下一種。
           // 真實案例：客人早上用姓名核對身分拿到大門密碼，記住的手機查不到訂單，下午要房門密碼時
@@ -3346,6 +3382,15 @@ export async function POST(
 
         let text = msgType === 'text' ? (event.message.text as string) : ''
 
+        // 員工通訊綁定碼（員工專區取得）：完成綁定後不進 AI 客服
+        if (msgType === 'text') {
+          const bindReply = await tryEmployeeBind(userId, platform, customerId, text, undefined, event.source?.groupId ?? event.source?.roomId)
+          if (bindReply) {
+            if (token && replyToken) await replyLine(replyToken, bindReply, token)
+            continue
+          }
+        }
+
         // Agent 核准回覆：老闆用自己的 LINE 帳號回覆待核准的 Agent 動作，優先於一般客服邏輯處理
         if (msgType === 'text' && text.trim()) {
           const pendingApprovalId = await findLatestPendingApproval(userId, 'line', customerId)
@@ -3438,8 +3483,15 @@ export async function POST(
     for (const msg of msgs) {
       if (msg.type !== 'text' && msg.type !== 'image') continue
       const to: string = msg.from
-      const { history, gapNote } = await loadHistory(userId, to)
       const fromName = contacts.find(c => c.wa_id === to)?.profile?.name
+      if (msg.type === 'text') {
+        const bindReply = await tryEmployeeBind(userId, platform, to, msg.text?.body ?? '', fromName)
+        if (bindReply) {
+          if (token && phoneId) await replyWhatsApp(to, bindReply, phoneId, token)
+          continue
+        }
+      }
+      const { history, gapNote } = await loadHistory(userId, to)
 
       let text = msg.type === 'text' ? (msg.text?.body ?? '') : ''
       let imgBuf: Buffer | undefined; let imgMime: string | undefined
@@ -3638,6 +3690,13 @@ export async function POST(
       const senderName = [message.from?.first_name, message.from?.last_name].filter(Boolean).join(' ') || '客戶'
       const isAdmin = adminChatId && String(chatId) === String(adminChatId)
 
+      // 員工通訊綁定碼（含 /start NV123456 深層連結）
+      const bindReply = chatId ? await tryEmployeeBind(userId, 'telegram', String(chatId), text, message.chat?.title || senderName) : null
+      if (bindReply) {
+        await replyTelegram(chatId, bindReply, botToken)
+        return NextResponse.json({ ok: true })
+      }
+
       // ── Admin replying to a forwarded customer message ──────────────────
       if (isAdmin && message.reply_to_message?.text) {
         // Extract customer chat ID embedded in the forwarded message
@@ -3698,7 +3757,16 @@ export async function POST(
     if (event === 'user_send_text') {
       const text: string     = body?.message?.text ?? ''
       const senderId: string = body?.sender?.id ?? ''
-      if (text && senderId) {
+      const bindReply = text && senderId ? await tryEmployeeBind(userId, platform, senderId, text) : null
+      if (bindReply) {
+        if (oaToken) {
+          await fetch('https://openapi.zalo.me/v2.0/oa/message', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', access_token: oaToken },
+            body: JSON.stringify({ recipient: { user_id: senderId }, message: { text: bindReply } }),
+          })
+        }
+      } else if (text && senderId) {
         const { history, gapNote } = await loadHistory(userId, senderId)
         const reply = await replyToCustomer(userId, platform, senderId, knowledge, history, text, gapNote, undefined)
         if (reply && oaToken) {
@@ -3765,7 +3833,17 @@ export async function POST(
     const text: string = body?.text ?? ''
     const fromJid: string = body?.fromJid ?? (body?.from ? `${body.from}@s.whatsapp.net` : '')
 
-    if (text && fromJid) {
+    const bindReply = text && fromJid ? await tryEmployeeBind(userId, platform, fromJid, text, body?.pushName || undefined) : null
+    if (bindReply) {
+      const bridgeUrl = process.env.WHATSAPP_BRIDGE_URL?.replace(/\/$/, '')
+      if (bridgeUrl && bridgeKey) {
+        await fetch(`${bridgeUrl}/send`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-api-key': bridgeKey },
+          body: JSON.stringify({ userId, to: fromJid, text: bindReply }),
+        }).catch(() => {})
+      }
+    } else if (text && fromJid) {
       const { history, gapNote } = await loadHistory(userId, fromJid)
       const reply = await replyToCustomer(userId, platform, fromJid, knowledge, history, text, gapNote, body?.pushName || undefined)
 
