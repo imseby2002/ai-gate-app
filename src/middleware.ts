@@ -327,6 +327,7 @@ export async function middleware(request: NextRequest) {
           '/hr':             ['hr'],
           '/finance':        ['finance'],
           '/agent':          ['agent'],
+          '/bots':           ['bots'],
           '/booking':        ['booking'],
         }
         for (const [route, modules] of Object.entries(ROUTE_MODULES)) {
