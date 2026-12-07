@@ -219,9 +219,12 @@ export async function computeAutoPnl(
   admin: Admin, ownerId: string, stores: PnlStoreRow[], fin: FinStore[],
   from: string, to: string,
   trace?: { period: string; storeId: string; line: string },
-): Promise<{ values: AutoValues; contributions: Contribution[]; recon: ReconMap; purchasesSkipped: Record<string, number>; fundingExcluded: Record<string, number> }> {
+): Promise<{ values: AutoValues; contributions: Contribution[]; recon: ReconMap; purchasesSkipped: Record<string, number>; fundingExcluded: Record<string, number>; revenueUnassigned: Record<string, number> }> {
   const aliases = buildAliases(stores, fin)
   const hq = stores.find(s => s.code === HQ_CODE)?.id ?? null
+  // 營業額只屬於營業單位（門市、倉庫）；辦公室與總部／未歸屬沒有營業額
+  const unitIds = new Set(stores.filter(s => s.code !== HQ_CODE && s.kind !== 'office' && s.kind !== 'group').map(s => s.id))
+  const warehouse = stores.find(s => s.kind === 'warehouse' && !s.archived)?.id ?? null
   const [fy, fm] = from.split('-').map(Number)
   const [ty, tm] = to.split('-').map(Number)
 
@@ -306,6 +309,7 @@ export async function computeAutoPnl(
   }
   const purchasesSkipped: Record<string, number> = {}
   const fundingExcluded: Record<string, number> = {}
+  const revenueUnassigned: Record<string, number> = {}
 
   // 薪資
   const payrollPeriods = new Set<string>()
@@ -349,7 +353,17 @@ export async function computeAutoPnl(
     const hits = direct ? [direct] : attributable ? findStores(`${r.description ?? ''} ${r.notes ?? ''}`, aliases) : []
     if (line === 'material_used' && invPeriods.has(period)) { purchasesSkipped[period] = (purchasesSkipped[period] ?? 0) + amt; continue }
     const base = { src: 'cashflow' as const, label: r.description || r.category, total: amt, date: r.date, category: [r.category_parent, r.category].filter(Boolean).join(' / ') }
-    const targets = hits.length ? hits : [null]
+    let targets: (string | null)[] = hits.length ? hits : [null]
+    if (line === 'revenue') {
+      // 批發收入歸倉庫；其餘找不到營業單位的收款（平台撥款、未標門市的現金繳回）是收款不是營業額，不列入損益表
+      if (!hits.length && String(r.category_parent ?? '').includes('批發收入') && warehouse) targets = [warehouse]
+      targets = targets.filter(t => t && unitIds.has(t))
+      if (!targets.length) {
+        if (String(r.category_parent ?? '').trim() === '門市收入' && hq) rc(period, hq).cash_revenue += amt
+        revenueUnassigned[period] = (revenueUnassigned[period] ?? 0) + amt
+        continue
+      }
+    }
     for (const t of targets) {
       const share = amt / targets.length
       const sid = t ?? hq
@@ -369,5 +383,5 @@ export async function computeAutoPnl(
     const x = recon[p][s]
     for (const k of ['pos_revenue', 'cash_revenue', 'inv_expected', 'inv_actual', 'inv_loss'] as const) x[k] = Math.round(x[k])
   }
-  return { values, contributions, recon, purchasesSkipped, fundingExcluded }
+  return { values, contributions, recon, purchasesSkipped, fundingExcluded, revenueUnassigned }
 }

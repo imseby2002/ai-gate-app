@@ -133,6 +133,7 @@ export function CompareView({ lines: allLines }: { lines: PnlLine[] }) {
   const [showPct, setShowPct] = useState(true)
   const [cell, setCell] = useState<{ store: Store; line: PnlLine } | null>(null)
   const [fundingExcluded, setFundingExcluded] = useState(0)
+  const [revenueUnassigned, setRevenueUnassigned] = useState(0)
   const locale = useLocale()
 
   const lineMap = useMemo(() => Object.fromEntries(allLines.map(l => [l.code, l])), [allLines])
@@ -145,7 +146,7 @@ export function CompareView({ lines: allLines }: { lines: PnlLine[] }) {
       const j = await res.json()
       if (!res.ok) { setErr(j.error ?? t('loadFailed')); return }
       setStores(j.stores ?? []); setEntries(j.entries ?? []); setAuto(j.auto ?? {})
-      setPeriods(j.periods ?? []); setLogCounts(j.logCounts ?? {}); setFundingExcluded(Number(j.fundingExcluded) || 0)
+      setPeriods(j.periods ?? []); setLogCounts(j.logCounts ?? {}); setFundingExcluded(Number(j.fundingExcluded) || 0); setRevenueUnassigned(Number(j.revenueUnassigned) || 0)
     } finally { setLoading(false) }
   }, [period, t])
   useEffect(() => { load() }, [load])
@@ -204,6 +205,7 @@ export function CompareView({ lines: allLines }: { lines: PnlLine[] }) {
       <p className="text-xs text-gray-500 leading-relaxed">
         {t('pnlAutoHint')} <span className="inline-flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-amber-500" />{t('pnlManualLegend')}</span>
       </p>
+      {revenueUnassigned > 0 && <p className="text-xs text-gray-500">{t('pnlRevenueUnassigned', { amt: fmt(revenueUnassigned, locale) })}</p>}
       {fundingExcluded > 0 && <p className="text-xs text-gray-500">{t('pnlFundingExcluded', { amt: fmt(fundingExcluded, locale) })}</p>}
       {err && <p className="text-sm text-red-600">{err}</p>}
       {loading && stores.length === 0

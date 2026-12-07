@@ -8552,6 +8552,7 @@
     "pnlExportManualSheet": "人工修改",
     "pnlExportCol": "欄位",
     "pnlExportAmount": "金額",
+    "pnlRevenueUnassigned": "本月出納收入中有 {amt} 找不到營業單位（平台撥款 VNPAY／Foody／Grab、未標門市的現金繳回），屬收款，營業額以各單位 POS／匯入為準，未列入損益表。",
     "pnlFundingExcluded": "本月出納「其它費用」中有 {amt} 屬於資金調度（換匯、轉給老闆、找零金），不是營運費用，未列入損益表。"
   },
   "StoreCoachPage": {
