@@ -14,7 +14,8 @@ interface SeriesRow { period: string; line_code: string; amount: number; source:
 type Vals = Record<string, number>
 
 const HQ_CODE = '__HQ__'
-const COST_SECTIONS = new Set(['cogs', 'opex', 'rent', 'alloc', 'tax'])
+// 不屬於費用的分區（營收、獎金、比較、分析）；其餘 detail 都是費用
+const NON_COST_SECTIONS = new Set(['revenue', 'bonus', 'compare', 'analysis'])
 /** 營業單位：門市、倉庫；辦公室與總部／未歸屬是費用中心，不算營業單位 */
 const isUnit = (s: Store) => s.code !== HQ_CODE && s.kind !== 'office' && s.kind !== 'group'
 const fmt = (n: number, locale: string) => n === 0 ? '–' : Math.round(n).toLocaleString(locale === 'vi' ? 'vi-VN' : locale === 'en' ? 'en-US' : 'zh-TW')
@@ -179,7 +180,7 @@ export function CompareView({ lines: allLines }: { lines: PnlLine[] }) {
     for (const l of lines) total[l.code] = units.reduce((s, c) => s + (c.vals[l.code] ?? 0), 0)
     const unitTotal: Col = { key: '__units', title: t('pnlUnitsTotalCol'), sub: t('pnlStoreCount', { n: units.length }), vals: total, manual: new Set<string>(), tone: 'total' }
     // 辦公室實際費用：各費用明細（不含「辦公室分攤」沖回）
-    const costLines = lines.filter(l => l.kind === 'detail' && COST_SECTIONS.has(String(l.section)) && l.code !== 'alloc_office')
+    const costLines = lines.filter(l => l.kind === 'detail' && !NON_COST_SECTIONS.has(String(l.section)) && l.code !== 'alloc_office')
     const officeCols = offices.map(c => ({ col: c, items: costLines.map(l => ({ line: l, amount: c.vals[l.code] ?? 0 })).filter(x => x.amount !== 0) }))
       .filter(o => o.items.length > 0)
     const actual = officeCols.reduce((s, o) => s + o.items.reduce((a, x) => a + x.amount, 0), 0)
