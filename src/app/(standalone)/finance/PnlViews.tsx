@@ -14,6 +14,7 @@ interface SeriesRow { period: string; line_code: string; amount: number; source:
 type Vals = Record<string, number>
 
 const HQ_CODE = '__HQ__'
+const COST_SECTIONS = new Set(['cogs', 'opex', 'rent', 'alloc', 'tax'])
 /** 營業單位：門市、倉庫；辦公室與總部／未歸屬是費用中心，不算營業單位 */
 const isUnit = (s: Store) => s.code !== HQ_CODE && s.kind !== 'office' && s.kind !== 'group'
 const fmt = (n: number, locale: string) => n === 0 ? '–' : Math.round(n).toLocaleString(locale === 'vi' ? 'vi-VN' : locale === 'en' ? 'en-US' : 'zh-TW')
@@ -151,7 +152,7 @@ export function CompareView({ lines: allLines }: { lines: PnlLine[] }) {
   }, [period, t])
   useEffect(() => { load() }, [load])
 
-  const cols = useMemo(() => {
+  const view = useMemo(() => {
     const manualBy: Record<string, Set<string>> = {}
     const valsBy: Record<string, Vals> = {}
     for (const s of stores) { valsBy[s.id] = { ...(auto[s.id] ?? {}) }; manualBy[s.id] = new Set() }
@@ -171,14 +172,23 @@ export function CompareView({ lines: allLines }: { lines: PnlLine[] }) {
       }
     })
     const visible = hideEmpty ? storeCols.filter(c => lines.some(l => l.kind !== 'subtotal' && (c.vals[l.code] ?? 0) !== 0)) : storeCols
-    // 辦公室／總部不是營業單位：獨立放在最右側，不列入「營業單位合計」
+    // 辦公室／總部不是營業單位：不列入損益表，另外在表格下方獨立呈現
     const units = visible.filter(c => c.tone !== 'office')
-    const offices = visible.filter(c => c.tone === 'office')
-    const sum = (cs: Col[]) => { const v: Vals = {}; for (const l of lines) v[l.code] = cs.reduce((s, c) => s + (c.vals[l.code] ?? 0), 0); return v }
-    const head: Col[] = [{ key: '__total', title: t('pnlTotalCol'), sub: offices.length ? t('pnlTotalInclOffice') : t('pnlStoreCount', { n: units.length }), vals: sum(visible), manual: new Set<string>(), tone: 'total' }]
-    if (offices.length) head.push({ key: '__units', title: t('pnlUnitsTotalCol'), sub: t('pnlStoreCount', { n: units.length }), vals: sum(units), manual: new Set<string>(), tone: 'total' })
-    return [...head, ...units, ...offices]
+    const offices = storeCols.filter(c => c.tone === 'office')
+    const total: Vals = {}
+    for (const l of lines) total[l.code] = units.reduce((s, c) => s + (c.vals[l.code] ?? 0), 0)
+    const unitTotal: Col = { key: '__units', title: t('pnlUnitsTotalCol'), sub: t('pnlStoreCount', { n: units.length }), vals: total, manual: new Set<string>(), tone: 'total' }
+    // 辦公室實際費用：各費用明細（不含「辦公室分攤」沖回）
+    const costLines = lines.filter(l => l.kind === 'detail' && COST_SECTIONS.has(String(l.section)) && l.code !== 'alloc_office')
+    const officeCols = offices.map(c => ({ col: c, items: costLines.map(l => ({ line: l, amount: c.vals[l.code] ?? 0 })).filter(x => x.amount !== 0) }))
+      .filter(o => o.items.length > 0)
+    const actual = officeCols.reduce((s, o) => s + o.items.reduce((a, x) => a + x.amount, 0), 0)
+    const allocated = total.alloc_office ?? 0
+    const storeProfit = (total.profit ?? 0) + allocated
+    const office = { cols: officeCols, actual, allocated, storeProfit, company: storeProfit - actual }
+    return { cols: [unitTotal, ...units], office }
   }, [stores, entries, auto, logCounts, allLines, lineMap, lines, hideEmpty, period, t, STORE_KIND_LABEL])
+  const { cols, office } = view
 
   return (
     <div className="space-y-3">
@@ -212,6 +222,43 @@ export function CompareView({ lines: allLines }: { lines: PnlLine[] }) {
         ? <div className="flex items-center justify-center py-16 text-gray-400"><Loader2 className="h-6 w-6 animate-spin" /></div>
         : <PnlTable cols={cols} lines={lines} showPct={showPct}
             onCell={(c, l) => { const s = stores.find(x => x.id === c.storeId); if (s) setCell({ store: s, line: l }) }} />}
+      {stores.length > 0 && (office.cols.length > 0 || office.allocated !== 0) && (
+        <div className="rounded-xl border bg-slate-50 dark:bg-slate-900/40 p-4 space-y-3">
+          <div>
+            <div className="text-sm font-semibold">{t('pnlOfficeTitle')}</div>
+            <div className="text-xs text-gray-500">{t('pnlOfficeHint')}</div>
+          </div>
+          {office.cols.map(o => (
+            <div key={o.col.key} className="space-y-1">
+              {office.cols.length > 1 && <div className="text-xs font-medium text-gray-600">{o.col.title}</div>}
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-x-6 gap-y-1">
+                {o.items.map(x => (
+                  <button key={x.line.code} type="button"
+                    onClick={() => { const s = stores.find(y => y.id === o.col.storeId); if (s && editable(x.line)) setCell({ store: s, line: x.line }) }}
+                    className="flex items-center justify-between gap-2 text-sm py-0.5 text-left hover:text-blue-700">
+                    <span className="truncate text-gray-600 flex items-center gap-1">{o.col.manual.has(x.line.code) && <span className="h-1.5 w-1.5 rounded-full bg-amber-500 shrink-0" />}{x.line.zh}</span>
+                    <span className="tabular-nums">{fmt(x.amount, locale)}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-2 border-t">
+            {[
+              { k: 'pnlOfficeActual', v: office.actual },
+              { k: 'pnlOfficeAllocated', v: office.allocated },
+              { k: 'pnlStoreProfitTotal', v: office.storeProfit },
+              { k: 'pnlCompanyProfit', v: office.company, strong: true },
+            ].map(x => (
+              <div key={x.k} className={`rounded-lg px-3 py-2 ${x.strong ? 'bg-blue-50 dark:bg-blue-950/40' : 'bg-white dark:bg-gray-950'} border`}>
+                <div className="text-xs text-gray-500">{t(x.k)}</div>
+                <div className={`tabular-nums ${x.strong ? 'text-lg font-bold' : 'font-semibold'} ${x.v < 0 ? 'text-red-600' : ''}`}>{fmt(x.v, locale)}</div>
+              </div>
+            ))}
+          </div>
+          <div className="text-xs text-gray-500">{t('pnlCompanyFormula')}</div>
+        </div>
+      )}
       {cell && <CellDialog period={period} store={cell.store} line={cell.line} onClose={() => setCell(null)} onSaved={() => { setCell(null); load() }} />}
     </div>
   )
