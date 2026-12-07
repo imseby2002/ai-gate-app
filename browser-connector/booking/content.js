@@ -390,7 +390,9 @@ chrome.runtime.onMessage.addListener((msg, _s, send) => {
     const recent = buffer.slice(-40);
     const seen = new Set(); const sample = [];
     for (const b of [...reservationy, ...recent]) { if (seen.has(b)) continue; seen.add(b); sample.push({ url: b.url, body: b.body }); }
-    send?.({ ok: true, platform: PLATFORM, parsed: extractAll().length, sample: sample.slice(0, 80) });
+    // 另附攔到的「請求參數」（含分頁欄位），供開發者設定精準翻頁
+    const requests = reqBuffer.slice(-40).map(r => ({ url: r.url, method: r.method, body: r.body }));
+    send?.({ ok: true, platform: PLATFORM, parsed: extractAll().length, sample: sample.slice(0, 80), requests });
   } else if (msg?.type === 'keep_alive') {
     loadRules();
     if (!looksLoggedOut()) location.reload();

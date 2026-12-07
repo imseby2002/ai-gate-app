@@ -74,7 +74,7 @@ if ($('export')) $('export').onclick = async () => {
   setStatus('匯出樣本中…');
   const r = await ask('capture_export');
   if (!r) return;
-  const blob = new Blob([JSON.stringify({ platform: r.platform, parsed: r.parsed, capturedAt: new Date().toISOString(), sample: r.sample }, null, 2)], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify({ platform: r.platform, parsed: r.parsed, capturedAt: new Date().toISOString(), sample: r.sample, requests: r.requests || [] }, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url; a.download = `aigate-sample-${r.platform || 'unknown'}-${Date.now()}.json`;
