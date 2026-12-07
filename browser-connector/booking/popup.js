@@ -47,7 +47,7 @@ if ($('capture')) $('capture').onclick = async () => {
   if (!r.parsed) {
     // Trip 的訂單列表要按「顯示訂單」才會去呼叫訂單 API，只重新整理頁面連接器攔不到。
     if (r.platform === 'trip_com')
-      setStatus('未攔到訂單。Trip 請先按頁面上的「顯示訂單」讓列表載入，再按擷取（只重新整理不會載入訂單）。', 'err');
+      setStatus('未攔到訂單。連接器會自動按「顯示訂單」；若仍沒有，請手動按一次「顯示訂單」再試。', 'err');
     else
       setStatus(`在此頁未解析到訂單（可能需要匯出樣本回報校準）。平台：${r.platform || '未知'}`, 'err');
   }
@@ -61,7 +61,7 @@ if ($('captureAll')) $('captureAll').onclick = async () => {
   if (!r) return;
   if (!r.parsed) {
     if (r.platform === 'trip_com')
-      setStatus('未攔到訂單。Trip 請先按頁面上的「顯示訂單」讓第一頁載入，再按此鍵。', 'err');
+      setStatus('未攔到訂單。連接器會自動按「顯示訂單」；若仍沒有，請手動按一次「顯示訂單」再按此鍵。', 'err');
     else
       setStatus(`翻了 ${r.pages} 頁但未解析到訂單（平台：${r.platform || '未知'}）`, 'err');
   } else {
