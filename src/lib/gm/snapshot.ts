@@ -1,6 +1,7 @@
 // 總經理室跨部門彙整快照：供即時儀表板與每日快報共用。
 import { createAdminClient } from '@/lib/supabase/admin'
 import { resolvePnl } from '@/lib/gm/pnl'
+import { fetchAll } from '@/lib/finance/pnl-auto'
 
 type Admin = ReturnType<typeof createAdminClient>
 
@@ -28,9 +29,9 @@ export async function buildGmSnapshot(admin: Admin, ownerId: string): Promise<Gm
   const period = periods?.[0]?.period ?? ''
   let finance: GmSnapshot['finance'] = null
   if (period) {
-    const [{ data: stores }, { data: entries }] = await Promise.all([
+    const [{ data: stores }, entries] = await Promise.all([
       admin.from('pnl_stores').select('id, code, name, kind').eq('owner_id', ownerId).eq('archived', false),
-      admin.from('pnl_entries').select('store_id, line_code, amount').eq('owner_id', ownerId).eq('period', period),
+      fetchAll<{ store_id: string; line_code: string; amount: number }>((a, b) => admin.from('pnl_entries').select('store_id, line_code, amount').eq('owner_id', ownerId).eq('period', period).order('id').range(a, b)),
     ])
     const byStore: Record<string, Record<string, number>> = {}
     for (const e of entries ?? []) {

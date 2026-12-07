@@ -184,7 +184,8 @@ export type AutoValues = Record<string, Record<string, Record<string, number>>> 
 const nextMonth = (p: string) => { const [y, m] = p.split('-').map(Number); return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}` }
 export const periodsBetween = (from: string, to: string) => { const out: string[] = []; for (let p = from; p <= to && out.length < 120; p = nextMonth(p)) out.push(p); return out }
 
-async function fetchAll<T>(build: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<T[]> {
+/** Supabase 單次最多回 1000 筆：分頁取完全部 */
+export async function fetchAll<T>(build: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<T[]> {
   const out: T[] = []
   for (let from = 0; ; from += 1000) {
     const { data, error } = await build(from, from + 999)
