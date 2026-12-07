@@ -14187,5 +14187,23 @@
     "importHint": "Mỗi dòng một công việc, tần suất ghi phía sau, ví dụ: \"Lau khung nhôm(3次/周)\", \"Vệ sinh lưới lọc máy lạnh(2次/月)\", \"Giặt tấm bảo vệ nệm(1次/2月)\", \"Rửa máy lạnh(1次/年)\", \"Giặt dép 不定時\". Khoảng số lần lấy giá trị nhỏ; chữ bổ sung đưa vào mô tả; không nhận ra tần suất sẽ là không định kỳ. Hạn công việc tuần là Chủ nhật, tháng là cuối tháng; có thể sửa từng mục sau khi nhập.",
     "importRun": "Nhập {n} công việc",
     "importDone": "Đã nhập {n} công việc"
+  },
+  "AgentDraft": {
+    "tab": "Bản nháp nội dung",
+    "title": "Bản nháp nội dung",
+    "desc": "Viết một yêu cầu cụ thể. Agent dùng hồ sơ thương hiệu và kho kiến thức của {brand} để tạo bản nháp trong một lần và lưu vào Trung tâm Marketing chờ duyệt. Agent không tự lập kế hoạch hay đăng bài.",
+    "noBrand": "công ty hiện tại (chưa có hồ sơ thương hiệu)",
+    "placeholder": "Ví dụ: Với mỗi điểm bán hàng 1–5, viết kịch bản video demo 40 giây và một bài Facebook dành cho chủ doanh nghiệp",
+    "channels": "Nền tảng:",
+    "generate": "Tạo bản nháp",
+    "generating": "Đang tạo…",
+    "reviewInMkt": "Duyệt và đăng tại Trung tâm Marketing",
+    "empty": "Chưa có bản nháp",
+    "videoScript": "Kịch bản video ngắn",
+    "status_review": "Chờ duyệt",
+    "status_approved": "Đã duyệt",
+    "status_scheduled": "Đã lên lịch",
+    "status_published": "Đã đăng",
+    "status_rejected": "Bị từ chối"
   }
 }
