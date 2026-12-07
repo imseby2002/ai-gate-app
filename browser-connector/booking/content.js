@@ -328,11 +328,42 @@ function sendReconcile() {
   } catch (e) {}
 }
 
+// ───────── Trip：自動按「顯示訂單」讓列表載入（免每次 refresh 後手動點）─────────
+function haveOrdersLoaded() {
+  return reqBuffer.some(r => /queryOrderList/i.test(r.url)) || buffer.some(b => /queryOrderList/i.test(b.url));
+}
+function findShowOrdersBtn() {
+  // 只認明確的「顯示/查詢訂單」字樣，避免誤點改動篩選的其他按鈕
+  const re = /顯示訂單|显示订单|查詢訂單|查询订单|顯示訂單列表|show\s*order|load\s*order/i;
+  const els = document.querySelectorAll('button,[role="button"],a,.btn,[class*="btn"]');
+  for (const el of els) {
+    if (isDisabledEl(el)) continue;
+    const tx = (el.textContent || '').trim();
+    if (tx.length <= 12 && re.test(tx)) return el;
+  }
+  return null;
+}
+// 載入後最多嘗試 N 次：若訂單還沒載入就按「顯示訂單」，直到訂單 API 出現。
+async function autoLoadOrders(tries = 12) {
+  if (PLATFORM !== 'trip_com') return false;
+  for (let i = 0; i < tries; i++) {
+    if (!alive()) return false;
+    if (haveOrdersLoaded()) return true;
+    const btn = findShowOrdersBtn();
+    if (btn) { try { btn.click(); } catch (e) {} }
+    await new Promise(r => setTimeout(r, 1500));
+  }
+  return haveOrdersLoaded();
+}
+// 頁面載入後自動跑一次（SPA 需等按鈕渲染出來）
+setTimeout(() => { autoLoadOrders().catch(() => {}); }, 3000);
+
 // ───────── 與 popup 溝通：手動擷取 / 翻頁擷取 / 匯出樣本 / 保活 ─────────
 chrome.runtime.onMessage.addListener((msg, _s, send) => {
   if (msg?.type === 'capture_all_pages') {
     (async () => {
       let pages = 0, method = 'api';
+      if (!haveOrdersLoaded()) { try { await autoLoadOrders(); } catch (e) {} }
       try { pages = await fetchAllPagesViaApi(); } catch (e) {}
       if (!pages) { method = 'click'; try { pages = await clickThroughPages(); } catch (e) {} }
       const n = pushNew(true);
@@ -342,23 +373,17 @@ chrome.runtime.onMessage.addListener((msg, _s, send) => {
     return true;
   }
   if (msg?.type === 'capture_push') {
-    const n = pushNew(true);
-    // 對帳：手動擷取時，把這次在後台看到的所有有效訂單號＋涵蓋日期範圍一起送出，讓系統找出
-    // 「系統有、但平台這次列表已看不到」的訂單標疑似取消（Agoda 等取消後只是從列表消失）。
-    // 只在手動擷取做（使用者確認列表已完整載入時），自動推送不做，避免沒抓全誤判。
-    try {
-      const all = extractAll();
-      const ids = all.map(r => r.confirmation_id).filter(Boolean);
-      const dates = all.map(r => r.check_in).filter(Boolean).sort();
-      if (ids.length && alive()) {
-        chrome.runtime.sendMessage({
-          type: 'reconcile', platform: PLATFORM,
-          confirmation_ids: ids, coverage_from: dates[0], coverage_to: dates[dates.length - 1],
-        }).catch(() => {});
-      }
-    } catch (e) {}
-    send?.({ ok: true, platform: PLATFORM, parsed: extractAll().length, pushed: n });
-  } else if (msg?.type === 'capture_export') {
+    (async () => {
+      if (PLATFORM === 'trip_com' && !haveOrdersLoaded()) { try { await autoLoadOrders(); } catch (e) {} }
+      const n = pushNew(true);
+      // 對帳：手動擷取時，把這次在後台看到的所有有效訂單號＋涵蓋日期範圍一起送出，讓系統找出
+      // 「系統有、但平台這次列表已看不到」的訂單標疑似取消（Agoda 等取消後只是從列表消失）。
+      sendReconcile();
+      send?.({ ok: true, platform: PLATFORM, parsed: extractAll().length, pushed: n });
+    })();
+    return true;
+  }
+  if (msg?.type === 'capture_export') {
     // 優先保留「像訂單」的回應（含訂單陣列/訂單欄位），再補最近的其他回應，確保匯出含訂單 API。
     const scored = buffer.map(b => { const out = []; try { walk(b.body, out); } catch (e) {} return { b, hit: out.length }; });
     const reservationy = scored.filter(s => s.hit > 0).map(s => s.b);
