@@ -24,14 +24,21 @@ try {
 
 // 最近擷取的 API 回應（環形緩衝，供解析與匯出樣本）
 const MAX_BUF = 200;
-const buffer = []; // { url, body, at }
+const buffer = [];    // { url, body, at }
+const reqBuffer = []; // { url, method, body, headers } — 攔到的請求參數，供『下一頁』重打
+const MAX_REQ = 60;
 
 window.addEventListener('message', ev => {
   const d = ev.data;
-  if (!d || d.__aigate !== 'aigate-capture') return;
-  buffer.push({ url: d.url, body: d.body, at: Date.now() });
-  while (buffer.length > MAX_BUF) buffer.shift();
-  scheduleParse();
+  if (!d) return;
+  if (d.__aigate === 'aigate-capture') {
+    buffer.push({ url: d.url, body: d.body, at: Date.now() });
+    while (buffer.length > MAX_BUF) buffer.shift();
+    scheduleParse();
+  } else if (d.__aigate_req === 'aigate-capture') {
+    reqBuffer.push({ url: d.url, method: d.method, body: d.body, headers: d.headers });
+    while (reqBuffer.length > MAX_REQ) reqBuffer.shift();
+  }
 });
 
 // ───────── 解析規則：內建預設，啟動時向 AI-GATE 抓最新（平台改版免重載外掛）─────────
@@ -249,6 +256,49 @@ function findNextPageControl() {
   } catch (e) {}
   return null;
 }
+// 已知各平台的「訂單列表 API」特徵（用來做精準下一頁重打）
+const LIST_API = {
+  trip_com: { match: /queryOrderList/i, listKeys: ['orderList', 'list', 'items', 'data'] },
+};
+// 精準翻頁：找出攔到的列表請求，依回應的 total 算總頁數，用下一頁參數重打（回應自動被攔截）。
+// 回傳重打了幾頁；回傳 0 代表無法用此法（交給 clickThroughPages 退回自動點頁）。
+async function fetchAllPagesViaApi(maxPages = 50) {
+  const spec = LIST_API[PLATFORM];
+  if (!spec) return 0;
+  // 最近一筆符合的請求
+  let req = null;
+  for (let i = reqBuffer.length - 1; i >= 0; i--) { if (spec.match.test(reqBuffer[i].url)) { req = reqBuffer[i]; break; } }
+  if (!req || !req.body || typeof req.body !== 'object') return 0;
+  const body = req.body;
+  const keys = Object.keys(body);
+  const pageKey = keys.find(k => /^page(index|no|num|number)?$/i.test(k) && Number.isInteger(body[k]));
+  if (!pageKey) return 0;
+  const sizeKey = keys.find(k => /pagesize|pagecount|^size$|^rows$|^limit$|pagenum/i.test(k) && Number.isInteger(body[k]));
+  // 最近一筆符合的回應 → 取 total 與每頁筆數
+  let total = null, size = sizeKey ? body[sizeKey] : null;
+  for (let i = buffer.length - 1; i >= 0; i--) {
+    const b = buffer[i];
+    if (!b || !spec.match.test(b.url) || !b.body || typeof b.body !== 'object') continue;
+    if (typeof b.body.total === 'number') total = b.body.total;
+    if (!size) { for (const lk of spec.listKeys) { if (Array.isArray(b.body[lk])) { size = b.body[lk].length; break; } } }
+    break;
+  }
+  if (!total || !size) return 0;
+  const pages = Math.ceil(total / size);
+  const firstIdx = body[pageKey];
+  let done = 0;
+  for (let k = 1; k < pages && k <= maxPages; k++) {
+    if (!alive()) break;
+    const nb = JSON.parse(JSON.stringify(body));
+    nb[pageKey] = firstIdx + k;
+    window.postMessage({ __aigate_cmd: 'aigate-capture', action: 'refetch', url: req.url, method: req.method || 'POST', headers: req.headers || null, body: nb }, '*');
+    done++;
+    await new Promise(r => setTimeout(r, 1600)); // 等該頁回應落地
+  }
+  if (done) await new Promise(r => setTimeout(r, 1200));
+  return done;
+}
+
 // 連續點下一頁，直到沒有下一頁、或點了也沒有新訂單、或達上限。回傳翻了幾頁。
 async function clickThroughPages(maxPages = 25) {
   let pages = 0;
@@ -282,11 +332,12 @@ function sendReconcile() {
 chrome.runtime.onMessage.addListener((msg, _s, send) => {
   if (msg?.type === 'capture_all_pages') {
     (async () => {
-      let pages = 0;
-      try { pages = await clickThroughPages(); } catch (e) {}
+      let pages = 0, method = 'api';
+      try { pages = await fetchAllPagesViaApi(); } catch (e) {}
+      if (!pages) { method = 'click'; try { pages = await clickThroughPages(); } catch (e) {} }
       const n = pushNew(true);
       sendReconcile();
-      send?.({ ok: true, platform: PLATFORM, parsed: extractAll().length, pushed: n, pages });
+      send?.({ ok: true, platform: PLATFORM, parsed: extractAll().length, pushed: n, pages, method });
     })();
     return true;
   }

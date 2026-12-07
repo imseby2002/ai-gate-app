@@ -65,7 +65,7 @@ if ($('captureAll')) $('captureAll').onclick = async () => {
     else
       setStatus(`翻了 ${r.pages} 頁但未解析到訂單（平台：${r.platform || '未知'}）`, 'err');
   } else {
-    setStatus(`翻了 ${r.pages} 頁，解析到 ${r.parsed} 筆，已推送 ${r.pushed} 筆（${r.platform}）`, 'ok');
+    setStatus(`翻了 ${r.pages} 頁（${r.method === 'api' ? 'API 重打' : '自動點頁'}），解析到 ${r.parsed} 筆，已推送 ${r.pushed} 筆（${r.platform}）`, 'ok');
   }
   setTimeout(load, 1200);
 };
