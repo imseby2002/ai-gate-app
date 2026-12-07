@@ -220,8 +220,76 @@ function pushNew(force) {
   } catch (e) { return 0; } // context invalidated 等情況直接吞掉，不往外拋
 }
 
-// ───────── 與 popup 溝通：手動擷取 / 匯出樣本 / 保活 ─────────
+// ───────── 自動翻頁（只點「下一頁」，不碰其他控制項）─────────
+function isDisabledEl(el) {
+  if (!el) return true;
+  try {
+    if (el.getAttribute && (el.getAttribute('disabled') != null || el.getAttribute('aria-disabled') === 'true')) return true;
+    const c = (el.className && el.className.toString) ? el.className.toString() : '';
+    if (/disabled/i.test(c)) return true;
+    if (el.classList && el.classList.contains('disabled')) return true;
+  } catch (e) {}
+  return false;
+}
+// 找出「下一頁」控制項：rel=next、aria-label 含 next/下一、文字剛好是下一頁/Next/›/» 等，或常見分頁套件 class
+function findNextPageControl() {
+  try {
+    const rel = document.querySelector('a[rel="next"]');
+    if (rel && !isDisabledEl(rel)) return rel;
+    const reText = /^(下一頁|下一页|next|next\s*page|›|»|▶|＞|>)$/i;
+    const els = document.querySelectorAll('a,button,[role="button"],li.ant-pagination-next,.ant-pagination-next,.next,.pagination-next');
+    for (const el of els) {
+      if (isDisabledEl(el)) continue;
+      const al = (el.getAttribute && el.getAttribute('aria-label') || '').trim();
+      if (/next|下一[頁页]/i.test(al)) return el;
+      const tx = (el.textContent || '').trim();
+      if (tx.length <= 8 && reText.test(tx)) return el;
+      if (el.classList && (el.classList.contains('ant-pagination-next') || el.classList.contains('pagination-next'))) return el;
+    }
+  } catch (e) {}
+  return null;
+}
+// 連續點下一頁，直到沒有下一頁、或點了也沒有新訂單、或達上限。回傳翻了幾頁。
+async function clickThroughPages(maxPages = 25) {
+  let pages = 0;
+  for (let i = 0; i < maxPages; i++) {
+    if (!alive()) break;
+    const before = extractAll().length;
+    const btn = findNextPageControl();
+    if (!btn) break;
+    try { btn.click(); } catch (e) { break; }
+    pages++;
+    await new Promise(r => setTimeout(r, 2600)); // 等該頁的訂單 API 回應進 buffer
+    if (extractAll().length <= before) break;    // 沒有更多新訂單就停
+  }
+  return pages;
+}
+function sendReconcile() {
+  try {
+    const all = extractAll();
+    const ids = all.map(r => r.confirmation_id).filter(Boolean);
+    const dates = all.map(r => r.check_in).filter(Boolean).sort();
+    if (ids.length && alive()) {
+      chrome.runtime.sendMessage({
+        type: 'reconcile', platform: PLATFORM,
+        confirmation_ids: ids, coverage_from: dates[0], coverage_to: dates[dates.length - 1],
+      }).catch(() => {});
+    }
+  } catch (e) {}
+}
+
+// ───────── 與 popup 溝通：手動擷取 / 翻頁擷取 / 匯出樣本 / 保活 ─────────
 chrome.runtime.onMessage.addListener((msg, _s, send) => {
+  if (msg?.type === 'capture_all_pages') {
+    (async () => {
+      let pages = 0;
+      try { pages = await clickThroughPages(); } catch (e) {}
+      const n = pushNew(true);
+      sendReconcile();
+      send?.({ ok: true, platform: PLATFORM, parsed: extractAll().length, pushed: n, pages });
+    })();
+    return true;
+  }
   if (msg?.type === 'capture_push') {
     const n = pushNew(true);
     // 對帳：手動擷取時，把這次在後台看到的所有有效訂單號＋涵蓋日期範圍一起送出，讓系統找出

@@ -55,6 +55,21 @@ if ($('capture')) $('capture').onclick = async () => {
   setTimeout(load, 1200);
 };
 
+if ($('captureAll')) $('captureAll').onclick = async () => {
+  setStatus('翻頁擷取中…會自動點下一頁，請勿操作該分頁');
+  const r = await ask('capture_all_pages');
+  if (!r) return;
+  if (!r.parsed) {
+    if (r.platform === 'trip_com')
+      setStatus('未攔到訂單。Trip 請先按頁面上的「顯示訂單」讓第一頁載入，再按此鍵。', 'err');
+    else
+      setStatus(`翻了 ${r.pages} 頁但未解析到訂單（平台：${r.platform || '未知'}）`, 'err');
+  } else {
+    setStatus(`翻了 ${r.pages} 頁，解析到 ${r.parsed} 筆，已推送 ${r.pushed} 筆（${r.platform}）`, 'ok');
+  }
+  setTimeout(load, 1200);
+};
+
 if ($('export')) $('export').onclick = async () => {
   setStatus('匯出樣本中…');
   const r = await ask('capture_export');
