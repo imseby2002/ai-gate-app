@@ -8552,6 +8552,7 @@
     "pnlExportManualSheet": "Sửa thủ công",
     "pnlExportCol": "Cột",
     "pnlExportAmount": "Số tiền",
+    "pnlRevenueUnassigned": "Tháng này có {amt} tiền thu không xác định đơn vị (tiền nền tảng VNPAY/Foody/Grab, tiền mặt nộp về không ghi cửa hàng) — là khoản thu tiền, doanh thu lấy theo POS/nhập của từng đơn vị, không đưa vào báo cáo.",
     "pnlFundingExcluded": "Trong \"chi phí khác\" của sổ thu chi tháng này có {amt} là điều chuyển vốn (đổi tiền, chuyển cho sếp, cấp tiền lẻ), không phải chi phí hoạt động nên không đưa vào báo cáo lãi lỗ."
   },
   "StoreCoachPage": {

@@ -8552,6 +8552,7 @@
     "pnlExportManualSheet": "Manual edits",
     "pnlExportCol": "Column",
     "pnlExportAmount": "Amount",
+    "pnlRevenueUnassigned": "{amt} of cash income this month has no business unit (platform payouts VNPAY/Foody/Grab, cash deposits without a store). It is collection, not revenue — revenue comes from each unit's POS/import — and is not included.",
     "pnlFundingExcluded": "{amt} of this month's \"other expenses\" in the cashbook is fund movement (currency exchange, transfers to the owner, change float) — not an operating cost, so it is left out of the P&L."
   },
   "StoreCoachPage": {
