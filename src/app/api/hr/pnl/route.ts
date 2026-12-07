@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getFinanceContext } from '@/lib/auth/unit-access'
-import { syncPnlStores, computeAutoPnl, periodsBetween } from '@/lib/finance/pnl-auto'
+import { syncPnlStores, computeAutoPnl, periodsBetween, fetchAll } from '@/lib/finance/pnl-auto'
 import type { createAdminClient } from '@/lib/supabase/admin'
 
 type Admin = ReturnType<typeof createAdminClient>
@@ -29,16 +29,16 @@ export async function GET(req: NextRequest) {
 
   try {
     const { stores, fin } = await syncPnlStores(admin, ownerId)
-    const { data: periodsRaw } = await admin.from('pnl_entries').select('period').eq('owner_id', ownerId)
+    const periodsRaw = await fetchAll<{ period: string }>((a, b) => admin.from('pnl_entries').select('period').eq('owner_id', ownerId).order('id').range(a, b))
     const periods = Array.from(new Set((periodsRaw ?? []).map(r => r.period))).sort().reverse()
 
     if (storeId) {
       const months = Math.min(36, Math.max(1, Number(sp.get('months')) || 12))
       const to = shift(new Date().toISOString().slice(0, 7), 0)
       const from = shift(to, -(months - 1))
-      const [{ values }, { data: entries }] = await Promise.all([
+      const [{ values }, entries] = await Promise.all([
         computeAutoPnl(admin, ownerId, stores, fin, from, to),
-        admin.from('pnl_entries').select('period, line_code, amount, source').eq('owner_id', ownerId).eq('store_id', storeId),
+        fetchAll<{ period: string; line_code: string; amount: number; source: string }>((a, b) => admin.from('pnl_entries').select('period, line_code, amount, source').eq('owner_id', ownerId).eq('store_id', storeId).order('id').range(a, b)),
       ])
       const auto: Record<string, Record<string, number>> = {}
       for (const p of periodsBetween(from, to)) auto[p] = values[p]?.[storeId] ?? {}
@@ -46,18 +46,17 @@ export async function GET(req: NextRequest) {
     }
 
     if (!PERIOD_RE.test(period)) return NextResponse.json({ stores, entries: [], auto: {}, periods, logCounts: {} })
-    const [{ values, recon, purchasesSkipped, fundingExcluded }, { data: entries, error }, { data: logs }] = await Promise.all([
+    const [{ values, recon, purchasesSkipped, fundingExcluded, revenueUnassigned }, entries, logs] = await Promise.all([
       computeAutoPnl(admin, ownerId, stores, fin, period, period),
-      admin.from('pnl_entries').select('store_id, line_code, amount, source, updated_at').eq('owner_id', ownerId).eq('period', period),
-      admin.from('pnl_entry_logs').select('store_id, line_code').eq('owner_id', ownerId).eq('period', period),
+      fetchAll<{ store_id: string; line_code: string; amount: number; source: string; updated_at: string }>((a, b) => admin.from('pnl_entries').select('store_id, line_code, amount, source, updated_at').eq('owner_id', ownerId).eq('period', period).order('id').range(a, b)),
+      fetchAll<{ store_id: string; line_code: string }>((a, b) => admin.from('pnl_entry_logs').select('store_id, line_code').eq('owner_id', ownerId).eq('period', period).order('id').range(a, b)),
     ])
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 })
     const logCounts: Record<string, number> = {}
     for (const l of logs ?? []) logCounts[`${l.store_id}|${l.line_code}`] = (logCounts[`${l.store_id}|${l.line_code}`] ?? 0) + 1
     return NextResponse.json({
       stores, entries: entries ?? [], auto: values[period] ?? {}, periods, logCounts,
       recon: recon[period] ?? {}, purchasesSkipped: purchasesSkipped[period] ?? 0,
-      fundingExcluded: fundingExcluded[period] ?? 0,
+      fundingExcluded: fundingExcluded[period] ?? 0, revenueUnassigned: revenueUnassigned[period] ?? 0,
     })
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 })
@@ -93,9 +92,9 @@ export async function PUT(req: NextRequest) {
   if (rows.length === 0) return NextResponse.json({ error: '無有效資料' }, { status: 400 })
 
   // 留痕：修改前顯示值（人工值或自動值）
-  const [{ stores, fin }, { data: oldEntries }, name] = await Promise.all([
+  const [{ stores, fin }, oldEntries, name] = await Promise.all([
     syncPnlStores(admin, ownerId),
-    admin.from('pnl_entries').select('store_id, line_code, amount').eq('owner_id', ownerId).eq('period', period),
+    fetchAll<{ store_id: string; line_code: string; amount: number }>((a, b) => admin.from('pnl_entries').select('store_id, line_code, amount').eq('owner_id', ownerId).eq('period', period).order('id').range(a, b)),
     actorName(admin, userId),
   ])
   const { values: auto } = await computeAutoPnl(admin, ownerId, stores, fin, period, period)

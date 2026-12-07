@@ -8497,6 +8497,13 @@
     "pnlOfficeGroup": "Office / cost centers",
     "pnlUnitsGroup": "Business units",
     "pnlOfficeSub": "Cost center · allocated to units",
+    "pnlCompanyFormula": "Company profit = Store profit total − Office actual costs",
+    "pnlCompanyProfit": "Company profit",
+    "pnlStoreProfitTotal": "Store profit total (before office allocation)",
+    "pnlOfficeAllocated": "Allocated to stores",
+    "pnlOfficeActual": "Office actual costs",
+    "pnlOfficeHint": "Office costs are allocated to stores via the office allocation line; listed here are the office's actual costs, used for company profit. Click an item to edit.",
+    "pnlOfficeTitle": "Office (separate, not in the P&L)",
     "pnlUnitsTotalCol": "Business units total",
     "pnlTotalInclOffice": "Incl. office",
     "pnlHideEmpty": "Hide stores with no data",
@@ -8552,6 +8559,7 @@
     "pnlExportManualSheet": "Manual edits",
     "pnlExportCol": "Column",
     "pnlExportAmount": "Amount",
+    "pnlRevenueUnassigned": "{amt} of cash income this month has no business unit (platform payouts VNPAY/Foody/Grab, cash deposits without a store). It is collection, not revenue — revenue comes from each unit's POS/import — and is not included.",
     "pnlFundingExcluded": "{amt} of this month's \"other expenses\" in the cashbook is fund movement (currency exchange, transfers to the owner, change float) — not an operating cost, so it is left out of the P&L."
   },
   "StoreCoachPage": {
@@ -14187,5 +14195,23 @@
     "importHint": "One task per line with its frequency, e.g. \"Wipe window frames (3次/周)\", \"Clean AC filters (2次/月)\", \"Wash mattress pads (1次/2月)\", \"Wash AC (1次/年)\", \"Wash slippers 不定時\". Ranges use the lower bound; extra text goes to the description; unrecognized frequency becomes irregular. Weekly tasks are due Sunday, monthly at month end; edit individually after import.",
     "importRun": "Import {n} tasks",
     "importDone": "Imported {n} tasks"
+  },
+  "AgentDraft": {
+    "tab": "Content drafts",
+    "title": "Content drafts",
+    "desc": "Write one specific request. The agent uses {brand}'s brand profile and company knowledge to produce drafts in one pass and saves them to the Marketing Center for review. It does not plan or publish on its own.",
+    "noBrand": "the current company (no brand profile yet)",
+    "placeholder": "e.g. For selling points 1–5, write a 40-second demo video script and a Facebook post aimed at business owners for each",
+    "channels": "Channels:",
+    "generate": "Generate drafts",
+    "generating": "Generating…",
+    "reviewInMkt": "Review and publish in Marketing Center",
+    "empty": "No drafts yet",
+    "videoScript": "Short video script",
+    "status_review": "In review",
+    "status_approved": "Approved",
+    "status_scheduled": "Scheduled",
+    "status_published": "Published",
+    "status_rejected": "Rejected"
   }
 }

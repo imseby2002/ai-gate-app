@@ -8497,6 +8497,13 @@
     "pnlOfficeGroup": "辦公室／費用中心",
     "pnlUnitsGroup": "營業單位",
     "pnlOfficeSub": "費用中心・已分攤到各單位",
+    "pnlCompanyFormula": "公司總利潤 = 門市總利潤合計 − 辦公室實際費用",
+    "pnlCompanyProfit": "公司總利潤",
+    "pnlStoreProfitTotal": "門市總利潤合計（不含辦公室分攤）",
+    "pnlOfficeAllocated": "已分攤到各門市",
+    "pnlOfficeActual": "辦公室實際費用",
+    "pnlOfficeHint": "辦公室費用已依各門市「辦公室分攤」攤入門市；這裡列出辦公室實際花費，用來計算公司總利潤。點項目可修改。",
+    "pnlOfficeTitle": "辦公室（獨立，不列入損益表）",
     "pnlUnitsTotalCol": "營業單位合計",
     "pnlTotalInclOffice": "含辦公室",
     "pnlHideEmpty": "隱藏無資料門市",
@@ -8552,6 +8559,7 @@
     "pnlExportManualSheet": "人工修改",
     "pnlExportCol": "欄位",
     "pnlExportAmount": "金額",
+    "pnlRevenueUnassigned": "本月出納收入中有 {amt} 找不到營業單位（平台撥款 VNPAY／Foody／Grab、未標門市的現金繳回），屬收款，營業額以各單位 POS／匯入為準，未列入損益表。",
     "pnlFundingExcluded": "本月出納「其它費用」中有 {amt} 屬於資金調度（換匯、轉給老闆、找零金），不是營運費用，未列入損益表。"
   },
   "StoreCoachPage": {
@@ -14186,5 +14194,23 @@
     "importHint": "一行一項工作，頻率寫在後面，例：「擦拭鋁框與玻璃(3次/周)」「冷氣機濾網清潔(2次/月)」「洗保潔墊(1次/2月或髒汙)」「洗冷氣機(1次/年)」「拖鞋清洗 不定時」。次數範圍取下限，其餘補充文字放進說明；看不懂頻率的會列為不定時。週工作期限為週日、月工作為月底，匯入後可再個別修改。",
     "importRun": "匯入 {n} 項",
     "importDone": "已匯入 {n} 項工作"
+  },
+  "AgentDraft": {
+    "tab": "內容草稿",
+    "title": "內容草稿",
+    "desc": "寫一句具體需求，Agent 依「{brand}」的品牌資料與公司知識庫一次產出草稿，存入行銷中心待審核。不會自己規劃或發佈。",
+    "noBrand": "目前公司（尚未設定品牌檔）",
+    "placeholder": "例如：依品牌賣點 1–5，各寫一支 40 秒示範片腳本和給老闆看的 FB 貼文",
+    "channels": "平台：",
+    "generate": "產生草稿",
+    "generating": "產生中…",
+    "reviewInMkt": "到行銷中心審核與發佈",
+    "empty": "還沒有草稿",
+    "videoScript": "短影音腳本",
+    "status_review": "待審核",
+    "status_approved": "已核准",
+    "status_scheduled": "已排程",
+    "status_published": "已發佈",
+    "status_rejected": "已退回"
   }
 }

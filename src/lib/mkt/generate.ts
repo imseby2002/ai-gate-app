@@ -13,8 +13,8 @@ const CHANNEL_LABEL: Record<string, string> = {
   fb: 'Facebook 貼文', ig: 'Instagram 貼文', tiktok: 'TikTok 短影音', zalo: 'Zalo 貼文', line: 'LINE 官方帳號訊息',
 }
 
-function brandBlock(brand: Record<string, unknown> | null): string {
-  if (!brand) return '（尚未設定品牌檔，請以一般專業飲料品牌口吻產出）'
+export function brandBlock(brand: Record<string, unknown> | null): string {
+  if (!brand) return '（尚未設定品牌檔，請以一般專業品牌口吻產出）'
   const c = (brand.colors ?? {}) as Record<string, string>
   const lines = [
     brand.name && `品牌：${brand.name}`,
@@ -42,7 +42,7 @@ export async function generateContentSet(
   const chList = channels.filter(c => CHANNEL_LABEL[c])
   const chDesc = chList.map(c => `- "${c}"：${CHANNEL_LABEL[c]}`).join('\n')
 
-  const system = `你是頂尖的連鎖飲料品牌行銷內容總監，擅長為各社群平台量身打造高轉換、貼近在地（越南／東南亞市場）的內容。
+  const system = `你是頂尖的品牌行銷內容總監，擅長為各社群平台量身打造高轉換、貼近品牌目標客群與市場的內容。
 嚴格遵守以下品牌守則，語氣與賣點必須一致；禁用詞絕對不可出現：
 ${brandBlock(brand as Record<string, unknown> | null)}
 
