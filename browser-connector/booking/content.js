@@ -257,9 +257,20 @@ function findNextPageControl() {
   return null;
 }
 // 已知各平台的「訂單列表 API」特徵（用來做精準下一頁重打）
+// pagePath：頁碼欄位在請求 body 裡的巢狀路徑（沒給就在最上層通用偵測）；pageSize：固定每頁筆數
+// （沒給就用回應的訂單陣列長度）；totalKey：回應裡的總筆數欄位。
 const LIST_API = {
-  trip_com: { match: /queryOrderList/i, listKeys: ['orderList', 'list', 'items', 'data'] },
+  trip_com: {
+    match: /queryOrderList/i,
+    listKeys: ['orderList', 'list', 'items', 'data'],
+    totalKey: 'total',
+    pagePath: ['orderQueryCondition', 'pageInfo', 'pageIndex'], // 0 起算
+    pageSize: 10,
+  },
 };
+function getPath(obj, path) { let o = obj; for (const k of path) { if (!o || typeof o !== 'object') return undefined; o = o[k]; } return o; }
+function setPath(obj, path, val) { let o = obj; for (let i = 0; i < path.length - 1; i++) { if (!o[path[i]] || typeof o[path[i]] !== 'object') o[path[i]] = {}; o = o[path[i]]; } o[path[path.length - 1]] = val; }
+
 // 精準翻頁：找出攔到的列表請求，依回應的 total 算總頁數，用下一頁參數重打（回應自動被攔截）。
 // 回傳重打了幾頁；回傳 0 代表無法用此法（交給 clickThroughPages 退回自動點頁）。
 async function fetchAllPagesViaApi(maxPages = 50) {
@@ -270,27 +281,35 @@ async function fetchAllPagesViaApi(maxPages = 50) {
   for (let i = reqBuffer.length - 1; i >= 0; i--) { if (spec.match.test(reqBuffer[i].url)) { req = reqBuffer[i]; break; } }
   if (!req || !req.body || typeof req.body !== 'object') return 0;
   const body = req.body;
-  const keys = Object.keys(body);
-  const pageKey = keys.find(k => /^page(index|no|num|number)?$/i.test(k) && Number.isInteger(body[k]));
-  if (!pageKey) return 0;
-  const sizeKey = keys.find(k => /pagesize|pagecount|^size$|^rows$|^limit$|pagenum/i.test(k) && Number.isInteger(body[k]));
-  // 最近一筆符合的回應 → 取 total 與每頁筆數
-  let total = null, size = sizeKey ? body[sizeKey] : null;
+
+  // 取得頁碼欄位：優先用設定的巢狀路徑，否則在最上層通用偵測
+  let pagePath = null, firstIdx = null;
+  if (Array.isArray(spec.pagePath) && Number.isInteger(getPath(body, spec.pagePath))) {
+    pagePath = spec.pagePath; firstIdx = getPath(body, spec.pagePath);
+  } else {
+    const pk = Object.keys(body).find(k => /^page(index|no|num|number)?$/i.test(k) && Number.isInteger(body[k]));
+    if (pk) { pagePath = [pk]; firstIdx = body[pk]; }
+  }
+  if (pagePath == null) return 0;
+
+  // 總筆數與每頁筆數（size：設定值 → 上層 size 欄位 → 回應訂單陣列長度）
+  const sizeKey = Object.keys(body).find(k => /pagesize|pagecount|^size$|^rows$|^limit$/i.test(k) && Number.isInteger(body[k]));
+  let total = null, size = spec.pageSize || (sizeKey ? body[sizeKey] : null);
+  const totalKey = spec.totalKey || 'total';
   for (let i = buffer.length - 1; i >= 0; i--) {
     const b = buffer[i];
     if (!b || !spec.match.test(b.url) || !b.body || typeof b.body !== 'object') continue;
-    if (typeof b.body.total === 'number') total = b.body.total;
+    if (typeof b.body[totalKey] === 'number') total = b.body[totalKey];
     if (!size) { for (const lk of spec.listKeys) { if (Array.isArray(b.body[lk])) { size = b.body[lk].length; break; } } }
     break;
   }
   if (!total || !size) return 0;
   const pages = Math.ceil(total / size);
-  const firstIdx = body[pageKey];
   let done = 0;
   for (let k = 1; k < pages && k <= maxPages; k++) {
     if (!alive()) break;
     const nb = JSON.parse(JSON.stringify(body));
-    nb[pageKey] = firstIdx + k;
+    setPath(nb, pagePath, firstIdx + k);
     window.postMessage({ __aigate_cmd: 'aigate-capture', action: 'refetch', url: req.url, method: req.method || 'POST', headers: req.headers || null, body: nb }, '*');
     done++;
     await new Promise(r => setTimeout(r, 1600)); // 等該頁回應落地
