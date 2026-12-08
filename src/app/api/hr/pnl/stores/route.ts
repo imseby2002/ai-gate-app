@@ -9,6 +9,16 @@ async function getAdminUser() {
 
 const KINDS = ['store', 'warehouse', 'office', 'group']
 
+// GET /api/hr/pnl/stores  出納輸入用：可選的門市／倉庫／辦公室
+export async function GET() {
+  const { user, supabase, status } = await getAdminUser()
+  if (!user) return NextResponse.json({ error: status === 401 ? 'Unauthorized' : 'Forbidden' }, { status })
+  const { data, error } = await supabase.from('pnl_stores').select('id, code, name, kind, sort')
+    .eq('owner_id', user.id).eq('archived', false).neq('kind', 'group').order('sort')
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+  return NextResponse.json({ stores: data ?? [] })
+}
+
 export async function POST(req: NextRequest) {
   const { user, supabase , status } = await getAdminUser()
   if (!user) return NextResponse.json({ error: status === 401 ? 'Unauthorized' : 'Forbidden' }, { status })
