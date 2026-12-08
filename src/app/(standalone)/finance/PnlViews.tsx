@@ -186,7 +186,7 @@ export function CompareView({ lines: allLines }: { lines: PnlLine[] }) {
     const actual = officeCols.reduce((s, o) => s + o.items.reduce((a, x) => a + x.amount, 0), 0)
     const allocated = total.alloc_office ?? 0
     const storeProfit = (total.profit ?? 0) + allocated
-    const office = { cols: officeCols, actual, allocated, storeProfit, company: storeProfit - actual }
+    const office = { cols: officeCols, actual, allocated, storeProfit, company: storeProfit - actual, revenue: total.revenue ?? 0, bonusProfit: total.an_bonus }
     return { cols: [unitTotal, ...units], office }
   }, [stores, entries, auto, logCounts, allLines, lineMap, lines, hideEmpty, period, t, STORE_KIND_LABEL])
   const { cols, office } = view
@@ -244,16 +244,18 @@ export function CompareView({ lines: allLines }: { lines: PnlLine[] }) {
               </div>
             </div>
           ))}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-2 border-t">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 pt-2 border-t">
             {[
               { k: 'pnlOfficeActual', v: office.actual },
               { k: 'pnlOfficeAllocated', v: office.allocated },
+              ...(office.bonusProfit !== undefined ? [{ k: 'pnlBonusProfit', v: office.bonusProfit }] : []),
               { k: 'pnlStoreProfitTotal', v: office.storeProfit },
               { k: 'pnlCompanyProfit', v: office.company, strong: true },
-            ].map(x => (
+            ].map((x: { k: string; v: number; strong?: boolean }) => (
               <div key={x.k} className={`rounded-lg px-3 py-2 ${x.strong ? 'bg-blue-50 dark:bg-blue-950/40' : 'bg-white dark:bg-gray-950'} border`}>
                 <div className="text-xs text-gray-500">{t(x.k)}</div>
                 <div className={`tabular-nums ${x.strong ? 'text-lg font-bold' : 'font-semibold'} ${x.v < 0 ? 'text-red-600' : ''}`}>{fmt(x.v, locale)}</div>
+                {office.revenue !== 0 && <div className="text-[11px] text-gray-400 tabular-nums">{t('pnlOfRevenue', { pct: pct(x.v, office.revenue) || '0%' })}</div>}
               </div>
             ))}
           </div>
