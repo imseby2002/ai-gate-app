@@ -81,12 +81,14 @@
     const d = ev.data;
     if (!d || d.__aigate_cmd !== TAG || d.action !== 'refetch' || !d.url) return;
     try {
-      window.fetch(d.url, {
-        method: d.method || 'POST',
-        credentials: 'include',
-        headers: Object.assign({ 'content-type': 'application/json' }, d.headers || {}),
-        body: typeof d.body === 'string' ? d.body : JSON.stringify(d.body),
-      }).catch(() => {});
+      const method = d.method || 'POST';
+      const opt = { method, credentials: 'include', headers: Object.assign({}, d.headers || {}) };
+      // GET/HEAD 不可帶 body；有 body 才設 content-type 與 body
+      if (!/^(get|head)$/i.test(method) && d.body != null) {
+        opt.headers['content-type'] = opt.headers['content-type'] || 'application/json';
+        opt.body = typeof d.body === 'string' ? d.body : JSON.stringify(d.body);
+      }
+      window.fetch(d.url, opt).catch(() => {});
     } catch (e) {}
   });
 })();

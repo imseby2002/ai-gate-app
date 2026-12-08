@@ -267,15 +267,57 @@ const LIST_API = {
     pagePath: ['orderQueryCondition', 'pageInfo', 'pageIndex'], // 0 起算
     pageSize: 10,
   },
+  // Booking：GET，分頁在網址 ?page=，每頁 100，沒有 total → 用 data.hasNextPage 判斷還有沒有下一頁
+  booking_com: {
+    match: /retrieve_list_v2/i,
+    queryMode: true,
+    queryPage: 'page',           // 網址上的頁碼參數（1 起算）
+    hasNextKey: ['data', 'hasNextPage'],
+  },
 };
 function getPath(obj, path) { let o = obj; for (const k of path) { if (!o || typeof o !== 'object') return undefined; o = o[k]; } return o; }
 function setPath(obj, path, val) { let o = obj; for (let i = 0; i < path.length - 1; i++) { if (!o[path[i]] || typeof o[path[i]] !== 'object') o[path[i]] = {}; o = o[path[i]]; } o[path[path.length - 1]] = val; }
+function getQ(url, k) { const m = url.match(new RegExp('[?&]' + k + '=([^&]*)')); return m ? decodeURIComponent(m[1]) : null; }
+function setQ(url, k, v) { const re = new RegExp('([?&])' + k + '=[^&]*'); return re.test(url) ? url.replace(re, '$1' + k + '=' + v) : url + (url.includes('?') ? '&' : '?') + k + '=' + v; }
+function stripQ(url, k) { return url.replace(new RegExp('([?&])' + k + '=[^&]*'), '$1').replace(/[?&]$/, ''); }
+
+// 網址 query 分頁（GET）：取最近一筆符合的回應網址，持續把 ?page= 加一重打，直到 hasNextPage 為 false。
+async function fetchAllPagesViaQuery(spec, maxPages) {
+  // 以「去掉 page 後的網址」為同一查詢的基準，避免跨不同日期區間的回應互相干擾
+  let baseResp = null;
+  for (let i = buffer.length - 1; i >= 0; i--) { if (spec.match.test(buffer[i].url || '')) { baseResp = buffer[i]; break; } }
+  if (!baseResp) return 0;
+  const baseKey = stripQ(baseResp.url, spec.queryPage);
+  let page = parseInt(getQ(baseResp.url, spec.queryPage) || '1', 10) || 1;
+  const latestSameQuery = () => {
+    for (let i = buffer.length - 1; i >= 0; i--) {
+      const b = buffer[i];
+      if (b && spec.match.test(b.url || '') && stripQ(b.url, spec.queryPage) === baseKey) return b;
+    }
+    return null;
+  };
+  let done = 0;
+  for (let k = 0; k < maxPages; k++) {
+    if (!alive()) break;
+    const cur = latestSameQuery();
+    const hasNext = cur ? getPath(cur.body, spec.hasNextKey) : null;
+    if (hasNext !== true) break;                 // 沒有下一頁就停
+    page += 1;
+    const url = setQ(baseResp.url, spec.queryPage, String(page));
+    window.postMessage({ __aigate_cmd: 'aigate-capture', action: 'refetch', url, method: 'GET' }, '*');
+    done += 1;
+    await new Promise(r => setTimeout(r, 1800));
+  }
+  if (done) await new Promise(r => setTimeout(r, 1000));
+  return done;
+}
 
 // 精準翻頁：找出攔到的列表請求，依回應的 total 算總頁數，用下一頁參數重打（回應自動被攔截）。
 // 回傳重打了幾頁；回傳 0 代表無法用此法（交給 clickThroughPages 退回自動點頁）。
 async function fetchAllPagesViaApi(maxPages = 50) {
   const spec = LIST_API[PLATFORM];
   if (!spec) return 0;
+  if (spec.queryMode) return fetchAllPagesViaQuery(spec, maxPages);
   // 最近一筆符合的請求
   let req = null;
   for (let i = reqBuffer.length - 1; i >= 0; i--) { if (spec.match.test(reqBuffer[i].url)) { req = reqBuffer[i]; break; } }
