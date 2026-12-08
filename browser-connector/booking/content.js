@@ -271,8 +271,9 @@ const LIST_API = {
   booking_com: {
     match: /retrieve_list_v2/i,
     queryMode: true,
-    queryPage: 'page',           // 網址上的頁碼參數（1 起算）
+    queryPage: 'page',                 // 網址上的頁碼參數（1 起算）
     hasNextKey: ['data', 'hasNextPage'],
+    listPath: ['data', 'reservations'], // 該頁訂單陣列（用來判斷是否空頁）
   },
 };
 function getPath(obj, path) { let o = obj; for (const k of path) { if (!o || typeof o !== 'object') return undefined; o = o[k]; } return o; }
@@ -284,9 +285,17 @@ function stripQ(url, k) { return url.replace(new RegExp('([?&])' + k + '=[^&]*')
 // 網址 query 分頁（GET）：取最近一筆符合的回應網址，一頁一頁重打；每翻一頁都等「那一頁自己」的回應
 // 回來、讀它的 hasNextPage 才決定要不要再翻，避免衝太快翻一堆空頁。
 async function fetchAllPagesViaQuery(spec, maxPages) {
-  // 以「去掉 page 後的網址」為同一查詢的基準，避免跨不同日期區間的回應互相干擾
-  let baseResp = null;
-  for (let i = buffer.length - 1; i >= 0; i--) { if (spec.match.test(buffer[i].url || '')) { baseResp = buffer[i]; break; } }
+  const listLen = (body) => { const a = spec.listPath ? getPath(body, spec.listPath) : null; return Array.isArray(a) ? a.length : null; };
+  // 基準頁：挑「最近一筆有資料(count>0)」的回應，避免挑到空頁（Booking 剛好滿頁時會多出一頁空的）
+  let baseResp = null, fallback = null;
+  for (let i = buffer.length - 1; i >= 0; i--) {
+    const b = buffer[i];
+    if (!b || !spec.match.test(b.url || '')) continue;
+    if (!fallback) fallback = b;
+    const n = listLen(b.body);
+    if (n == null || n > 0) { baseResp = b; break; }
+  }
+  baseResp = baseResp || fallback;
   if (!baseResp) return 0;
   const baseKey = stripQ(baseResp.url, spec.queryPage);
   // 找 buffer 裡「同查詢＋指定頁碼」的回應（最新一筆）
@@ -297,8 +306,8 @@ async function fetchAllPagesViaQuery(spec, maxPages) {
     }
     return null;
   };
-  // 這一頁是否還有下一頁：hasNextPage===true 才算（空頁/undefined 一律停）
-  const pageHasNext = (p) => { const r = respForPage(p); return r ? getPath(r.body, spec.hasNextKey) === true : false; };
+  // 這一頁是否還有下一頁：hasNextPage===true 且這頁不是空頁才算（空頁/undefined 一律停）
+  const pageHasNext = (p) => { const r = respForPage(p); if (!r) return false; const n = listLen(r.body); if (n === 0) return false; return getPath(r.body, spec.hasNextKey) === true; };
   // 等「指定頁」的回應落地（最多 ~5 秒）
   const waitForPage = async (p) => { for (let t = 0; t < 25; t++) { if (!alive()) return false; if (respForPage(p)) return true; await new Promise(r => setTimeout(r, 200)); } return false; };
 
