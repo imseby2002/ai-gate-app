@@ -281,32 +281,37 @@ function getQ(url, k) { const m = url.match(new RegExp('[?&]' + k + '=([^&]*)'))
 function setQ(url, k, v) { const re = new RegExp('([?&])' + k + '=[^&]*'); return re.test(url) ? url.replace(re, '$1' + k + '=' + v) : url + (url.includes('?') ? '&' : '?') + k + '=' + v; }
 function stripQ(url, k) { return url.replace(new RegExp('([?&])' + k + '=[^&]*'), '$1').replace(/[?&]$/, ''); }
 
-// 網址 query 分頁（GET）：取最近一筆符合的回應網址，持續把 ?page= 加一重打，直到 hasNextPage 為 false。
+// 網址 query 分頁（GET）：取最近一筆符合的回應網址，一頁一頁重打；每翻一頁都等「那一頁自己」的回應
+// 回來、讀它的 hasNextPage 才決定要不要再翻，避免衝太快翻一堆空頁。
 async function fetchAllPagesViaQuery(spec, maxPages) {
   // 以「去掉 page 後的網址」為同一查詢的基準，避免跨不同日期區間的回應互相干擾
   let baseResp = null;
   for (let i = buffer.length - 1; i >= 0; i--) { if (spec.match.test(buffer[i].url || '')) { baseResp = buffer[i]; break; } }
   if (!baseResp) return 0;
   const baseKey = stripQ(baseResp.url, spec.queryPage);
-  let page = parseInt(getQ(baseResp.url, spec.queryPage) || '1', 10) || 1;
-  const latestSameQuery = () => {
+  // 找 buffer 裡「同查詢＋指定頁碼」的回應（最新一筆）
+  const respForPage = (p) => {
     for (let i = buffer.length - 1; i >= 0; i--) {
       const b = buffer[i];
-      if (b && spec.match.test(b.url || '') && stripQ(b.url, spec.queryPage) === baseKey) return b;
+      if (b && spec.match.test(b.url || '') && stripQ(b.url, spec.queryPage) === baseKey && (getQ(b.url, spec.queryPage) || '1') === String(p)) return b;
     }
     return null;
   };
+  // 這一頁是否還有下一頁：hasNextPage===true 才算（空頁/undefined 一律停）
+  const pageHasNext = (p) => { const r = respForPage(p); return r ? getPath(r.body, spec.hasNextKey) === true : false; };
+  // 等「指定頁」的回應落地（最多 ~5 秒）
+  const waitForPage = async (p) => { for (let t = 0; t < 25; t++) { if (!alive()) return false; if (respForPage(p)) return true; await new Promise(r => setTimeout(r, 200)); } return false; };
+
+  let page = parseInt(getQ(baseResp.url, spec.queryPage) || '1', 10) || 1;
   let done = 0;
   for (let k = 0; k < maxPages; k++) {
     if (!alive()) break;
-    const cur = latestSameQuery();
-    const hasNext = cur ? getPath(cur.body, spec.hasNextKey) : null;
-    if (hasNext !== true) break;                 // 沒有下一頁就停
+    if (!pageHasNext(page)) break;               // 目前這一頁沒有下一頁就停
     page += 1;
     const url = setQ(baseResp.url, spec.queryPage, String(page));
     window.postMessage({ __aigate_cmd: 'aigate-capture', action: 'refetch', url, method: 'GET' }, '*');
     done += 1;
-    await new Promise(r => setTimeout(r, 1800));
+    await waitForPage(page);                       // 等這一頁回來再判斷下一輪
   }
   if (done) await new Promise(r => setTimeout(r, 1000));
   return done;
