@@ -275,6 +275,13 @@ const LIST_API = {
     hasNextKey: ['data', 'hasNextPage'],
     listPath: ['data', 'reservations'], // 該頁訂單陣列（用來判斷是否空頁）
   },
+  // Agoda：POST list，body 的 pageIndex(1 起算)＋pageSize；總數在 pagedBookingList.totalCount
+  agoda: {
+    match: /\/Booking\/list\//i,
+    listKeys: ['items', 'bookings'],
+    pagePath: ['pageIndex'],
+    totalPath: ['pagedBookingList', 'totalCount'],
+  },
 };
 function getPath(obj, path) { let o = obj; for (const k of path) { if (!o || typeof o !== 'object') return undefined; o = o[k]; } return o; }
 function setPath(obj, path, val) { let o = obj; for (let i = 0; i < path.length - 1; i++) { if (!o[path[i]] || typeof o[path[i]] !== 'object') o[path[i]] = {}; o = o[path[i]]; } o[path[path.length - 1]] = val; }
@@ -355,8 +362,10 @@ async function fetchAllPagesViaApi(maxPages = 50) {
   for (let i = buffer.length - 1; i >= 0; i--) {
     const b = buffer[i];
     if (!b || !spec.match.test(b.url) || !b.body || typeof b.body !== 'object') continue;
-    if (typeof b.body[totalKey] === 'number') total = b.body[totalKey];
-    if (!size) { for (const lk of spec.listKeys) { if (Array.isArray(b.body[lk])) { size = b.body[lk].length; break; } } }
+    const t = spec.totalPath ? getPath(b.body, spec.totalPath) : b.body[totalKey];
+    if (typeof t !== 'number' || t <= 0) continue;   // 掃到真的有總數的回應才用（跳過空/0 的）
+    total = t;
+    if (!size) { for (const lk of (spec.listKeys || [])) { const arr = getPath(b.body, spec.totalPath ? spec.totalPath.slice(0, -1).concat(lk) : [lk]); if (Array.isArray(arr)) { size = arr.length; break; } } }
     break;
   }
   if (!total || !size) return 0;
