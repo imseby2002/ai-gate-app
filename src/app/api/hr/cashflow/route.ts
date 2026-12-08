@@ -119,6 +119,7 @@ export async function POST(req: NextRequest) {
       account_id: account_id || null,
       to_account_id: type === 'transfer' ? (to_account_id || null) : null,
       receipt_url: receipt_url ?? '',
+      store_code: String(body.store_code ?? '').trim().slice(0, 40),
     })
     .select('*').single()
 

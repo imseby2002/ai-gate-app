@@ -386,3 +386,38 @@ export async function computeAutoPnl(
   }
   return { values, contributions, recon, purchasesSkipped, fundingExcluded, revenueUnassigned }
 }
+
+// ── 營業額收款比對：出納收入（全公司）分成現金收入、各平台收入 ──
+const PLATFORM_RE = /(foody|shopee|grab|vnpay|momo|xanh ?sm|be ?group|baemin|zalo ?pay|gojek)/
+export interface Collections {
+  cash: number                              // 門市收入（現金繳回）
+  platforms: { name: string; amount: number }[] // 外送平台、電子支付
+  wholesale: number                         // 批發收入
+  other: number                             // 其他收入（不列入比對）
+}
+/** 收入分類：cash＝門市現金；platform＝外送／電子支付；wholesale＝批發；other＝其他 */
+export function collectionKind(parent: string, category: string, description = ''): { kind: 'cash' | 'platform' | 'wholesale' | 'other'; name: string } {
+  const p = String(parent ?? '').trim(), c = String(category ?? '').trim()
+  const cv = spaced(c), dv = spaced(description)
+  if (p === '門市收入') return { kind: 'cash', name: '' }
+  if (p.includes('批發收入')) return { kind: 'wholesale', name: '' }
+  const m = cv.match(PLATFORM_RE) ?? (/^dt /.test(cv) ? null : dv.match(PLATFORM_RE))
+  if (m || /^dt /.test(cv)) return { kind: 'platform', name: c.replace(/^dt\s*/i, '').trim().toUpperCase() || 'OTHER' }
+  return { kind: 'other', name: '' }
+}
+export async function computeCollections(admin: Admin, ownerId: string, period: string): Promise<Collections> {
+  const rows = await fetchAll<{ category: string; category_parent: string; amount: number; description: string }>((a, b) => admin.from('hr_cashflow')
+    .select('category, category_parent, amount, description')
+    .eq('owner_id', ownerId).eq('type', 'income').gte('date', `${period}-01`).lt('date', `${nextMonth(period)}-01`).order('id').range(a, b))
+  const out: Collections = { cash: 0, platforms: [], wholesale: 0, other: 0 }
+  const plat: Record<string, number> = {}
+  for (const r of rows) {
+    const amt = Number(r.amount) || 0
+    const k = collectionKind(r.category_parent, r.category, r.description)
+    if (k.kind === 'platform') plat[k.name] = (plat[k.name] ?? 0) + amt
+    else out[k.kind] += amt
+  }
+  out.platforms = Object.entries(plat).map(([name, amount]) => ({ name, amount: Math.round(amount) })).sort((a, b) => b.amount - a.amount)
+  out.cash = Math.round(out.cash); out.wholesale = Math.round(out.wholesale); out.other = Math.round(out.other)
+  return out
+}

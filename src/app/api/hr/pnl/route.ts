@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getFinanceContext } from '@/lib/auth/unit-access'
-import { syncPnlStores, computeAutoPnl, periodsBetween, fetchAll } from '@/lib/finance/pnl-auto'
+import { syncPnlStores, computeAutoPnl, periodsBetween, fetchAll, computeCollections } from '@/lib/finance/pnl-auto'
 import type { createAdminClient } from '@/lib/supabase/admin'
 
 type Admin = ReturnType<typeof createAdminClient>
@@ -46,17 +46,18 @@ export async function GET(req: NextRequest) {
     }
 
     if (!PERIOD_RE.test(period)) return NextResponse.json({ stores, entries: [], auto: {}, periods, logCounts: {} })
-    const [{ values, recon, purchasesSkipped, fundingExcluded, revenueUnassigned }, entries, logs] = await Promise.all([
+    const [{ values, recon, purchasesSkipped, fundingExcluded, revenueUnassigned }, entries, logs, collections] = await Promise.all([
       computeAutoPnl(admin, ownerId, stores, fin, period, period),
       fetchAll<{ store_id: string; line_code: string; amount: number; source: string; updated_at: string }>((a, b) => admin.from('pnl_entries').select('store_id, line_code, amount, source, updated_at').eq('owner_id', ownerId).eq('period', period).order('id').range(a, b)),
       fetchAll<{ store_id: string; line_code: string }>((a, b) => admin.from('pnl_entry_logs').select('store_id, line_code').eq('owner_id', ownerId).eq('period', period).order('id').range(a, b)),
+      computeCollections(admin, ownerId, period),
     ])
     const logCounts: Record<string, number> = {}
     for (const l of logs ?? []) logCounts[`${l.store_id}|${l.line_code}`] = (logCounts[`${l.store_id}|${l.line_code}`] ?? 0) + 1
     return NextResponse.json({
       stores, entries: entries ?? [], auto: values[period] ?? {}, periods, logCounts,
       recon: recon[period] ?? {}, purchasesSkipped: purchasesSkipped[period] ?? 0,
-      fundingExcluded: fundingExcluded[period] ?? 0, revenueUnassigned: revenueUnassigned[period] ?? 0,
+      fundingExcluded: fundingExcluded[period] ?? 0, revenueUnassigned: revenueUnassigned[period] ?? 0, collections,
     })
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 })
