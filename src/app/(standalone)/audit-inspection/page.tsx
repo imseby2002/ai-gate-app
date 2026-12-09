@@ -7,7 +7,7 @@ import {
   ClipboardCheck, Camera, Sparkles, AlertCircle, AlertTriangle,
   CheckCircle2, Store, Calendar, ArrowRight, MessageSquare,
   ScrollText, Cpu, Smartphone, QrCode, ShieldAlert, Thermometer,
-  Percent, Clock, RefreshCw, Upload, Trash2, ShieldCheck, Flame
+  Percent, Clock, RefreshCw, Upload, Trash2, ShieldCheck, Flame, Video
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -30,6 +30,10 @@ export default function AuditInspectionPage() {
   const [store, setStore] = useState('')
   const [selectedCat, setSelectedCat] = useState<InspCategory>('hygiene')
   const [auditorName, setAuditorName] = useState('')
+
+  // 進店全程錄影（獨立於模組，不分環境或品質）
+  const [entryVideo, setEntryVideo] = useState<string>('')
+  const [entryVideoName, setEntryVideoName] = useState('')
 
   // 當前類別狀態
   const [photo, setPhoto] = useState<string>('')
@@ -59,6 +63,7 @@ export default function AuditInspectionPage() {
   const [qrNotice, setQrNotice] = useState('')
 
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const videoInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     fetch('/api/inv/stores').then(r => r.ok ? r.json() : null).then(d => {
@@ -76,6 +81,18 @@ export default function AuditInspectionPage() {
     reader.onload = () => {
       setPhoto(reader.result as string)
       setAnalysisResult(null)
+    }
+    reader.readAsDataURL(file)
+    e.target.value = ''
+  }
+
+  const handleVideoSelect = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    const reader = new FileReader()
+    reader.onload = () => {
+      setEntryVideo(reader.result as string)
+      setEntryVideoName(file.name)
     }
     reader.readAsDataURL(file)
     e.target.value = ''
@@ -177,6 +194,12 @@ export default function AuditInspectionPage() {
             </datalist>
           </div>
 
+          <Link href="/audit-recorder">
+            <Button size="sm" variant="outline" className="gap-1.5 text-xs h-8 text-sky-600 border-sky-300">
+              <Video className="h-3.5 w-3.5" />
+              {t('openRecorder')}
+            </Button>
+          </Link>
           <Link href="/audit-ai">
             <Button size="sm" variant="outline" className="gap-1.5 text-xs h-8 text-primary border-primary/30">
               <MessageSquare className="h-3.5 w-3.5" />
@@ -222,6 +245,52 @@ export default function AuditInspectionPage() {
       <div className="grid md:grid-cols-12 gap-5">
         {/* 左側欄 (7 欄)：拍照、手寫評論、客觀數值 */}
         <div className="md:col-span-7 space-y-4">
+          {/* 進店全程錄影（獨立於模組，不分環境或品質） */}
+          <Card className="p-4 space-y-3 border-sky-300/60 bg-sky-50/40 dark:bg-sky-950/20">
+            <div className="flex items-center gap-2 border-b pb-2">
+              <Video className="h-4 w-4 text-sky-600" />
+              <div>
+                <h2 className="font-bold text-sm text-foreground">{t('entryVideoLabel')}</h2>
+                <p className="text-xs text-muted-foreground">{t('entryVideoDesc')}</p>
+              </div>
+            </div>
+
+            <input
+              ref={videoInputRef}
+              type="file"
+              accept="video/*"
+              hidden
+              onChange={handleVideoSelect}
+            />
+
+            {entryVideo ? (
+              <div className="space-y-2">
+                <video src={entryVideo} controls className="w-full rounded-xl border bg-black max-h-64" />
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-emerald-700 dark:text-emerald-300 font-medium flex items-center gap-1 truncate">
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                    {t('entryVideoUploaded')}：{entryVideoName}
+                  </span>
+                  <button
+                    onClick={() => { setEntryVideo(''); setEntryVideoName('') }}
+                    className="p-1.5 bg-red-600 text-white rounded-full shadow-md hover:bg-red-700 shrink-0"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div
+                onClick={() => videoInputRef.current?.click()}
+                className="border-2 border-dashed border-sky-300 rounded-xl p-6 text-center cursor-pointer hover:bg-sky-100/40 dark:hover:bg-sky-900/20 transition-colors space-y-2"
+              >
+                <Video className="h-8 w-8 mx-auto text-sky-500 opacity-70" />
+                <p className="text-xs font-medium text-foreground">{t('clickToUploadVideo')}</p>
+                <p className="text-[11px] text-muted-foreground">{t('videoSupportHint')}</p>
+              </div>
+            )}
+          </Card>
+
           <Card className="p-4 space-y-4">
             <div className="flex items-center justify-between border-b pb-2">
               <div>
