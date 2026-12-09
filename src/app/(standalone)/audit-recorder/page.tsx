@@ -4,7 +4,8 @@ import { useState, useRef, useEffect, useCallback } from 'react'
 import Link from 'next/link'
 import {
   Video, Camera, Square, Circle, Download, RefreshCw,
-  ArrowLeft, SwitchCamera, Settings2, CheckCircle2, AlertCircle
+  ArrowLeft, SwitchCamera, Settings2, CheckCircle2, AlertCircle,
+  Store, CloudUpload, Cloud
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -32,6 +33,13 @@ export default function AuditRecorderPage() {
   const [error, setError] = useState('')
   const [saved, setSaved] = useState('')
 
+  // 上傳到系統
+  const [uploadOn, setUploadOn] = useState(true)
+  const [store, setStore] = useState('')
+  const [stores, setStores] = useState<string[]>([])
+  const [uploading, setUploading] = useState(false)
+  const [uploadMsg, setUploadMsg] = useState('')
+
   const videoRef = useRef<HTMLVideoElement>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const recorderRef = useRef<MediaRecorder | null>(null)
@@ -39,6 +47,36 @@ export default function AuditRecorderPage() {
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   const res = RES_OPTIONS[resIdx]
+
+  useEffect(() => {
+    fetch('/api/inv/stores').then(r => r.ok ? r.json() : null).then(d => {
+      if (d?.stores?.length) { setStores(d.stores); setStore(d.stores[0]) }
+    }).catch(() => {})
+  }, [])
+
+  const uploadBlob = async (blob: Blob, filename: string, kind: 'video' | 'photo') => {
+    if (!uploadOn) return
+    setUploading(true)
+    setUploadMsg('上傳到系統中…')
+    try {
+      const fd = new FormData()
+      fd.append('file', blob, filename)
+      fd.append('kind', kind)
+      fd.append('store', store || 'unknown')
+      const res = await fetch('/api/audit/recordings', { method: 'POST', body: fd })
+      const data = await res.json().catch(() => ({}))
+      if (res.ok && data.ok) {
+        setUploadMsg(`已上傳系統：${filename}`)
+      } else {
+        setUploadMsg(`上傳失敗：${data.error ?? res.status}（已存手機）`)
+      }
+    } catch (e: any) {
+      setUploadMsg(`上傳失敗：${e?.message ?? '網路錯誤'}（已存手機）`)
+    } finally {
+      setUploading(false)
+      setTimeout(() => setUploadMsg(''), 5000)
+    }
+  }
 
   const stopStream = useCallback(() => {
     streamRef.current?.getTracks().forEach(t => t.stop())
@@ -112,7 +150,9 @@ export default function AuditRecorderPage() {
       rec.ondataavailable = ev => { if (ev.data.size > 0) chunksRef.current.push(ev.data) }
       rec.onstop = () => {
         const blob = new Blob(chunksRef.current, { type: mime || 'video/webm' })
-        saveBlob(blob, `巡檢錄影_${res.height}p_${stamp()}.${ext}`)
+        const fn = `巡檢錄影_${store || 'NA'}_${res.height}p_${stamp()}.${ext}`
+        saveBlob(blob, fn)
+        uploadBlob(blob, fn, 'video')
       }
       rec.start(1000)
       recorderRef.current = rec
@@ -140,7 +180,12 @@ export default function AuditRecorderPage() {
     const ctx = canvas.getContext('2d')
     if (!ctx) return
     ctx.drawImage(v, 0, 0, canvas.width, canvas.height)
-    canvas.toBlob(b => { if (b) saveBlob(b, `巡檢照片_${stamp()}.jpg`) }, 'image/jpeg', 0.9)
+    canvas.toBlob(b => {
+      if (!b) return
+      const fn = `巡檢照片_${store || 'NA'}_${stamp()}.jpg`
+      saveBlob(b, fn)
+      uploadBlob(b, fn, 'photo')
+    }, 'image/jpeg', 0.9)
   }
 
   const mmss = `${pad(Math.floor(elapsed / 60))}:${pad(elapsed % 60)}`
@@ -161,6 +206,33 @@ export default function AuditRecorderPage() {
           </div>
         </div>
       </div>
+
+      {/* 門市 + 上傳系統 */}
+      <Card className="p-3 space-y-2">
+        <div className="flex items-center gap-2">
+          <Store className="h-4 w-4 text-muted-foreground shrink-0" />
+          <span className="text-xs text-muted-foreground shrink-0">門市</span>
+          <input
+            list="rec-stores"
+            value={store}
+            onChange={e => setStore(e.target.value)}
+            placeholder="輸入或選擇門市"
+            className="flex-1 min-w-0 font-bold text-sm bg-transparent outline-none border-b"
+          />
+          <datalist id="rec-stores">
+            {stores.map(s => <option key={s} value={s} />)}
+          </datalist>
+        </div>
+        <button
+          onClick={() => setUploadOn(v => !v)}
+          className={`w-full flex items-center justify-center gap-1.5 text-xs py-1.5 rounded-lg border transition-all ${
+            uploadOn ? 'border-emerald-400 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-300' : 'border-border text-muted-foreground'
+          }`}
+        >
+          {uploadOn ? <CloudUpload className="h-3.5 w-3.5" /> : <Cloud className="h-3.5 w-3.5" />}
+          {uploadOn ? '錄完／拍完自動上傳系統（＋存手機）' : '僅存手機，不上傳系統'}
+        </button>
+      </Card>
 
       {/* 解析度 / 鏡頭設定 */}
       <Card className="p-3 space-y-2">
@@ -248,8 +320,16 @@ export default function AuditRecorderPage() {
       {saved && (
         <div className="flex items-center gap-2 text-xs text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 rounded-lg px-3 py-2">
           <CheckCircle2 className="h-4 w-4 shrink-0" />
-          <span className="truncate">已存檔：{saved}</span>
+          <span className="truncate">已存手機：{saved}</span>
           <Download className="h-3.5 w-3.5 ml-auto shrink-0" />
+        </div>
+      )}
+
+      {/* 上傳系統提示 */}
+      {uploadMsg && (
+        <div className="flex items-center gap-2 text-xs text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/40 border border-sky-300 rounded-lg px-3 py-2">
+          {uploading ? <RefreshCw className="h-4 w-4 shrink-0 animate-spin" /> : <CloudUpload className="h-4 w-4 shrink-0" />}
+          <span className="truncate">{uploadMsg}</span>
         </div>
       )}
 
