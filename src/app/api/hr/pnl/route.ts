@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getFinanceContext } from '@/lib/auth/unit-access'
 import { syncPnlStores, computeAutoPnl, periodsBetween, fetchAll, computeCollections } from '@/lib/finance/pnl-auto'
+import { applyFormulas, formulasEnabled } from '@/lib/finance/pnl-formulas'
 import type { createAdminClient } from '@/lib/supabase/admin'
 
 type Admin = ReturnType<typeof createAdminClient>
@@ -46,16 +47,33 @@ export async function GET(req: NextRequest) {
     }
 
     if (!PERIOD_RE.test(period)) return NextResponse.json({ stores, entries: [], auto: {}, periods, logCounts: {} })
-    const [{ values, recon, purchasesSkipped, fundingExcluded, revenueUnassigned }, entries, logs, collections] = await Promise.all([
-      computeAutoPnl(admin, ownerId, stores, fin, period, period),
+    const prev = shift(period, -1), lastYear = shift(period, -12)
+    const [{ values, recon, purchasesSkipped, fundingExcluded, revenueUnassigned }, entries, logs, collections, { data: lineRows }, pastRev] = await Promise.all([
+      computeAutoPnl(admin, ownerId, stores, fin, lastYear, period),
       fetchAll<{ store_id: string; line_code: string; amount: number; source: string; updated_at: string }>((a, b) => admin.from('pnl_entries').select('store_id, line_code, amount, source, updated_at').eq('owner_id', ownerId).eq('period', period).order('id').range(a, b)),
       fetchAll<{ store_id: string; line_code: string }>((a, b) => admin.from('pnl_entry_logs').select('store_id, line_code').eq('owner_id', ownerId).eq('period', period).order('id').range(a, b)),
       computeCollections(admin, ownerId, period),
+      admin.from('pnl_lines').select('code, section, kind').eq('owner_id', ownerId).eq('archived', false),
+      fetchAll<{ store_id: string; period: string; amount: number }>((a, b) => admin.from('pnl_entries').select('store_id, period, amount').eq('owner_id', ownerId).eq('line_code', 'revenue').in('period', [prev, lastYear]).order('id').range(a, b)),
     ])
+    // Excel 公式：辦公室分攤、CHI PHI SU DUNG、VAT、THUE THU NHAP、各項獎金（只補沒有人工／匯入值的格子）
+    const auto = values[period] ?? {}
+    const lines = (lineRows ?? []) as { code: string; section: string; kind: string }[]
+    if (formulasEnabled(lines)) {
+      const byStore: Record<string, Record<string, number>> = {}
+      for (const e of entries) (byStore[e.store_id] ??= {})[e.line_code] = Number(e.amount) || 0
+      const revOf = (p: string) => {
+        const r: Record<string, number> = {}
+        for (const s of stores) r[s.id] = values[p]?.[s.id]?.revenue ?? 0
+        for (const e of pastRev) if (e.period === p) r[e.store_id] = Number(e.amount) || 0
+        return r
+      }
+      applyFormulas({ stores, lines, auto, entries: byStore, prevRevenue: revOf(prev), lastYearRevenue: revOf(lastYear) })
+    }
     const logCounts: Record<string, number> = {}
     for (const l of logs ?? []) logCounts[`${l.store_id}|${l.line_code}`] = (logCounts[`${l.store_id}|${l.line_code}`] ?? 0) + 1
     return NextResponse.json({
-      stores, entries: entries ?? [], auto: values[period] ?? {}, periods, logCounts,
+      stores, entries: entries ?? [], auto, periods, logCounts,
       recon: recon[period] ?? {}, purchasesSkipped: purchasesSkipped[period] ?? 0,
       fundingExcluded: fundingExcluded[period] ?? 0, revenueUnassigned: revenueUnassigned[period] ?? 0, collections,
     })
