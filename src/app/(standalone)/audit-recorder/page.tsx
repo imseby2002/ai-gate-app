@@ -9,6 +9,7 @@ import {
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { InstallAppButton } from '@/components/install-app-button'
 
 type Res = { label: string; width: number; height: number; bitrate: number }
 
@@ -303,6 +304,7 @@ export default function AuditRecorderPage() {
             <p className="text-[11px] text-muted-foreground">進店前開啟錄影・一鍵拍照・自動存檔</p>
           </div>
         </div>
+        <InstallAppButton />
       </div>
 
       {/* 門市 + 上傳系統 */}
