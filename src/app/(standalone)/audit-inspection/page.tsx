@@ -194,6 +194,12 @@ export default function AuditInspectionPage() {
             </datalist>
           </div>
 
+          <Link href="/audit-recorder">
+            <Button size="sm" variant="outline" className="gap-1.5 text-xs h-8 text-sky-600 border-sky-300">
+              <Video className="h-3.5 w-3.5" />
+              {t('openRecorder')}
+            </Button>
+          </Link>
           <Link href="/audit-ai">
             <Button size="sm" variant="outline" className="gap-1.5 text-xs h-8 text-primary border-primary/30">
               <MessageSquare className="h-3.5 w-3.5" />
