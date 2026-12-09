@@ -1,11 +1,11 @@
 'use client'
 
-import { useState, useRef, useEffect, useCallback } from 'react'
+import { useState, useRef, useEffect, useCallback, type ChangeEvent } from 'react'
 import Link from 'next/link'
 import {
   Video, Camera, Square, Circle, Download, RefreshCw,
   ArrowLeft, SwitchCamera, Settings2, CheckCircle2, AlertCircle,
-  Store, CloudUpload, Cloud
+  Store, CloudUpload, Cloud, FolderUp
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -39,12 +39,15 @@ export default function AuditRecorderPage() {
   const [stores, setStores] = useState<string[]>([])
   const [uploading, setUploading] = useState(false)
   const [uploadMsg, setUploadMsg] = useState('')
+  const [processing, setProcessing] = useState(false)
+  const [processMsg, setProcessMsg] = useState('')
 
   const videoRef = useRef<HTMLVideoElement>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const recorderRef = useRef<MediaRecorder | null>(null)
   const chunksRef = useRef<BlobPart[]>([])
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const pickInputRef = useRef<HTMLInputElement>(null)
 
   const res = RES_OPTIONS[resIdx]
 
@@ -54,8 +57,9 @@ export default function AuditRecorderPage() {
     }).catch(() => {})
   }, [])
 
-  const uploadBlob = async (blob: Blob, filename: string, kind: 'video' | 'photo') => {
+  const uploadBlob = async (blob: Blob, filename: string, kind: 'video' | 'photo', localSaved = true) => {
     if (!uploadOn) return
+    const tail = localSaved ? '（已存手機）' : ''
     setUploading(true)
     setUploadMsg('上傳到系統中…')
     try {
@@ -68,13 +72,107 @@ export default function AuditRecorderPage() {
       if (res.ok && data.ok) {
         setUploadMsg(`已上傳系統：${filename}`)
       } else {
-        setUploadMsg(`上傳失敗：${data.error ?? res.status}（已存手機）`)
+        setUploadMsg(`上傳失敗：${data.error ?? res.status}${tail}`)
       }
     } catch (e: any) {
-      setUploadMsg(`上傳失敗：${e?.message ?? '網路錯誤'}（已存手機）`)
+      setUploadMsg(`上傳失敗：${e?.message ?? '網路錯誤'}${tail}`)
     } finally {
       setUploading(false)
       setTimeout(() => setUploadMsg(''), 5000)
+    }
+  }
+
+  // 將照片縮放到所選解析度（長邊），重新輸出 JPEG
+  const downscaleImage = (file: File): Promise<Blob> => new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file)
+    const img = new Image()
+    img.onload = () => {
+      const maxLong = res.width // 720p → 1280
+      const scale = Math.min(maxLong / Math.max(img.width, img.height), 1)
+      const w = Math.round(img.width * scale)
+      const h = Math.round(img.height * scale)
+      const canvas = document.createElement('canvas')
+      canvas.width = w; canvas.height = h
+      const ctx = canvas.getContext('2d')
+      if (!ctx) { URL.revokeObjectURL(url); reject(new Error('canvas 失敗')); return }
+      ctx.drawImage(img, 0, 0, w, h)
+      canvas.toBlob(b => {
+        URL.revokeObjectURL(url)
+        b ? resolve(b) : reject(new Error('輸出失敗'))
+      }, 'image/jpeg', 0.9)
+    }
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('無法讀取圖片')) }
+    img.src = url
+  })
+
+  // 將影片以瀏覽器原生方式轉碼降到所選解析度（即時播放重錄，約等於影片長度）
+  const transcodeVideo = (file: File): Promise<Blob> => new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file)
+    const v = document.createElement('video')
+    v.src = url; v.playsInline = true; (v as any).muted = false
+    v.onloadedmetadata = async () => {
+      const scale = Math.min(res.width / v.videoWidth, res.height / v.videoHeight, 1)
+      const w = Math.max(2, Math.round(v.videoWidth * scale / 2) * 2)
+      const h = Math.max(2, Math.round(v.videoHeight * scale / 2) * 2)
+      const canvas = document.createElement('canvas')
+      canvas.width = w; canvas.height = h
+      const ctx = canvas.getContext('2d')
+      const canvasStream = (canvas as any).captureStream ? (canvas as any).captureStream(30) : null
+      if (!ctx || !canvasStream) { URL.revokeObjectURL(url); reject(new Error('此裝置不支援影片轉碼，請改用原解析度上傳')); return }
+      try {
+        const srcStream = (v as any).captureStream ? (v as any).captureStream() : null
+        const audio = srcStream?.getAudioTracks?.()[0]
+        if (audio) canvasStream.addTrack(audio)
+      } catch {}
+      const mime = pickMime()
+      const chunks: BlobPart[] = []
+      let rec: MediaRecorder
+      try {
+        rec = new MediaRecorder(canvasStream, { mimeType: mime || undefined, videoBitsPerSecond: res.bitrate })
+      } catch (e: any) { URL.revokeObjectURL(url); reject(e); return }
+      rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data) }
+      rec.onstop = () => { URL.revokeObjectURL(url); resolve(new Blob(chunks, { type: mime || 'video/webm' })) }
+      let raf = 0
+      const draw = () => { if (!v.paused && !v.ended) ctx.drawImage(v, 0, 0, w, h); raf = requestAnimationFrame(draw) }
+      v.onended = () => { cancelAnimationFrame(raf); setTimeout(() => rec.stop(), 200) }
+      rec.start(1000)
+      try { await v.play() } catch (e: any) { reject(e); return }
+      draw()
+    }
+    v.onerror = () => { URL.revokeObjectURL(url); reject(new Error('無法讀取影片')) }
+  })
+
+  const handlePickFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    const isVideo = file.type.startsWith('video') || /\.(mp4|mov|webm|m4v|avi|mkv)$/i.test(file.name)
+    setProcessing(true)
+    try {
+      if (isVideo) {
+        setProcessMsg(`轉碼降為 ${res.height}p 中…（約影片長度）`)
+        let out: Blob
+        try {
+          out = await transcodeVideo(file)
+        } catch (err: any) {
+          // 轉碼不支援時，退回原檔上傳
+          setProcessMsg(`無法降解析度（${err?.message ?? ''}），改上傳原檔…`)
+          out = file
+        }
+        const fn = `巡檢錄影_${store || 'NA'}_${res.height}p_${stamp()}.${out.type.includes('mp4') ? 'mp4' : 'webm'}`
+        await uploadBlob(out, fn, 'video', false)
+      } else {
+        setProcessMsg(`縮放為 ${res.height}p 中…`)
+        const out = await downscaleImage(file)
+        const fn = `巡檢照片_${store || 'NA'}_${res.height}p_${stamp()}.jpg`
+        await uploadBlob(out, fn, 'photo', false)
+      }
+    } catch (err: any) {
+      setUploadMsg(`處理失敗：${err?.message ?? '未知錯誤'}`)
+      setTimeout(() => setUploadMsg(''), 5000)
+    } finally {
+      setProcessing(false)
+      setProcessMsg('')
     }
   }
 
@@ -262,6 +360,28 @@ export default function AuditRecorderPage() {
           <SwitchCamera className="h-3.5 w-3.5" />
           {facing === 'environment' ? '後鏡頭（環境）' : '前鏡頭（自拍）'} ・ 點擊切換
         </button>
+      </Card>
+
+      {/* 上傳手機既有檔案（上傳前降為所選解析度） */}
+      <Card className="p-3 space-y-2">
+        <input
+          ref={pickInputRef}
+          type="file"
+          accept="video/*,image/*"
+          hidden
+          onChange={handlePickFile}
+        />
+        <button
+          disabled={processing || uploading}
+          onClick={() => pickInputRef.current?.click()}
+          className="w-full flex items-center justify-center gap-2 py-2.5 rounded-lg border border-dashed border-sky-400 text-sky-700 dark:text-sky-300 text-xs font-medium hover:bg-sky-50 dark:hover:bg-sky-950/20 disabled:opacity-50"
+        >
+          {processing ? <RefreshCw className="h-4 w-4 animate-spin" /> : <FolderUp className="h-4 w-4" />}
+          {processing ? processMsg || '處理中…' : `上傳手機既有影片／照片（上傳前降為 ${res.height}p）`}
+        </button>
+        <p className="text-[11px] text-muted-foreground">
+          選手機相簿已錄好的檔案，系統會先降解析度再上傳（只上傳、不重複存手機）。影片轉碼約需影片長度時間。
+        </p>
       </Card>
 
       {/* 預覽畫面 */}
