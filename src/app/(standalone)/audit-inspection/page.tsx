@@ -217,51 +217,39 @@ export default function AuditInspectionPage() {
         </div>
       </div>
 
-      {/* 進店全程錄影（獨立，不分模組，不隨項目重複） */}
-      <Card className="p-4 space-y-3 border-sky-300/60 bg-sky-50/40 dark:bg-sky-950/20">
-        <div className="flex items-center gap-2 border-b pb-2">
-          <Video className="h-4 w-4 text-sky-600" />
-          <div>
-            <h2 className="font-bold text-sm text-foreground">{t('entryVideoLabel')}</h2>
-            <p className="text-xs text-muted-foreground">{t('entryVideoDesc')}</p>
-          </div>
-        </div>
-
-        <input
-          ref={videoInputRef}
-          type="file"
-          accept="video/*"
-          hidden
-          onChange={handleVideoSelect}
-        />
-
-        {entryVideo ? (
-          <div className="space-y-2">
-            <video src={entryVideo} controls className="w-full rounded-xl border bg-black max-h-72" />
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-emerald-700 dark:text-emerald-300 font-medium flex items-center gap-1 truncate">
-                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                {t('entryVideoUploaded')}：{entryVideoName}
-              </span>
-              <button
-                onClick={() => { setEntryVideo(''); setEntryVideoName('') }}
-                className="p-1.5 bg-red-600 text-white rounded-full shadow-md hover:bg-red-700 shrink-0"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
-        ) : (
-          <div
-            onClick={() => videoInputRef.current?.click()}
-            className="border-2 border-dashed border-sky-300 rounded-xl p-6 text-center cursor-pointer hover:bg-sky-100/40 dark:hover:bg-sky-900/20 transition-colors space-y-2"
+      {/* 進店全程錄影（精簡單行，不佔空間） */}
+      <input
+        ref={videoInputRef}
+        type="file"
+        accept="video/*"
+        hidden
+        onChange={handleVideoSelect}
+      />
+      {entryVideo ? (
+        <div className="flex items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50/60 dark:bg-emerald-950/20 px-3 py-2 text-xs">
+          <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+          <span className="text-emerald-700 dark:text-emerald-300 font-medium truncate flex-1">
+            {t('entryVideoUploaded')}：{entryVideoName}
+          </span>
+          <button onClick={() => videoInputRef.current?.click()} className="text-sky-600 hover:underline shrink-0">重選</button>
+          <button
+            onClick={() => { setEntryVideo(''); setEntryVideoName('') }}
+            className="p-1 text-red-600 hover:bg-red-100 dark:hover:bg-red-950/40 rounded shrink-0"
           >
-            <Video className="h-8 w-8 mx-auto text-sky-500 opacity-70" />
-            <p className="text-xs font-medium text-foreground">{t('clickToUploadVideo')}</p>
-            <p className="text-[11px] text-muted-foreground">{t('videoSupportHint')}</p>
-          </div>
-        )}
-      </Card>
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      ) : (
+        <button
+          onClick={() => videoInputRef.current?.click()}
+          className="w-full flex items-center gap-2 rounded-lg border border-dashed border-sky-300 bg-sky-50/40 dark:bg-sky-950/15 px-3 py-2 text-xs text-left hover:bg-sky-100/40 dark:hover:bg-sky-900/20 transition-colors"
+        >
+          <Video className="h-4 w-4 text-sky-600 shrink-0" />
+          <span className="font-medium text-foreground shrink-0">{t('entryVideoLabel')}</span>
+          <span className="text-muted-foreground truncate flex-1">{t('clickToUploadVideo')}</span>
+          <Upload className="h-3.5 w-3.5 text-sky-600 shrink-0" />
+        </button>
+      )}
 
       {/* 六大巡檢模組按鈕群 */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
