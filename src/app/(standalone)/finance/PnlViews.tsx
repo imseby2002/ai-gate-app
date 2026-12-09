@@ -289,7 +289,20 @@ export function CompareView({ lines: allLines }: { lines: PnlLine[] }) {
               </div>
             </div>
           ))}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 pt-2 border-t">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t">
+            {[
+              { k: 'pnlRevStores', v: office.storeRevenue, note: '' },
+              { k: 'pnlRevWarehouseMargin', v: office.whRevenue, note: '' },
+              { k: 'pnlRevTotal', v: office.revenue, note: t('pnlRevTotalNote') },
+            ].map(x => (
+              <div key={x.k} className={`rounded-lg px-3 py-2 border ${x.k === 'pnlRevTotal' ? 'bg-blue-50 dark:bg-blue-950/40' : 'bg-white dark:bg-gray-950'}`}>
+                <div className="text-xs text-gray-500">{t(x.k)}</div>
+                <div className={`tabular-nums ${x.k === 'pnlRevTotal' ? 'text-lg font-bold' : 'font-semibold'}`}>{fmt(x.v, locale)}</div>
+                {x.note && <div className="text-[11px] text-gray-400">{x.note}</div>}
+              </div>
+            ))}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
             {[
               { k: 'pnlOfficeActual', v: office.actual },
               { k: 'pnlOfficeAllocated', v: office.allocated },
