@@ -136,12 +136,29 @@ export async function GET(req: NextRequest) {
       rows = (data ?? []).slice(0, THREAD_PAGE).reverse()
     }
 
-    // 客人傳的圖片（私有 bucket）→ 換成 1 小時有效的簽名網址
+    // 圖片（私有 bucket）→ 換成 1 小時有效的簽名網址；已卸載到 Drive 的改用縮圖或代理串流
     const imagePaths = rows.map(r => r.image_path).filter((p): p is string => !!p)
     const signed = new Map<string, string>()
     if (imagePaths.length) {
-      const { data: urls } = await createAdminClient().storage.from('cs-media').createSignedUrls(imagePaths, 3600)
+      const adminCli = createAdminClient()
+      const { data: urls } = await adminCli.storage.from('cs-media').createSignedUrls(imagePaths, 3600)
       for (const u of urls ?? []) if (u.path && u.signedUrl) signed.set(u.path, u.signedUrl)
+      // 原檔已搬 Drive 而簽不到的，查卸載紀錄：有縮圖用縮圖，否則用代理串流
+      const missing = imagePaths.filter(p => !signed.has(p))
+      if (missing.length) {
+        const { data: offs } = await adminCli.from('storage_offload')
+          .select('path, thumb_path, drive_file_id')
+          .eq('bucket', 'cs-media')
+          .in('path', missing)
+        for (const o of offs ?? []) {
+          if (!o.drive_file_id) continue
+          if (o.thumb_path) {
+            const { data: t } = await adminCli.storage.from('cs-media').createSignedUrl(o.thumb_path as string, 3600)
+            if (t?.signedUrl) { signed.set(o.path as string, t.signedUrl); continue }
+          }
+          signed.set(o.path as string, `/api/marketing/cs-media?path=${encodeURIComponent(o.path as string)}`)
+        }
+      }
     }
 
     const bubbles: Bubble[] = []
