@@ -226,7 +226,7 @@ export default function AuditInspectionPage() {
         onChange={handleVideoSelect}
       />
       {entryVideo ? (
-        <div className="flex items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50/60 dark:bg-emerald-950/20 px-3 py-2 text-xs">
+        <div className="flex items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50/60 dark:bg-emerald-950/20 px-3 py-2.5 text-sm">
           <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
           <span className="text-emerald-700 dark:text-emerald-300 font-medium truncate flex-1">
             {t('entryVideoUploaded')}：{entryVideoName}
@@ -242,7 +242,7 @@ export default function AuditInspectionPage() {
       ) : (
         <button
           onClick={() => videoInputRef.current?.click()}
-          className="w-full flex items-center gap-2 rounded-lg border border-dashed border-sky-300 bg-sky-50/40 dark:bg-sky-950/15 px-3 py-2 text-xs text-left hover:bg-sky-100/40 dark:hover:bg-sky-900/20 transition-colors"
+          className="w-full flex items-center gap-2 rounded-lg border border-dashed border-sky-300 bg-sky-50/40 dark:bg-sky-950/15 px-3 py-2.5 text-sm text-left hover:bg-sky-100/40 dark:hover:bg-sky-900/20 transition-colors"
         >
           <Video className="h-4 w-4 text-sky-600 shrink-0" />
           <span className="font-medium text-foreground shrink-0">{t('entryVideoLabel')}</span>
