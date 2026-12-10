@@ -58,16 +58,55 @@ export default function AuditRecorderPage() {
     }).catch(() => {})
   }, [])
 
+  // 產生小縮圖（長邊 320），影片抓封面影格、照片直接縮；失敗回傳 null（不影響上傳）
+  const THUMB_LONG = 320
+  const makeThumbFromImage = (blob: Blob): Promise<Blob | null> => new Promise(resolve => {
+    const url = URL.createObjectURL(blob)
+    const img = new Image()
+    img.onload = () => {
+      const scale = Math.min(THUMB_LONG / Math.max(img.width, img.height), 1)
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.max(1, Math.round(img.width * scale))
+      canvas.height = Math.max(1, Math.round(img.height * scale))
+      const ctx = canvas.getContext('2d')
+      if (!ctx) { URL.revokeObjectURL(url); resolve(null); return }
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+      canvas.toBlob(b => { URL.revokeObjectURL(url); resolve(b) }, 'image/jpeg', 0.7)
+    }
+    img.onerror = () => { URL.revokeObjectURL(url); resolve(null) }
+    img.src = url
+  })
+  const makeThumbFromVideo = (blob: Blob): Promise<Blob | null> => new Promise(resolve => {
+    const url = URL.createObjectURL(blob)
+    const v = document.createElement('video')
+    v.muted = true; v.playsInline = true; v.preload = 'metadata'; v.src = url
+    const done = (b: Blob | null) => { URL.revokeObjectURL(url); resolve(b) }
+    v.onloadeddata = () => { try { v.currentTime = Math.min(0.5, (v.duration || 1) / 2) } catch { /* noop */ } }
+    v.onseeked = () => {
+      const scale = Math.min(THUMB_LONG / Math.max(v.videoWidth, v.videoHeight), 1)
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.max(1, Math.round(v.videoWidth * scale))
+      canvas.height = Math.max(1, Math.round(v.videoHeight * scale))
+      const ctx = canvas.getContext('2d')
+      if (!ctx) { done(null); return }
+      ctx.drawImage(v, 0, 0, canvas.width, canvas.height)
+      canvas.toBlob(b => done(b), 'image/jpeg', 0.7)
+    }
+    v.onerror = () => done(null)
+  })
+
   const uploadBlob = async (blob: Blob, filename: string, kind: 'video' | 'photo', localSaved = true) => {
     if (!uploadOn) return
     const tail = localSaved ? '（已存手機）' : ''
     setUploading(true)
     setUploadMsg('上傳到系統中…')
     try {
+      const thumb = kind === 'video' ? await makeThumbFromVideo(blob) : await makeThumbFromImage(blob)
       const fd = new FormData()
       fd.append('file', blob, filename)
       fd.append('kind', kind)
       fd.append('store', store || 'unknown')
+      if (thumb) fd.append('thumb', thumb, 'thumb.jpg')
       const res = await fetch('/api/audit/recordings', { method: 'POST', body: fd })
       const data = await res.json().catch(() => ({}))
       if (res.ok && data.ok) {
