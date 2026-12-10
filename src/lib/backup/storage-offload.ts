@@ -6,6 +6,39 @@ import { getSystemDriveToken, findOrCreateFolder, uploadToDrive } from '@/lib/ba
 const ROOT_FOLDER = 'AI-GATE 系統存檔'
 const MAX_ATTEMPTS = 5
 
+/**
+ * 依年齡登記某 bucket 中超過 minAgeDays 天的檔案為待卸載（例：客服圖片 cs-media 30 天後搬 Drive）。
+ * 透過 storage_offload_candidates RPC 取得尚未登記的舊檔，插入 pending 列，由每分鐘 cron 處理。
+ */
+export async function registerAgedOffload(opts: {
+  bucket: string; minAgeDays: number; limit?: number
+}): Promise<{ registered: number; error?: string }> {
+  const admin = createAdminClient()
+  const { data, error } = await admin.rpc('storage_offload_candidates', {
+    p_bucket: opts.bucket, p_min_age_days: opts.minAgeDays, p_limit: opts.limit ?? 200,
+  })
+  if (error) return { registered: 0, error: error.message }
+  const cands = (data ?? []) as { path: string; size: number; mimetype: string | null }[]
+  if (cands.length === 0) return { registered: 0 }
+  const UUID_HEAD = /^[0-9a-f]{8}-[0-9a-f]{4}-/i
+  const rows = cands.map(c => {
+    const top = c.path.includes('/') ? c.path.split('/')[0] : ''
+    return {
+      bucket: opts.bucket,
+      path: c.path,
+      owner_id: UUID_HEAD.test(top) ? top : null,
+      kind: (c.mimetype || '').startsWith('image/') ? 'photo'
+          : (c.mimetype || '').startsWith('video/') ? 'video' : 'other',
+      size: c.size ?? 0,
+      mimetype: c.mimetype,
+      status: 'pending',
+    }
+  })
+  const { error: insErr } = await admin.from('storage_offload').upsert(rows, { onConflict: 'bucket,path' })
+  if (insErr) return { registered: 0, error: insErr.message }
+  return { registered: rows.length }
+}
+
 /** 註冊一筆待卸載檔案（上傳 API 成功寫入 Supabase 後呼叫）。失敗不拋錯，不影響上傳回應。 */
 export async function registerOffload(row: {
   bucket: string
@@ -65,6 +98,7 @@ export async function runStorageOffload(opts: { budgetMs?: number; limit?: numbe
   const list = (rows ?? []) as Array<{
     id: string; bucket: string; path: string; owner_id: string | null
     size: number; mimetype: string | null; attempts: number
+    kind: string | null; thumb_path: string | null; thumb_bucket: string | null
   }>
   if (list.length === 0) return { ok: true, moved, failed, sizeMb: 0, remaining: false }
 
@@ -95,11 +129,34 @@ export async function runStorageOffload(opts: { budgetMs?: number; limit?: numbe
       if (dlErr || !blob) throw new Error(dlErr?.message ?? '下載原檔失敗')
       const buf = Buffer.from(await blob.arrayBuffer())
       const mimetype = f.mimetype || blob.type || 'application/octet-stream'
+
+      // 圖片若尚無縮圖，用 Supabase 影像轉換產一張小縮圖留在原 bucket（刪原檔前）。
+      // 轉換功能未啟用時靜默跳過，改由串流代理提供原圖。
+      let thumbPath = f.thumb_path
+      if (!thumbPath && mimetype.startsWith('image/')) {
+        try {
+          const { data: tSigned } = await admin.storage.from(f.bucket)
+            .createSignedUrl(f.path, 120, { transform: { width: 400, height: 400, resize: 'contain' } })
+          if (tSigned?.signedUrl) {
+            const tRes = await fetch(tSigned.signedUrl)
+            if (tRes.ok) {
+              const tBuf = Buffer.from(await tRes.arrayBuffer())
+              const tPath = `${f.path}.thumb.jpg`
+              const { error: tErr } = await admin.storage.from(f.bucket)
+                .upload(tPath, tBuf, { contentType: 'image/jpeg', upsert: true })
+              if (!tErr) thumbPath = tPath
+            }
+          }
+        } catch { /* 轉換不可用，略過縮圖 */ }
+      }
       const driveId = await uploadToDrive(token, folderId, f.path.split('/').pop() || f.path, buf, mimetype)
 
       // Drive 成功後，先記錄 drive_file_id 再刪原檔，避免兩邊都遺失
       const { error: updErr } = await admin.from('storage_offload')
-        .update({ drive_file_id: driveId, status: 'done', offloaded_at: new Date().toISOString(), error: null })
+        .update({
+          drive_file_id: driveId, status: 'done', offloaded_at: new Date().toISOString(), error: null,
+          ...(thumbPath && thumbPath !== f.thumb_path ? { thumb_path: thumbPath, thumb_bucket: f.thumb_bucket || f.bucket } : {}),
+        })
         .eq('id', f.id)
       if (updErr) throw new Error(`更新卸載紀錄失敗：${updErr.message}`)
 

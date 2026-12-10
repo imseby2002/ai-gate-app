@@ -110,6 +110,10 @@
       "schedule": "* * * * *"
     },
     {
+      "path": "/api/cron/cs-media-offload",
+      "schedule": "45 19 * * *"
+    },
+    {
       "path": "/api/cron/adspower-managed-renew",
       "schedule": "35 2 * * *"
     },
