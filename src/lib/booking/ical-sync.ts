@@ -472,8 +472,11 @@ export async function syncICalForSetting(
 
         // 有人工資料、但事件已從平台 feed 完全消失（日期也不再被封鎖）→ 可能客人真的取消了，
         // 但不敢自動刪。標記 ical_missing_since，由每日偵測報告提醒、日曆顯示「疑似已取消」供一鍵釋出。
+        // 只疑「未來」訂房：平台（Agoda、Booking 等）通常在入住日到達後就把進行中／已完成的訂單
+        // 移出 .ics feed，入住中或已退房的客人消失是平台正常行為，不是取消，不可誤標。
+        const todayYmd = new Date().toISOString().slice(0, 10)
         const suspectedIds = (cand ?? []).filter(b =>
-          b.status !== 'cancelled' && isBookingFilled(b) && fullyFreed(b)
+          b.status !== 'cancelled' && isBookingFilled(b) && fullyFreed(b) && b.check_in >= todayYmd
         ).map(b => b.id)
         if (suspectedIds.length > 0) {
           await supabase.from('bookings')

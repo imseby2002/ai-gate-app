@@ -274,11 +274,15 @@ export async function POST(req: NextRequest) {
     const to = isYmd(reconcile.coverage_to) ? reconcile.coverage_to : null
     if (rcPlatform && ids.length >= 1 && from && to && from <= to) {
       const idSet = new Set(ids)
+      // 只疑「未來」訂房：平台列表（尤其 Agoda）常只顯示即將入住的訂單，入住日到達後就把進行中／
+      // 已完成的訂單移出列表，入住中或已退房的客人不在清單是平台正常行為，不是取消，不可誤標。
+      const todayYmd = new Date().toISOString().slice(0, 10)
+      const rcFrom = from < todayYmd ? todayYmd : from
       const { data: sysRows } = await admin.from('bookings')
         .select('id, platform_booking_id, ical_missing_since')
         .eq('user_id', userId).eq('platform', rcPlatform)
         .in('source', ['connector', 'email'])
-        .gte('check_in', from).lte('check_in', to)
+        .gte('check_in', rcFrom).lte('check_in', to)
         .neq('status', 'cancelled')
       const rows = sysRows ?? []
       rc.checked = rows.length
