@@ -29,8 +29,15 @@ export const ALL_MODULES = [
   { id: 'agent',     label: 'AI Agent',    desc: '自主多智慧體執行與排程' },
 ] as const
 
+// 專屬模組：列在勾選清單，但不含在新公司預設與「全選」內，只能個別勾選（例：Agent Bot 只開給自家公司）
+const EXCLUSIVE_MODULES = [
+  { id: 'bots', label: 'Agent Bot（月租額度）', desc: '用公司電腦登入的 Claude／Gemini 月租額度執行任務' },
+] as const
+const CHECKBOX_MODULES = [...ALL_MODULES, ...EXCLUSIVE_MODULES]
+
 // 不列在勾選清單的專屬模組（例：門市點單 POS 只開給 Feeling Tea），全選／清除時保留原狀，避免誤刪
 const HIDDEN_MODULES = ['pos']
+const KEEP_ON_BULK: string[] = [...HIDDEN_MODULES, ...EXCLUSIVE_MODULES.map(m => m.id)]
 
 const ROLE_CONFIG: Record<string, { label: string; badgeClass: string; icon: typeof Crown }> = {
   owner:   { label: '負責人 (Owner)',  badgeClass: 'bg-purple-50 text-purple-700 border-purple-200/80', icon: Crown },
@@ -699,7 +706,7 @@ export function CompanyManagement({ initialCompanies, allUsers }: Props) {
                         ) : (
                           <div className="flex flex-wrap gap-1.5 items-center max-w-[320px]">
                             {(comp.enabled_modules ?? []).slice(0, 3).map(modId => {
-                              const found = ALL_MODULES.find(m => m.id === modId)
+                              const found = CHECKBOX_MODULES.find(m => m.id === modId)
                               return (
                                 <span
                                   key={modId}
@@ -867,11 +874,11 @@ export function CompanyManagement({ initialCompanies, allUsers }: Props) {
 
               <div>
                 <div className="flex items-center justify-between mb-2">
-                  <label className="font-bold text-slate-800 block">開通模組權限 ({formModules.filter(id => !HIDDEN_MODULES.includes(id)).length}/{ALL_MODULES.length})</label>
+                  <label className="font-bold text-slate-800 block">開通模組權限 ({formModules.filter(id => !HIDDEN_MODULES.includes(id)).length}/{CHECKBOX_MODULES.length})</label>
                   <div className="text-xs font-semibold text-indigo-600 flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => setFormModules(prev => [...ALL_MODULES.map(m => m.id), ...prev.filter(id => HIDDEN_MODULES.includes(id))])}
+                      onClick={() => setFormModules(prev => [...ALL_MODULES.map(m => m.id), ...prev.filter(id => KEEP_ON_BULK.includes(id))])}
                       className="hover:underline"
                     >
                       全選
@@ -879,7 +886,7 @@ export function CompanyManagement({ initialCompanies, allUsers }: Props) {
                     <span>|</span>
                     <button
                       type="button"
-                      onClick={() => setFormModules(prev => prev.filter(id => HIDDEN_MODULES.includes(id)))}
+                      onClick={() => setFormModules(prev => prev.filter(id => KEEP_ON_BULK.includes(id)))}
                       className="hover:underline text-slate-400"
                     >
                       清空
@@ -887,7 +894,7 @@ export function CompanyManagement({ initialCompanies, allUsers }: Props) {
                   </div>
                 </div>
                 <div className="grid grid-cols-2 gap-2 max-h-48 overflow-y-auto p-2.5 border border-slate-200 rounded-xl bg-slate-50/50">
-                  {ALL_MODULES.map(m => {
+                  {CHECKBOX_MODULES.map(m => {
                     const checked = formModules.includes(m.id)
                     return (
                       <label
@@ -1012,11 +1019,11 @@ export function CompanyManagement({ initialCompanies, allUsers }: Props) {
 
               <div>
                 <div className="flex items-center justify-between mb-2">
-                  <label className="font-bold text-slate-800 block">開通模組權限 ({formModules.filter(id => !HIDDEN_MODULES.includes(id)).length}/{ALL_MODULES.length})</label>
+                  <label className="font-bold text-slate-800 block">開通模組權限 ({formModules.filter(id => !HIDDEN_MODULES.includes(id)).length}/{CHECKBOX_MODULES.length})</label>
                   <div className="text-xs font-semibold text-indigo-600 flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => setFormModules(prev => [...ALL_MODULES.map(m => m.id), ...prev.filter(id => HIDDEN_MODULES.includes(id))])}
+                      onClick={() => setFormModules(prev => [...ALL_MODULES.map(m => m.id), ...prev.filter(id => KEEP_ON_BULK.includes(id))])}
                       className="hover:underline"
                     >
                       全選
@@ -1024,7 +1031,7 @@ export function CompanyManagement({ initialCompanies, allUsers }: Props) {
                     <span>|</span>
                     <button
                       type="button"
-                      onClick={() => setFormModules(prev => prev.filter(id => HIDDEN_MODULES.includes(id)))}
+                      onClick={() => setFormModules(prev => prev.filter(id => KEEP_ON_BULK.includes(id)))}
                       className="hover:underline text-slate-400"
                     >
                       清空
@@ -1032,7 +1039,7 @@ export function CompanyManagement({ initialCompanies, allUsers }: Props) {
                   </div>
                 </div>
                 <div className="grid grid-cols-2 gap-2 max-h-48 overflow-y-auto p-2.5 border border-slate-200 rounded-xl bg-slate-50/50">
-                  {ALL_MODULES.map(m => {
+                  {CHECKBOX_MODULES.map(m => {
                     const checked = formModules.includes(m.id)
                     return (
                       <label
