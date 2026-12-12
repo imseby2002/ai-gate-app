@@ -410,6 +410,9 @@
   },
   "CsInbox": {
     "openLineChat": "Open LINE OA chat",
+    "replyThis": "Reply",
+    "replyingTo": "Replying to",
+    "cancelReply": "Cancel reply",
     "title": "Unified Inbox",
     "refresh": "Refresh",
     "sendFailed": "Failed to send",
@@ -9297,6 +9300,9 @@
   },
   "CsWorkspace": {
     "openLineChat": "Open LINE OA chat",
+    "replyThis": "Reply",
+    "replyingTo": "Replying to",
+    "cancelReply": "Cancel reply",
     "step": {
       "product": "Tour/Product/Room selection",
       "date_depart": "Departure date",

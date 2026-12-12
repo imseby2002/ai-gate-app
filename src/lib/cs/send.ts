@@ -35,6 +35,8 @@ export interface SendOptions {
   }
   /** 發送的模組（決定用公司哪一組官方帳號）；未指定時預設客服 */
   module?: ChannelModuleId
+  /** 引用回覆客人的某則訊息：LINE 用 quoteToken；WhatsApp／Telegram／Instagram 用原平台訊息 id */
+  quote?: { platformMsgId?: string; quoteToken?: string }
 }
 
 export async function sendToCustomer(
@@ -55,6 +57,7 @@ export async function sendToCustomer(
       if (!token) return { ok: false, error: '尚未設定 LINE Channel Access Token' }
 
       const lineMsg: Record<string, unknown> = { type: 'text', text }
+      if (opts.quote?.quoteToken) lineMsg.quoteToken = opts.quote.quoteToken
       if (opts.sender?.name || opts.sender?.iconUrl) {
         lineMsg.sender = {
           ...(opts.sender.name ? { name: opts.sender.name.slice(0, 20) } : {}),
@@ -96,7 +99,10 @@ export async function sendToCustomer(
       const res = await fetch(`https://graph.facebook.com/v19.0/${phoneId}/messages`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ messaging_product: 'whatsapp', to, type: 'text', text: { body: text } }),
+        body: JSON.stringify({
+          messaging_product: 'whatsapp', to, type: 'text', text: { body: text },
+          ...(opts.quote?.platformMsgId ? { context: { message_id: opts.quote.platformMsgId } } : {}),
+        }),
       })
       if (!res.ok) {
         const j = await res.json().catch(() => null)
@@ -115,7 +121,7 @@ export async function sendToCustomer(
         : (await loadCredentials(userId, platform)).fb_page_access_token) ?? ''
       if (!token) return { ok: false, error: `尚未設定 ${label} 憑證` }
       const payload = isIG
-        ? { recipient: { id: to }, message: { text } }
+        ? { recipient: { id: to }, message: { text }, ...(opts.quote?.platformMsgId ? { reply_to: { mid: opts.quote.platformMsgId } } : {}) }
         : { recipient: { id: to }, messaging_type: 'RESPONSE', message: { text } }
       const res = await fetch('https://graph.facebook.com/v19.0/me/messages', {
         method: 'POST',
@@ -137,7 +143,10 @@ export async function sendToCustomer(
       const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chat_id: to, text }),
+        body: JSON.stringify({
+          chat_id: to, text,
+          ...(opts.quote?.platformMsgId ? { reply_parameters: { message_id: Number(opts.quote.platformMsgId), allow_sending_without_reply: true } } : {}),
+        }),
       })
       if (!res.ok) return { ok: false, error: `Telegram 送訊失敗（${res.status}）` }
       return { ok: true }

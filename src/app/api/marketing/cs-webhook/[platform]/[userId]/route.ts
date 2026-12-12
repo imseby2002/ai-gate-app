@@ -223,11 +223,19 @@ async function countPriorComplaints(userId: string, platform: string, customerId
 }
 
 // ── Persist a customer turn to cs_messages (powers the dashboard metrics) ─────
-async function logCsMessage(userId: string, platform: string, customerId: string, industry: string, message: string, reply: string, fromName?: string, intent?: string | null) {
+// 客人訊息在原平台的 id／LINE quoteToken：收件匣「回覆這則訊息」時用來引用原訊息
+interface MsgRef { id?: string; quoteToken?: string }
+const msgRefCols = (ref?: MsgRef) => ({
+  ...(ref?.id ? { platform_msg_id: ref.id } : {}),
+  ...(ref?.quoteToken ? { quote_token: ref.quoteToken } : {}),
+})
+
+async function logCsMessage(userId: string, platform: string, customerId: string, industry: string, message: string, reply: string, fromName?: string, intent?: string | null, ref?: MsgRef) {
   try {
     await getServiceClient().from('cs_messages').insert({
       user_id: userId, industry, platform, from_id: customerId, from_name: fromName ?? null, message, reply,
       ...(intent ? { intent } : {}),
+      ...(message ? msgRefCols(ref) : {}),
     })
     // 當有真實客戶訊息進入時，即時推播給該商家的手機 APP
     if (message && message.trim()) {
@@ -246,7 +254,7 @@ async function logCsMessage(userId: string, platform: string, customerId: string
 const CS_MEDIA_BUCKET = 'cs-media'
 function saveInboundImage(
   userId: string, platform: string, customerId: string, industry: string,
-  buf: Buffer, mime: string, fromName?: string,
+  buf: Buffer, mime: string, fromName?: string, ref?: MsgRef,
 ): void {
   const at = new Date().toISOString()  // 早於 AI 回覆那一列，收件匣排序在回覆之前
   void (async () => {
@@ -262,7 +270,7 @@ function saveInboundImage(
       if (error) return
       await sb.from('cs_messages').insert({
         user_id: userId, industry, platform, from_id: customerId, from_name: fromName ?? null,
-        message: '【圖片】', reply: '', intent: 'image', image_path: path, created_at: at,
+        message: '【圖片】', reply: '', intent: 'image', image_path: path, created_at: at, ...msgRefCols(ref),
       })
     } catch { /* 存圖失敗不影響回覆 */ }
   })()
@@ -1001,6 +1009,7 @@ async function replyToCustomer(
   knowledge: CsKnowledge, history: HistoryMsg[], text: string, gapNote: string,
   fromName?: string, imageBuffer?: Buffer, imageMimeType?: string,
   clientLocale?: string,
+  msgRef?: MsgRef,
 ): Promise<string> {
   // Rate limit (per-customer + per-tenant) before any LLM call — caps spam / API-cost abuse
   const withinLimit = await checkRateLimit(`${userId}:${customerId}`, 30, 60)
@@ -1022,7 +1031,7 @@ async function replyToCustomer(
           .eq('intent', '人工客服請求').in('status', ['open', 'in_progress'])
       } catch { /* ignore */ }
       const reply = '已切換為【AI 自動回覆模式】🤖✅，AI 客服已恢復服務！'
-      void logCsMessage(userId, platform, customerId, knowledge.industry, text, reply, fromName, '恢復AI自動回覆')
+      void logCsMessage(userId, platform, customerId, knowledge.industry, text, reply, fromName, '恢復AI自動回覆', msgRef)
       return reply
     }
 
@@ -1030,7 +1039,7 @@ async function replyToCustomer(
     void maybeCreatePaymentProofTicket(userId, platform, customerId, knowledge.industry, history, text, knowledge.notifyWebhooks, knowledge.csForms, fromName)
     void maybeCreateInvoiceTicket(userId, platform, customerId, knowledge.industry, history, text, knowledge.notifyWebhooks, fromName)
 
-    void classifyGeneralIntent(text).then(intent => logCsMessage(userId, platform, customerId, knowledge.industry, text, '', fromName, intent))
+    void classifyGeneralIntent(text).then(intent => logCsMessage(userId, platform, customerId, knowledge.industry, text, '', fromName, intent, msgRef))
     return ''
   }
 
@@ -1046,7 +1055,7 @@ async function replyToCustomer(
       dispatchTicketNotify(knowledge.notifyWebhooks, { platform, customerId, industry: knowledge.industry, fromName }, `🔔 已切換為手動客服模式（AI 暫停）：\n\n${text.slice(0, 300)}`)
     } catch { /* ignore */ }
     const reply = '已切換為【手動客服模式】🤖❌，AI 已暫停回覆。真人專員接手為您服務。\n（若要恢復 AI 自動回覆，隨時輸入「自動」或「恢復AI」即可切回）'
-    void logCsMessage(userId, platform, customerId, knowledge.industry, text, reply, fromName, '人工客服請求')
+    void logCsMessage(userId, platform, customerId, knowledge.industry, text, reply, fromName, '人工客服請求', msgRef)
     return reply
   }
 
@@ -1066,7 +1075,7 @@ async function replyToCustomer(
       } catch { /* ignore */ }
     })()
     const reply = '好的，已為您安排專人服務，客服人員會盡快與您聯繫，請稍候 🙏\n（若要重新開啟 AI，請隨時輸入「自動」）'
-    void logCsMessage(userId, platform, customerId, knowledge.industry, text, reply, fromName, '人工客服請求')
+    void logCsMessage(userId, platform, customerId, knowledge.industry, text, reply, fromName, '人工客服請求', msgRef)
     return reply
   }
 
@@ -1087,7 +1096,7 @@ async function replyToCustomer(
       } catch { /* ignore */ }
     })()
     const reply = '好的，退換貨/退款需要專人為您處理，已為您安排專人服務，客服人員會盡快與您聯繫，請稍候 🙏'
-    void logCsMessage(userId, platform, customerId, knowledge.industry, text, reply, fromName, '退換貨/退款')
+    void logCsMessage(userId, platform, customerId, knowledge.industry, text, reply, fromName, '退換貨/退款', msgRef)
     return reply
   }
 
@@ -1096,7 +1105,7 @@ async function replyToCustomer(
   if (imageBuffer && imageMimeType && !planFeatures.advancedSupport) {
     void notifyOwnerUpgradeNudge(userId, 'image', text || '（客人傳送圖片）')
     const reply = IMAGE_DOWNGRADE_REPLY
-    void logCsMessage(userId, platform, customerId, knowledge.industry, text, reply, fromName, '圖片諮詢')
+    void logCsMessage(userId, platform, customerId, knowledge.industry, text, reply, fromName, '圖片諮詢', msgRef)
     return reply
   }
 
@@ -1277,7 +1286,7 @@ async function replyToCustomer(
     void saveOrderToMatchingForms(userId, platform, customerId, knowledge.industry, knowledge.csForms,
       [...history, { role: 'user', content: text }, { role: 'assistant', content: reply }], reply, null, fromName, true)
   }
-  void classifyGeneralIntent(text).then(intent => logCsMessage(userId, platform, customerId, knowledge.industry, text, reply, fromName, intent))
+  void classifyGeneralIntent(text).then(intent => logCsMessage(userId, platform, customerId, knowledge.industry, text, reply, fromName, intent, msgRef))
   // AI 仍說了「已通知管家」「補送」等話 → 確保真的有工單通知管家
   if (!onsiteIssue && !compensationPromised && ACTION_PROMISE_RE.test(reply)) {
     void createOnsiteIssueTicket(userId, platform, customerId, knowledge.industry, history, text, knowledge.notifyWebhooks, fromName)
@@ -3439,8 +3448,9 @@ export async function POST(
         const profileInfo = token ? await resolveLineUserProfile(userId, customerId, token, knowledge.industry) : {}
         const fromName = profileInfo.displayName
         const clientLocale = profileInfo.language
-        if (imgBuf && imgMime) saveInboundImage(userId, platform, customerId, knowledge.industry, imgBuf, imgMime, fromName)
-        const reply = await replyToCustomer(userId, platform, customerId, knowledge, history, text, gapNote, fromName, imgBuf, imgMime, clientLocale)
+        const lineRef: MsgRef = { id: event.message?.id, quoteToken: event.message?.quoteToken }
+        if (imgBuf && imgMime) saveInboundImage(userId, platform, customerId, knowledge.industry, imgBuf, imgMime, fromName, lineRef)
+        const reply = await replyToCustomer(userId, platform, customerId, knowledge, history, text, gapNote, fromName, imgBuf, imgMime, clientLocale, lineRef)
         if (reply && token && replyToken) {
           await replyLine(replyToken, reply, token, {
             name: knowledge.aiSenderName,
@@ -3500,9 +3510,9 @@ export async function POST(
         if (img) { imgBuf = img.buffer; imgMime = img.mimeType }
         else text = '（客人傳送了一張圖片，但無法讀取）'
       }
-      if (imgBuf && imgMime) saveInboundImage(userId, platform, to, knowledge.industry, imgBuf, imgMime, fromName)
+      if (imgBuf && imgMime) saveInboundImage(userId, platform, to, knowledge.industry, imgBuf, imgMime, fromName, { id: msg.id })
 
-      const reply = await replyToCustomer(userId, platform, to, knowledge, history, text, gapNote, fromName, imgBuf, imgMime)
+      const reply = await replyToCustomer(userId, platform, to, knowledge, history, text, gapNote, fromName, imgBuf, imgMime, undefined, { id: msg.id })
       if (reply && token && phoneId && to) await replyWhatsApp(to, reply, phoneId, token)
       await saveHistory(userId, to, withTurn(history, text || '【圖片】', reply))
     }
@@ -3540,7 +3550,7 @@ export async function POST(
           || (Array.isArray(msg.attachments) && msg.attachments.length ? '（客人傳送了一則附件／圖片）' : '')
         if (!text) continue
 
-        const reply = await replyToCustomer(userId, platform, customerId, knowledge, history, text, gapNote, undefined)
+        const reply = await replyToCustomer(userId, platform, customerId, knowledge, history, text, gapNote, undefined, undefined, undefined, undefined, isIG && msg.mid ? { id: String(msg.mid) } : undefined)
         if (reply && token) {
           if (isIG) await replyInstagram(customerId, reply, token)
           else await replyMessenger(customerId, reply, token)
@@ -3722,11 +3732,12 @@ export async function POST(
           const img = await fetchTelegramImage(photo.file_id, botToken)
           if (img) { imgBuf = img.buffer; imgMime = img.mimeType }
         }
-        if (imgBuf && imgMime) saveInboundImage(userId, 'telegram', customerId, knowledge.industry, imgBuf, imgMime, fromName)
+        const tgRef: MsgRef | undefined = message.message_id ? { id: String(message.message_id) } : undefined
+        if (imgBuf && imgMime) saveInboundImage(userId, 'telegram', customerId, knowledge.industry, imgBuf, imgMime, fromName, tgRef)
 
         // 1. AI auto-reply to customer
         const clientLocale = message.from?.language_code || undefined
-        const reply = await replyToCustomer(userId, 'telegram', customerId, knowledge, history, text, gapNote, fromName, imgBuf, imgMime, clientLocale)
+        const reply = await replyToCustomer(userId, 'telegram', customerId, knowledge, history, text, gapNote, fromName, imgBuf, imgMime, clientLocale, tgRef)
         if (reply) await replyTelegram(chatId, reply, botToken)
         await saveHistory(userId, customerId, withTurn(history, text || '【圖片】', reply))
 
