@@ -407,6 +407,76 @@ export async function POST(req: NextRequest) {
     return new NextResponse('1|OK', { status: 200 })
   }
 
+  // 民宿組合方案：一次付款同時開通客服與訂房兩邊權限
+  const { data: bundlePurchase } = await supabase
+    .from('bundle_plan_purchases')
+    .select('id, user_id, cs_plan, booking_plan, billing_cycle')
+    .eq('trade_no', MerchantTradeNo)
+    .eq('status', 'pending')
+    .maybeSingle()
+
+  if (bundlePurchase) {
+    const days = bundlePurchase.billing_cycle === 'yearly' ? 365 : 30
+    const now = Date.now()
+
+    // 先條件更新 pending→paid，只有真的改到一筆才開通，避免綠界重送回調時重複開通／重複延長天數
+    const { data: claimed } = await supabase
+      .from('bundle_plan_purchases')
+      .update({ status: 'paid', paid_at: new Date().toISOString() })
+      .eq('id', bundlePurchase.id)
+      .eq('status', 'pending')
+      .select('id')
+      .maybeSingle()
+    if (!claimed) {
+      return new NextResponse('1|OK', { status: 200 })
+    }
+
+    // 客服：同方案續購從原到期日往後延（提前續約不吃掉剩餘天數），否則從現在起算
+    const { data: csExisting } = await supabase
+      .from('cs_subscriptions')
+      .select('plan, status, current_period_end')
+      .eq('user_id', bundlePurchase.user_id)
+      .maybeSingle()
+    const csExtend = csExisting?.status === 'active'
+      && csExisting.plan === bundlePurchase.cs_plan
+      && !!csExisting.current_period_end
+      && new Date(csExisting.current_period_end).getTime() > now
+    const csBase = csExtend ? new Date(csExisting!.current_period_end!).getTime() : now
+    await supabase
+      .from('cs_subscriptions')
+      .upsert({
+        user_id: bundlePurchase.user_id,
+        plan: bundlePurchase.cs_plan,
+        billing_cycle: bundlePurchase.billing_cycle,
+        status: 'active',
+        current_period_end: new Date(csBase + days * 86400000).toISOString(),
+      }, { onConflict: 'user_id' })
+
+    // 訂房：同方案續購從原到期日往後延，否則從現在起算（只寫必要欄位，保留 bonus_days／referral_code）
+    const { data: bkExisting } = await supabase
+      .from('booking_subscriptions')
+      .select('plan, status, current_period_end')
+      .eq('user_id', bundlePurchase.user_id)
+      .maybeSingle()
+    const bkExtend = bkExisting?.status === 'active'
+      && bkExisting.plan === bundlePurchase.booking_plan
+      && !!bkExisting.current_period_end
+      && new Date(bkExisting.current_period_end).getTime() > now
+    const bkBase = bkExtend ? new Date(bkExisting!.current_period_end!).getTime() : now
+    await supabase
+      .from('booking_subscriptions')
+      .upsert({
+        user_id: bundlePurchase.user_id,
+        plan: bundlePurchase.booking_plan,
+        billing_cycle: bundlePurchase.billing_cycle,
+        status: 'active',
+        current_period_end: new Date(bkBase + days * 86400000).toISOString(),
+      }, { onConflict: 'user_id' })
+
+    console.log('[ECPay] 民宿組合方案開通成功', { userId: bundlePurchase.user_id, cs: bundlePurchase.cs_plan, booking: bundlePurchase.booking_plan })
+    return new NextResponse('1|OK', { status: 200 })
+  }
+
   console.error('[ECPay] 找不到對應的訂單記錄', { MerchantTradeNo })
   return new NextResponse('1|OK', { status: 200 })
 }
