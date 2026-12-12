@@ -211,8 +211,9 @@ function Unit1Collect({
           limit, language,
         }),
       })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error)
+      // 逾時等伺服器錯誤時回傳的不是 JSON，改顯示可讀的訊息
+      const data = await res.json().catch(() => ({ error: t('u1.errServer') }))
+      if (!res.ok) throw new Error(data.error || t('u1.errServer'))
       const out: Unit1Data = {
         summary: data.summary, raw: data.raw,
         types: selectedTypes, subOptions,

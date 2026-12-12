@@ -3481,6 +3481,7 @@
     },
     "u1": {
       "errKeywords": "Please enter keywords",
+      "errServer": "The server timed out or hit an error. Try fewer results or try again later.",
       "errTypes": "Please select at least one collection type",
       "keywords": "Keywords / Search Topic",
       "keywordsPlaceholder": "e.g. hot pot restaurant, phone case brand, gym...",

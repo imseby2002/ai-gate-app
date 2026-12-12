@@ -3481,6 +3481,7 @@
     },
     "u1": {
       "errKeywords": "請輸入關鍵字",
+      "errServer": "伺服器處理逾時或發生錯誤，請減少資料筆數或稍後再試",
       "errTypes": "請至少選一種蒐集類型",
       "keywords": "關鍵字 / 搜尋主題",
       "keywordsPlaceholder": "例如：火鍋餐廳、手機殼品牌、健身房...",
