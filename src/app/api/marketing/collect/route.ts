@@ -103,7 +103,7 @@ async function mapSearch(
         url.searchParams.set('query', query)
         url.searchParams.set('limit', String(Math.min(limit, 100)))
         url.searchParams.set('async', 'false')
-        const res = await fetch(url.toString(), { headers: { 'X-API-KEY': key } })
+        const res = await fetch(url.toString(), { headers: { 'X-API-KEY': key }, signal: AbortSignal.timeout(60_000) })
         if (res.ok) {
           const data = await res.json()
           const places = (data.data ?? []).flat() as typeof allPlaces
@@ -135,22 +135,20 @@ async function mapSearch(
     const emailRegex = /[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}/g
     const orgEmailMap: Record<string, string> = {}
     const placesToSearch = allPlaces.slice(0, Math.min(limit, 30))
-    // 批次搜尋，最多 10 家（避免 API 過多）
-    for (const p of placesToSearch.slice(0, 10)) {
-      try {
-        const website = p.website || p.site
-        const q = website
-          ? `"${p.name}" email contact ${website}`
-          : `"${p.name}" ${location} email contact`
-        const result = await tavilySearch(q, 3)
-        const emails = result.match(emailRegex)
-        const valid = emails?.find(e =>
-          !e.includes('example') && !e.includes('noreply') &&
-          !e.includes('sentry') && !e.includes('wix') && e.length < 60
-        )
-        if (valid) orgEmailMap[p.name] = valid
-      } catch { /* skip */ }
-    }
+    // 最多 10 家，同時查詢（原本逐家依序查，10 家就要好幾分鐘）
+    await Promise.allSettled(placesToSearch.slice(0, 10).map(async p => {
+      const website = p.website || p.site
+      const q = website
+        ? `"${p.name}" email contact ${website}`
+        : `"${p.name}" ${location} email contact`
+      const result = await tavilySearch(q, 3)
+      const emails = result.match(emailRegex)
+      const valid = emails?.find(e =>
+        !e.includes('example') && !e.includes('noreply') &&
+        !e.includes('sentry') && !e.includes('wix') && e.length < 60
+      )
+      if (valid) orgEmailMap[p.name] = valid
+    }))
 
     const lines = allPlaces.slice(0, limit).map(p => {
       const phone = p.phone || p.phone_1 || p.phone_2 || p.international_phone_format || p.phone_number
@@ -187,10 +185,12 @@ async function mapSearch(
       try {
         const url = new URL('https://api.app.outscraper.com/maps/reviews-v3')
         url.searchParams.set('query', query)
-        url.searchParams.set('limit', String(Math.min(limit, 100)))
+        // limit 是地點數、reviewsLimit 是每個地點的評論數；不設上限時 Outscraper 會抓很久
+        url.searchParams.set('limit', String(Math.min(Math.max(Math.ceil(limit / 5), 1), 5)))
+        url.searchParams.set('reviewsLimit', String(Math.min(limit, 20)))
         url.searchParams.set('sort', 'newest')
         url.searchParams.set('async', 'false')
-        const res = await fetch(url.toString(), { headers: { 'X-API-KEY': key } })
+        const res = await fetch(url.toString(), { headers: { 'X-API-KEY': key }, signal: AbortSignal.timeout(90_000) })
         if (res.ok) {
           const data = await res.json()
           const reviews = (data.data ?? []).flat() as Array<{
@@ -699,7 +699,12 @@ export const POST = withUsage('[marketing] 潛在客戶蒐集', async function P
     tasks.push(bookingAirbnbSearch(kw, sub, limit).then(r => ['🏨 訂房平台評論', r]))
   }
 
-  const results = await Promise.allSettled(tasks)
+  // 每個來源最多 150 秒，超過就略過，保留時間給 AI 摘要（整個請求上限 300 秒）
+  const TASK_DEADLINE_MS = 150_000
+  const results = await Promise.allSettled(tasks.map(t => Promise.race([
+    t,
+    new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), TASK_DEADLINE_MS)),
+  ])))
   const sections: string[] = []
   for (const r of results) {
     if (r.status === 'fulfilled') {
