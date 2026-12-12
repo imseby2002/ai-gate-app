@@ -4,7 +4,7 @@ import { ExternalLink, CheckCircle2, XCircle, Loader2, Terminal, Zap, Shield, Se
 
 // 控制台連結寫死 fallback，不依賴 Vercel 環境變數（env 有值則優先用 env）
 const CLI_PROXY_PANEL_FALLBACK = 'https://imseby-cli-proxy.fly.dev/management.html'
-const FREE_LLM_PANEL_FALLBACK  = ''  // TODO: 填入 FreeLLM 管理頁網址
+const FREE_LLM_PANEL_FALLBACK  = 'https://imseby-free-llm.fly.dev/'
 
 const PANEL_URL      = process.env.NEXT_PUBLIC_CLI_PROXY_PANEL_URL ?? ''
 const API_URL        = process.env.NEXT_PUBLIC_CLI_PROXY_API_URL   ?? ''
