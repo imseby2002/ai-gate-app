@@ -5157,6 +5157,10 @@ export default function MarketingAutoPage() {
             <Zap className="h-3.5 w-3.5" /> ⚡ {t('mp.automation')}
             {campaignId && <span className="ml-auto text-[9px] bg-amber-100 text-amber-600 px-1.5 py-0.5 rounded-full">{t('mp.linked')}</span>}
           </a>
+          <a href="/marketing-auto/leads"
+            className="flex items-center gap-2 text-xs font-medium px-2 py-1.5 rounded-lg transition-colors text-blue-600 hover:bg-blue-50">
+            <Users className="h-3.5 w-3.5" /> {t('mp.leads')}
+          </a>
           {SIDE_TOOLS.map(tool => {
             const Icon = tool.icon
             const isActive = activeUnit === tool.id
