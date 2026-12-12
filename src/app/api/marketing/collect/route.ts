@@ -23,6 +23,8 @@ import { generateText } from 'ai'
 import { setUsageUser, trackCost, trackLlm, withUsage } from '@/lib/marketing/usage'
 import { OUTSCRAPER_RECORD_COST, TAVILY_ADVANCED_SEARCH_COST, precheckUsage } from '@/lib/marketing/billing'
 
+export const maxDuration = 300
+
 type CollectType =
   | 'map' | 'tiktok' | 'facebook' | 'instagram' | 'threads' | 'youtube'
   | 'amazon' | 'shopee' | 'ios_android' | 'news' | 'web' | 'competitors' | 'trend' | 'dcard' | 'booking'
@@ -37,9 +39,12 @@ async function tavilySearch(query: string, limit = 6): Promise<string> {
       api_key: process.env.TAVILY_API_KEY,
       query,
       search_depth: 'advanced',
-      max_results: limit,
+      // Tavily 每次最多 20 筆
+      max_results: Math.min(Math.max(limit, 1), 20),
       include_answer: true,
     }),
+    // 單次搜尋最多等 45 秒，避免整個請求卡到 Vercel 300 秒上限
+    signal: AbortSignal.timeout(45_000),
   })
   if (!res.ok) throw new Error(`Tavily error: ${res.statusText}`)
   trackCost(TAVILY_ADVANCED_SEARCH_COST)
@@ -720,45 +725,55 @@ export const POST = withUsage('[marketing] 潛在客戶蒐集', async function P
   }
   const langName = LANG_NAMES[language] ?? '繁體中文'
 
-  const { text: summary, usage } = await generateText({
-    model: deepseek.chat('deepseek-chat'),
-    messages: [{
-      role: 'system',
-      content: `你是一位市場調查分析師，擅長從多元來源資料中提煉行銷洞察。請務必「全部」以 ${langName} 輸出清晰結構化報告，包含所有區段標題與內容；即使原始資料是其他語言，也要翻譯成 ${langName}。`,
-    }, {
-      role: 'user',
-      content: `請根據以下蒐集到的資料，整理成完整的行銷情報摘要。
-輸出語言：${langName}（所有標題與內容都必須使用此語言）。
+  // AI 摘要最多等 120 秒；逾時或失敗時改回傳原始資料，不讓整個請求逾時
+  let summary: string
+  try {
+    const { text, usage } = await generateText({
+      model: deepseek.chat('deepseek-chat'),
+      abortSignal: AbortSignal.timeout(120_000),
+      maxRetries: 1,
+      messages: [{
+        role: 'system',
+        content: `你是一位市場調查分析師，擅長從多元來源資料中提煉行銷洞察。請務必「全部」以 ${langName} 輸出清晰結構化報告，包含所有區段標題與內容；即使原始資料是其他語言，也要翻譯成 ${langName}。`,
+      }, {
+        role: 'user',
+        content: `請根據以下蒐集到的資料，整理成完整的行銷情報摘要。
+  輸出語言：${langName}（所有標題與內容都必須使用此語言）。
 
-關鍵字：${kw}
-地區：${location || '未指定'}
-蒐集類型：${selectedTypes.join('、')}
+  關鍵字：${kw}
+  地區：${location || '未指定'}
+  蒐集類型：${selectedTypes.join('、')}
 
-原始資料：
-${rawContent.slice(0, 12000)}
+  原始資料：
+  ${rawContent.slice(0, 12000)}
 
-請整理成結構化格式（條列式），包含：
-【市場概況】
-• ...
+  請整理成結構化格式（條列式），包含：
+  【市場概況】
+  • ...
 
-【競品動態】（如有）
-• ...
+  【競品動態】（如有）
+  • ...
 
-【各平台內容分析】（如有社群/電商資料）
-• ...
+  【各平台內容分析】（如有社群/電商資料）
+  • ...
 
-【消費者評價摘要】（如有評論資料）
-• ...
+  【消費者評價摘要】（如有評論資料）
+  • ...
 
-【熱門關鍵字與話題】
-• ...
+  【熱門關鍵字與話題】
+  • ...
 
-【行銷洞察與建議】
-• ...`,
-    }],
-    maxOutputTokens: 3000,
-  })
-  trackLlm('deepseek-chat', usage)
+  【行銷洞察與建議】
+  • ...`,
+      }],
+      maxOutputTokens: 3000,
+    })
+    trackLlm('deepseek-chat', usage)
+    summary = text
+  } catch (e) {
+    console.error('[marketing/collect] AI 摘要失敗', e)
+    summary = `⚠️ AI 摘要逾時或失敗，以下為蒐集到的原始資料：\n\n${rawContent.slice(0, 8000)}`
+  }
 
   return NextResponse.json({
     summary,

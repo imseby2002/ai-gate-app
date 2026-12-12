@@ -3481,6 +3481,7 @@
     },
     "u1": {
       "errKeywords": "Vui lòng nhập từ khóa",
+      "errServer": "Máy chủ xử lý quá lâu hoặc gặp lỗi. Hãy giảm số lượng dữ liệu hoặc thử lại sau.",
       "errTypes": "Vui lòng chọn ít nhất một loại thu thập",
       "keywords": "Từ khóa / Chủ đề tìm kiếm",
       "keywordsPlaceholder": "VD: nhà hàng lẩu, thương hiệu ốp điện thoại, phòng gym...",
