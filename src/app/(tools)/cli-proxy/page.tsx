@@ -2,9 +2,15 @@
 import { useState, useEffect } from 'react'
 import { ExternalLink, CheckCircle2, XCircle, Loader2, Terminal, Zap, Shield, Server } from 'lucide-react'
 
-const PANEL_URL    = process.env.NEXT_PUBLIC_CLI_PROXY_PANEL_URL  ?? ''
-const API_URL      = process.env.NEXT_PUBLIC_CLI_PROXY_API_URL    ?? ''
-const FREE_LLM_URL = process.env.NEXT_PUBLIC_FREE_LLM_URL         ?? ''
+// 控制台連結寫死 fallback，不依賴 Vercel 環境變數（env 有值則優先用 env）
+const CLI_PROXY_PANEL_FALLBACK = 'https://imseby-cli-proxy.fly.dev/management.html'
+const FREE_LLM_PANEL_FALLBACK  = ''  // TODO: 填入 FreeLLM 管理頁網址
+
+const PANEL_URL      = process.env.NEXT_PUBLIC_CLI_PROXY_PANEL_URL ?? ''
+const API_URL        = process.env.NEXT_PUBLIC_CLI_PROXY_API_URL   ?? ''
+const FREE_LLM_URL   = process.env.NEXT_PUBLIC_FREE_LLM_URL        ?? ''
+const CLI_PANEL_HREF = PANEL_URL || CLI_PROXY_PANEL_FALLBACK
+const FREE_PANEL_HREF = (process.env.NEXT_PUBLIC_FREE_LLM_PANEL_URL ?? '') || FREE_LLM_PANEL_FALLBACK || FREE_LLM_URL
 
 type StatusVal = 'idle' | 'checking' | 'ok' | 'error'
 
@@ -122,7 +128,7 @@ export default function CliProxyPage() {
           icon={<Terminal className="h-3.5 w-3.5" />}
           s={status}
           mdls={models}
-          panelUrl={PANEL_URL || undefined}
+          panelUrl={CLI_PANEL_HREF || undefined}
           panelLabel="控制台"
           onRecheck={checkStatus}
         />
@@ -132,8 +138,8 @@ export default function CliProxyPage() {
           icon={<Zap className="h-3.5 w-3.5 text-emerald-600" />}
           s={freeStatus}
           mdls={freeModels}
-          panelUrl={FREE_LLM_URL || undefined}
-          panelLabel="Admin UI"
+          panelUrl={FREE_PANEL_HREF || undefined}
+          panelLabel="控制台"
           onRecheck={checkFreeStatus}
         />
 
