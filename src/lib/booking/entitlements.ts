@@ -24,7 +24,7 @@ export const BOOKING_PLAN_FEATURES: Record<BookingPlan, BookingPlanFeatures> = {
   // 客服串接開放給所有方案，用來帶動 IMT 智能客服訂閱。
   free: {
     propertyBaseLimit: 5,
-    extraPropertyPriceUsd: 0,
+    extraPropertyPriceUsd: 3,
     collaboratorLimit: 0,
     dynamicPricing: true,
     emailSync: false,

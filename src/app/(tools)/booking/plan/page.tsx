@@ -12,7 +12,7 @@ const PLAN_NAME: Record<BookingPlan, string> = { free: 'FREE', core: 'CORE', pro
 
 const PLAN_META = [
   { id: 'free' as BookingPlan, monthlyUsd: 0, yearlyUsd: 0, highlight: false, monthlyId: undefined as string | undefined, yearlyId: undefined as string | undefined },
-  { id: 'core' as BookingPlan, monthlyUsd: 8, yearlyUsd: 67, highlight: false, monthlyId: 'core_monthly', yearlyId: 'core_yearly' },
+  { id: 'core' as BookingPlan, monthlyUsd: 8, yearlyUsd: 77, highlight: false, monthlyId: 'core_monthly', yearlyId: 'core_yearly' },
   { id: 'pro' as BookingPlan, monthlyUsd: 29, yearlyUsd: 244, highlight: true, monthlyId: 'pro_monthly', yearlyId: 'pro_yearly' },
   { id: 'enterprise' as BookingPlan, monthlyUsd: 49, yearlyUsd: 412, highlight: false, monthlyId: 'enterprise_monthly', yearlyId: 'enterprise_yearly' },
 ]
