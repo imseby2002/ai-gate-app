@@ -477,6 +477,58 @@ export async function POST(req: NextRequest) {
     return new NextResponse('1|OK', { status: 200 })
   }
 
+  // 即時同步 add-on：開通後於 booking_subscriptions 設 realtime_sync_active=true 並記到期日
+  const { data: rtPurchase } = await supabase
+    .from('realtime_addon_purchases')
+    .select('id, user_id, billing_cycle')
+    .eq('trade_no', MerchantTradeNo)
+    .eq('status', 'pending')
+    .maybeSingle()
+
+  if (rtPurchase) {
+    const days = rtPurchase.billing_cycle === 'yearly' ? 365 : 30
+    const now = Date.now()
+
+    // 先條件更新 pending→paid，只有真的改到一筆才開通，避免綠界重送回調時重複延長天數
+    const { data: claimed } = await supabase
+      .from('realtime_addon_purchases')
+      .update({ status: 'paid', paid_at: new Date().toISOString() })
+      .eq('id', rtPurchase.id)
+      .eq('status', 'pending')
+      .select('id')
+      .maybeSingle()
+    if (!claimed) {
+      return new NextResponse('1|OK', { status: 200 })
+    }
+
+    // 續購從原到期日往後延（提前續約不吃掉剩餘天數），否則從現在起算
+    const { data: bkExisting } = await supabase
+      .from('booking_subscriptions')
+      .select('user_id, realtime_period_end')
+      .eq('user_id', rtPurchase.user_id)
+      .maybeSingle()
+    const rtExtend = !!bkExisting?.realtime_period_end
+      && new Date(bkExisting.realtime_period_end).getTime() > now
+    const rtBase = rtExtend ? new Date(bkExisting!.realtime_period_end!).getTime() : now
+    const realtimePeriodEnd = new Date(rtBase + days * 86400000).toISOString()
+
+    if (bkExisting) {
+      // 既有訂房訂閱（含免費）：只更新即時同步欄位，保留 plan／天數／bonus_days
+      await supabase
+        .from('booking_subscriptions')
+        .update({ realtime_sync_active: true, realtime_period_end: realtimePeriodEnd, updated_at: new Date().toISOString() })
+        .eq('user_id', rtPurchase.user_id)
+    } else {
+      // 尚無訂房訂閱列（免費用戶）：建立免費列並開通即時同步（plan/billing_cycle/status 走預設）
+      await supabase
+        .from('booking_subscriptions')
+        .insert({ user_id: rtPurchase.user_id, realtime_sync_active: true, realtime_period_end: realtimePeriodEnd })
+    }
+
+    console.log('[ECPay] 即時同步加購開通成功', { userId: rtPurchase.user_id, until: realtimePeriodEnd })
+    return new NextResponse('1|OK', { status: 200 })
+  }
+
   console.error('[ECPay] 找不到對應的訂單記錄', { MerchantTradeNo })
   return new NextResponse('1|OK', { status: 200 })
 }
