@@ -248,10 +248,13 @@ export async function syncEmailForSetting(settingId: string): Promise<EmailSyncR
   // Email 擷取停用，避免三個資料來源互相打架。
   const { data: rtSub } = await supabase
     .from('booking_subscriptions')
-    .select('realtime_sync_active')
+    .select('realtime_sync_active, realtime_period_end')
     .eq('user_id', setting.user_id)
     .maybeSingle()
-  if (rtSub?.realtime_sync_active) {
+  // 即時同步需「啟用且未過期」才停用 Email 擷取；加購到期後自動恢復 Email 來源
+  const rtActive = rtSub?.realtime_sync_active
+    && (!rtSub.realtime_period_end || new Date(rtSub.realtime_period_end).getTime() > Date.now())
+  if (rtActive) {
     result.errors.push('已啟用即時同步，Email 擷取已停用')
     return result
   }

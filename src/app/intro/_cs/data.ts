@@ -21,17 +21,17 @@ export function yearlySavePct(plan: CsPlan): number {
 
 export const PLAN_FIT: Record<CsPlan, string> = {
   free: '先把 AI 客服接上 LINE，試試回覆品質',
-  core: '自己顧店，要工單、收件匣、看圖回覆',
-  pro: '有夥伴一起顧客服，需要即時查天氣景點',
-  max: '多平台、多分店，要 AI 精準報價',
+  core: '自己顧店，要工單、收件匣、看圖回覆與 AI 報價',
+  pro: '有夥伴一起顧客服，需要 WhatsApp 與即時查天氣景點',
+  max: '多平台、多分店、多位客服人員',
 }
 
 // 各方案卡片的重點（對應站內 /cs/plan 升級頁的 featXxx 文案）
 export const PLAN_HIGHLIGHTS: Record<CsPlan, string[]> = {
   free: ['3 個平台串接', '不限訊息則數', '知識庫＋行業模板', '基本 AI 設定'],
-  core: ['統一收件匣＋工單系統', '複雜客服／圖片辨識', '高風險對話升級 Claude', 'WhatsApp 個人版', 'Google Sheets 資料來源', '1 位協作人員'],
-  pro: ['包含 CORE 全部功能', '即時網路搜尋', '最多 5 位協作人員', '每月 1 次免費協助設定'],
-  max: ['包含 PRO 全部功能', '不限平台數', '報價計算機', '協作人員不限', '每月 2 次免費協助設定'],
+  core: ['統一收件匣＋工單系統', '複雜客服／圖片辨識', '高風險對話升級 Claude', '報價計算機', 'Google Sheets 資料來源', '1 位協作人員'],
+  pro: ['包含 CORE 全部功能', 'WhatsApp 個人版', '即時網路搜尋', '最多 5 位協作人員', '每月 1 次免費協助設定'],
+  max: ['包含 PRO 全部功能', '不限平台數', '協作人員不限', '每月 2 次免費協助設定'],
 }
 
 const yes = (b: boolean) => (b ? '✓' : '—')
