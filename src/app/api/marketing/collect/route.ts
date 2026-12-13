@@ -18,7 +18,7 @@ import { safeFetch } from '@/lib/ssrf'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { getCronOrUserAuth } from '@/lib/cron-auth'
-import { createOpenAI } from '@ai-sdk/openai'
+import { subscriptionFirstModel } from '@/lib/ai/proxy-fallback'
 import { generateText } from 'ai'
 import { setUsageUser, trackCost, trackLlm, withUsage } from '@/lib/marketing/usage'
 import { OUTSCRAPER_RECORD_COST, TAVILY_ADVANCED_SEARCH_COST, precheckUsage } from '@/lib/marketing/billing'
@@ -720,10 +720,9 @@ export const POST = withUsage('[marketing] 潛在客戶蒐集', async function P
   const rawContent = sections.join('\n\n\n')
 
   // ── DeepSeek 整理摘要 ─────────────────────────────────────────────────────────
-  const deepseek = createOpenAI({
-    apiKey: process.env.DEEPSEEK_API_KEY!,
-    baseURL: 'https://api.deepseek.com/v1',
-  })
+  // 先用 CLIProxy 月租額度，再 FreeLLM，最後才直連 DeepSeek API Key；用到免費通道就不計成本
+  let usedFreeChannel = false
+  const summaryModel = subscriptionFirstModel('deepseek', 'deepseek-chat', a => { usedFreeChannel = a.via !== 'direct' })
 
   const LANG_NAMES: Record<string, string> = {
     'zh-TW': '繁體中文', 'zh-CN': '简体中文', 'en': 'English', 'vi': 'Tiếng Việt',
@@ -734,7 +733,7 @@ export const POST = withUsage('[marketing] 潛在客戶蒐集', async function P
   let summary: string
   try {
     const { text, usage } = await generateText({
-      model: deepseek.chat('deepseek-chat'),
+      model: summaryModel,
       abortSignal: AbortSignal.timeout(120_000),
       maxRetries: 1,
       messages: [{
@@ -773,7 +772,7 @@ export const POST = withUsage('[marketing] 潛在客戶蒐集', async function P
       }],
       maxOutputTokens: 3000,
     })
-    trackLlm('deepseek-chat', usage)
+    if (!usedFreeChannel) trackLlm('deepseek-chat', usage)
     summary = text
   } catch (e) {
     console.error('[marketing/collect] AI 摘要失敗', e)

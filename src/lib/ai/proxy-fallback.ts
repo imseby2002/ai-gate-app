@@ -772,3 +772,32 @@ export function createChainModel(chain: readonly Attempt[], onUsed?: (attempt: A
     },
   }
 }
+
+// ── 指定模型：先月租、再免費、最後才直連付費 ─────────────────────────────────
+
+/** CLIProxy 若沒有指定型號，改用同系列的月租型號（仍是月租額度，不花 API Key） */
+const CLI_SUBSTITUTES: Record<string, readonly string[]> = {
+  'gemini-2.5-flash': ['gemini-3-flash'],
+  'gemini-3.1-flash-lite': ['gemini-3-flash'],
+  'claude-sonnet-5-5': ['claude-sonnet-4-6'],
+  'claude-haiku-5-5': ['claude-haiku-4-5-20251001'],
+  'claude-opus-5-5': ['claude-opus-4-8', 'claude-opus-4-5'],
+}
+
+/**
+ * 呼叫端指定了某個付費模型時用：CLIProxy（月租）同名模型 → 同系列月租替代 → FreeLLM 同名模型 → 直連 API Key。
+ * CLIProxy 每日清單沒有的型號會自動略過；未設定的通道也略過。任一步出錯（含額度用完 429）就換下一步。
+ */
+export function subscriptionFirstChain(provider: DirectProvider, model: string): Attempt[] {
+  return [
+    { via: 'cli-proxy', model },
+    ...(CLI_SUBSTITUTES[model] ?? []).map(m => ({ via: 'cli-proxy' as const, model: m })),
+    { via: 'free-llm', model },
+    { via: 'direct', provider, model },
+  ]
+}
+
+/** subscriptionFirstChain 包成單一 LanguageModel，可直接放進 generateText／streamText／generateObject 的 model */
+export function subscriptionFirstModel(provider: DirectProvider, model: string, onUsed?: (attempt: Attempt) => void): V3Model {
+  return createChainModel(subscriptionFirstChain(provider, model), onUsed)
+}

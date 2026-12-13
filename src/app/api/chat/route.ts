@@ -12,7 +12,7 @@ import { streamOpenRouter } from '@/lib/ai/providers/openrouter'
 import { streamGroq } from '@/lib/ai/providers/groq'
 import { streamCliProxy } from '@/lib/ai/providers/cli-proxy'
 import { streamFreeLlm } from '@/lib/ai/providers/free-llm'
-import { streamByChain, costForUsedModel } from '@/lib/ai/proxy-fallback'
+import { streamByChain, costForUsedModel, type Attempt } from '@/lib/ai/proxy-fallback'
 import { calculateModelCosts, detectSourceChannel, cleanModelId, type SourceChannel } from '@/lib/ai/token-cost-tracker'
 import { isChatModelAllowed, getChatDailyUsage } from '@/lib/ai/chat-policy'
 import { getCompanyBillingContext } from '@/lib/company/billing-context'
@@ -214,6 +214,11 @@ export async function POST(req: NextRequest) {
     // Actual model used for cost tracking (fallback chain may pick a different one)
     let effectiveModelId = modelId
     let effectiveChannel: SourceChannel = 'direct'
+    // 手動指定 Claude／Gemini／DeepSeek 時先走月租（CLIProxy）與 FreeLLM，實際用到免費通道就改記成免費
+    const onSubscriptionUsed = (a: Attempt) => {
+      if (a.via === 'cli-proxy') { effectiveModelId = `cliproxy:${cleanModelId(a.model)}`; effectiveChannel = 'cliproxy' }
+      else if (a.via === 'free-llm') { effectiveModelId = `freellm:${cleanModelId(a.model)}`; effectiveChannel = 'freellm' }
+    }
 
     const chatParams = {
       modelId,
@@ -257,18 +262,18 @@ export async function POST(req: NextRequest) {
     } else if (provider === 'google' || intent === 'vision') {
       // Vision or Google → direct Gemini (multimodal needs native support)
       // 有圖片時優先於其他 provider，避免圖片被丟棄
-      streamResult = await streamGemini({ ...chatParams, imageBase64 })
       effectiveChannel = 'direct'
+      streamResult = await streamGemini({ ...chatParams, imageBase64 }, onSubscriptionUsed)
     } else if (provider === 'perplexity') {
       // Legal/web search → always direct Perplexity (needs real web)
       streamResult = await streamPerplexity(chatParams)
       effectiveChannel = 'direct'
     } else if (provider === 'deepseek') {
-      streamResult = await streamDeepSeek(chatParams)
       effectiveChannel = 'direct'
+      streamResult = await streamDeepSeek(chatParams, onSubscriptionUsed)
     } else if (provider === 'anthropic') {
-      streamResult = await streamClaude(chatParams)
       effectiveChannel = 'direct'
+      streamResult = await streamClaude(chatParams, onSubscriptionUsed)
     } else if (provider === 'openrouter') {
       streamResult = await streamOpenRouter(chatParams)
       effectiveChannel = 'direct'
@@ -277,8 +282,8 @@ export async function POST(req: NextRequest) {
       effectiveChannel = 'groq'
     } else {
       // Final fallback: DeepSeek direct
-      streamResult = await streamDeepSeek({ ...chatParams, modelId: 'deepseek-chat' })
       effectiveChannel = 'direct'
+      streamResult = await streamDeepSeek({ ...chatParams, modelId: 'deepseek-chat' }, onSubscriptionUsed)
     }
 
     // Build streaming response + track usage after completion

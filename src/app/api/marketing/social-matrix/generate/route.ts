@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireSocialMatrix } from '@/lib/social-matrix/access'
-import { createGoogleGenerativeAI } from '@ai-sdk/google'
+import { subscriptionFirstModel } from '@/lib/ai/proxy-fallback'
 import { generateText } from 'ai'
 import { TargetGroup, MatrixCopy, SocialPlatform } from '@/lib/social-matrix/types'
 
@@ -25,9 +25,6 @@ export async function POST(req: NextRequest) {
     // Try AI generation first if GOOGLE_AI_API_KEY is present
     if (process.env.GOOGLE_AI_API_KEY) {
       try {
-        const google = createGoogleGenerativeAI({
-          apiKey: process.env.GOOGLE_AI_API_KEY,
-        })
 
         const systemPrompt = `你是一位精通全球社群矩陣行銷 (Social Media Matrix) 與防風控封號 (Anti-ban Evasion) 的頂級行銷專家。
 使用者會提供其推廣產業、核心產品、受眾與優惠誘因。
@@ -83,7 +80,7 @@ export async function POST(req: NextRequest) {
 請依上述資料產出社團雷達與 5 組防封矩陣文案 JSON。`
 
         const { text } = await generateText({
-          model: google('gemini-2.5-flash'),
+          model: subscriptionFirstModel('google', 'gemini-2.5-flash'),
           system: systemPrompt,
           prompt: userPrompt,
           maxOutputTokens: 3000,

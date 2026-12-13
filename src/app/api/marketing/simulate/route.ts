@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getCronOrUserAuth } from '@/lib/cron-auth'
-import { createGoogleGenerativeAI } from '@ai-sdk/google'
+import { subscriptionFirstModel } from '@/lib/ai/proxy-fallback'
 import { generateObject } from 'ai'
 import { z } from 'zod'
 import { langInstruction } from '@/lib/marketing/lang'
@@ -98,10 +98,9 @@ export async function POST(req: NextRequest) {
       ? `\n\n【情境注入】在模擬中加入以下假設：${scenario}\n請標記哪些 Persona 因此改變立場，以及陣營如何重組。`
       : ''
 
-    const google = createGoogleGenerativeAI({ apiKey: process.env.GOOGLE_AI_API_KEY! })
 
     const { object } = await generateObject({
-      model: google('gemini-2.5-flash'),
+      model: subscriptionFirstModel('google', 'gemini-2.5-flash'),
       providerOptions: {
         google: { thinkingConfig: { thinkingBudget: 0 } },
       },
