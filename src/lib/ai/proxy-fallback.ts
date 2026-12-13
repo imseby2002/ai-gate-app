@@ -801,3 +801,18 @@ export function subscriptionFirstChain(provider: DirectProvider, model: string):
 export function subscriptionFirstModel(provider: DirectProvider, model: string, onUsed?: (attempt: Attempt) => void): V3Model {
   return createChainModel(subscriptionFirstChain(provider, model), onUsed)
 }
+
+/**
+ * 重新排序成「FreeLLM → CLIProxy（月租）→ 其餘（Groq／OpenRouter 免費／付費 API，維持原順序）」。
+ * 鏈裡沒有 FreeLLM 時，用鏈中 CLIProxy 的同名模型去試 FreeLLM（FreeLLM 沒有該模型就失敗略過）。
+ * 帶圖片時不自動補 FreeLLM（圖片支援未確認），只把鏈中原有的 FreeLLM 提前。
+ */
+export function freeLlmFirst(chain: readonly Attempt[], hasImage = false): Attempt[] {
+  const free = chain.filter(a => a.via === 'free-llm')
+  const cli = chain.filter(a => a.via === 'cli-proxy')
+  const rest = chain.filter(a => a.via !== 'free-llm' && a.via !== 'cli-proxy')
+  const derived: Attempt[] = free.length || hasImage
+    ? []
+    : [...new Set(cli.map(a => a.model))].map(model => ({ via: 'free-llm' as const, model }))
+  return [...free, ...derived, ...cli, ...rest]
+}

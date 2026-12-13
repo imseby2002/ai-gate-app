@@ -12,7 +12,7 @@ import { streamOpenRouter } from '@/lib/ai/providers/openrouter'
 import { streamGroq } from '@/lib/ai/providers/groq'
 import { streamCliProxy } from '@/lib/ai/providers/cli-proxy'
 import { streamFreeLlm } from '@/lib/ai/providers/free-llm'
-import { streamByChain, costForUsedModel, type Attempt } from '@/lib/ai/proxy-fallback'
+import { streamWithFallback, freeLlmFirst, FALLBACK_CHAINS, costForUsedModel, type Attempt } from '@/lib/ai/proxy-fallback'
 import { calculateModelCosts, detectSourceChannel, cleanModelId, type SourceChannel } from '@/lib/ai/token-cost-tracker'
 import { isChatModelAllowed, getChatDailyUsage } from '@/lib/ai/chat-policy'
 import { getCompanyBillingContext } from '@/lib/company/billing-context'
@@ -233,12 +233,13 @@ export async function POST(req: NextRequest) {
     const chainName = chatRestricted && (baseChain === 'analysis' || baseChain === 'legal') ? 'finance' : baseChain
 
     if (chainName && intent !== 'vision') {
-      // Use fallback chain: CLI Proxy → FreeLLMAPI → Direct paid API
+      // Use fallback chain: FreeLLM → CLI Proxy → 其餘免費通道 → Direct paid API
       const imageMimeType = imageBase64?.match(/^data:(image\/\w+);base64,/)?.[1] ?? 'image/jpeg'
       const imageInput = imageBase64
         ? { base64: imageBase64.replace(/^data:image\/\w+;base64,/, ''), mimeType: imageMimeType }
         : undefined
-      const fallback = await streamByChain(chainName, chatParams, imageInput)
+      // 自動選模型：FreeLLM → CLIProxy（月租）→ 其餘免費通道 → 付費 API
+      const fallback = await streamWithFallback(freeLlmFirst(FALLBACK_CHAINS[chainName], !!imageInput), chatParams, imageInput)
       streamResult = fallback.stream
       const cId = cleanModelId(fallback.usedModel)
       if (fallback.usedVia === 'cli-proxy') {
