@@ -720,9 +720,8 @@ export const POST = withUsage('[marketing] 潛在客戶蒐集', async function P
   const rawContent = sections.join('\n\n\n')
 
   // ── DeepSeek 整理摘要 ─────────────────────────────────────────────────────────
-  // 先用 CLIProxy 月租額度，再 FreeLLM，最後才直連 DeepSeek API Key；用到免費通道就不計成本
-  let usedFreeChannel = false
-  const summaryModel = subscriptionFirstModel('deepseek', 'deepseek-chat', a => { usedFreeChannel = a.via !== 'direct' })
+  // 先用 CLIProxy 月租額度，再 FreeLLM，最後才直連 DeepSeek API Key；不論走哪個通道都照 DeepSeek 價格扣點
+  const summaryModel = subscriptionFirstModel('deepseek', 'deepseek-chat')
 
   const LANG_NAMES: Record<string, string> = {
     'zh-TW': '繁體中文', 'zh-CN': '简体中文', 'en': 'English', 'vi': 'Tiếng Việt',
@@ -772,7 +771,7 @@ export const POST = withUsage('[marketing] 潛在客戶蒐集', async function P
       }],
       maxOutputTokens: 3000,
     })
-    if (!usedFreeChannel) trackLlm('deepseek-chat', usage)
+    trackLlm('deepseek-chat', usage)
     summary = text
   } catch (e) {
     console.error('[marketing/collect] AI 摘要失敗', e)
