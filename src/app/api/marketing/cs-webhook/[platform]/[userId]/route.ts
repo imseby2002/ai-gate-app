@@ -3550,7 +3550,7 @@ export async function POST(
           || (Array.isArray(msg.attachments) && msg.attachments.length ? '（客人傳送了一則附件／圖片）' : '')
         if (!text) continue
 
-        const reply = await replyToCustomer(userId, platform, customerId, knowledge, history, text, gapNote, undefined, undefined, undefined, undefined, isIG && msg.mid ? { id: String(msg.mid) } : undefined)
+        const reply = await replyToCustomer(userId, platform, customerId, knowledge, history, text, gapNote, undefined, undefined, undefined, undefined, msg.mid ? { id: String(msg.mid) } : undefined)
         if (reply && token) {
           if (isIG) await replyInstagram(customerId, reply, token)
           else await replyMessenger(customerId, reply, token)

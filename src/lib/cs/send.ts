@@ -120,9 +120,11 @@ export async function sendToCustomer(
         ? (await loadCredentials(userId, platform)).ig_access_token
         : (await loadCredentials(userId, platform)).fb_page_access_token) ?? ''
       if (!token) return { ok: false, error: `尚未設定 ${label} 憑證` }
+      // 引用回覆：reply_to 與 recipient/message 同層（Messenger、Instagram 官方文件皆同）
+      const replyTo = opts.quote?.platformMsgId ? { reply_to: { mid: opts.quote.platformMsgId } } : {}
       const payload = isIG
-        ? { recipient: { id: to }, message: { text }, ...(opts.quote?.platformMsgId ? { reply_to: { mid: opts.quote.platformMsgId } } : {}) }
-        : { recipient: { id: to }, messaging_type: 'RESPONSE', message: { text } }
+        ? { recipient: { id: to }, message: { text }, ...replyTo }
+        : { recipient: { id: to }, messaging_type: 'RESPONSE', message: { text }, ...replyTo }
       const res = await fetch('https://graph.facebook.com/v19.0/me/messages', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
