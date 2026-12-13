@@ -97,6 +97,15 @@ export const MODULES = [
     standalone: true,
   },
   {
+    id: 'bots',
+    label: 'Agent Bot',
+    desc: '用公司電腦登入的 Claude／Gemini 月租額度執行任務（僅勾選的公司）',
+    href: '/bots',
+    emoji: '🤖',
+    color: 'from-violet-500 to-fuchsia-600',
+    standalone: true,
+  },
+  {
     id: 'trading-agents',
     label: 'TradingAgents',
     desc: '多 Agent LLM 金融交易與投資決策框架',

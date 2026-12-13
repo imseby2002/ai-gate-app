@@ -42,8 +42,16 @@ export default async function AppsPage({ searchParams }: { searchParams: Promise
 
   // 潛在客戶已歸類至行銷中心，不在選單格單獨顯示（權限模組仍保留於 MODULES）
   // 內部員工（employee / admin）享有完整系統功能；付費外部用戶依 enabled_modules 判斷
+  // Agent Bot 只給勾選了 bots 模組的公司（管理員／員工也一樣，不走「內部帳號全開」）
+  let companyHasBots = false
+  if (profile?.company_id) {
+    const { data: company } = await supabase.from('companies').select('enabled_modules').eq('id', profile.company_id).maybeSingle()
+    companyHasBots = (company?.enabled_modules ?? []).includes('bots')
+  }
+
   const visibleModules = MODULES.filter(m => {
     if (m.id === 'leads') return false
+    if (m.id === 'bots') return !scope && companyHasBots
     // 子域（booking/cs/work…）：一律只顯示該系統模組，管理者也不例外，
     // 避免 booking.im-tourist.com/apps 顯示成與 www 相同的全模組總選單。
     if (scope) return m.id === scope
