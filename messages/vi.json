@@ -8386,6 +8386,13 @@
     "zhNamePlaceholder": "VD: Tiền điện",
     "cf": {
       "errTransfer": "Chuyển khoản cần chọn tài khoản chuyển và nhận khác nhau",
+      "errMultiSum": "Tổng tiền các cửa hàng {sum} phải bằng số tiền {amt}",
+      "errMultiPick": "Chọn ít nhất 2 cửa hàng",
+      "multiRemain": "Còn thiếu {amt}",
+      "multiEach": "Mỗi cửa hàng {amt}",
+      "multiCustom": "Tự nhập từng cửa hàng",
+      "multiEqual": "Chia đều",
+      "storeMulti": "Nhiều cửa hàng (phân bổ)",
       "errStore": "Vui lòng chọn cửa hàng (dùng chung chọn “Không theo cửa hàng”)",
       "storeAll": "Không theo cửa hàng (toàn công ty, vd. tiền nền tảng)",
       "storePick": "— Chọn cửa hàng —",
