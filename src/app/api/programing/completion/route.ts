@@ -1,8 +1,31 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
-import { streamFreeLlm } from '@/lib/ai/providers/free-llm'
-import { streamCliProxy } from '@/lib/ai/providers/cli-proxy'
+import { streamText } from 'ai'
 import { calculateModelCosts, cleanModelId, estimateTextTokens, type SourceChannel } from '@/lib/ai/token-cost-tracker'
+import { attemptModelId, costForUsedModel, createChainModel, FALLBACK_CHAINS, type Attempt } from '@/lib/ai/proxy-fallback'
+
+// 使用者選的模型若有同款付費版，額度用完先直連同款
+const SAME_MODEL_DIRECT: Record<string, Attempt> = {
+  'gemini-2.5-pro':    { via: 'direct', provider: 'google',    model: 'gemini-2.5-pro' },
+  'claude-sonnet-4-6': { via: 'direct', provider: 'anthropic', model: 'claude-sonnet-5-5' },
+  'deepseek-chat':     { via: 'direct', provider: 'deepseek',  model: 'deepseek-chat' },
+}
+
+/** 選的免費通道先用；額度用完或失敗 → 另一個免費通道 → 同款付費 → 程式碼鏈的付費模型 */
+function programmingChain(provider: 'free-llm' | 'cli-proxy', model: string): Attempt[] {
+  const cli: Attempt = { via: 'cli-proxy', model }
+  const free: Attempt = { via: 'free-llm', model }
+  const own = provider === 'free-llm' ? [free, ...(model === 'auto' ? [] : [cli])] : [cli, free]
+  const paidTail = FALLBACK_CHAINS.coding.filter(a => a.via === 'direct' || a.via === 'openrouter')
+  return [...own, ...(SAME_MODEL_DIRECT[model] ? [SAME_MODEL_DIRECT[model]] : []), ...paidTail]
+}
+
+function channelOf(a: Attempt): SourceChannel {
+  if (a.via === 'cli-proxy') return 'cliproxy'
+  if (a.via === 'free-llm') return 'freellm'
+  if (a.via === 'direct') return a.provider
+  return 'openrouter'
+}
 
 export const dynamic = 'force-dynamic'
 
@@ -48,26 +71,21 @@ export async function POST(req: NextRequest) {
 
     const startTime = Date.now()
     const cleanId = cleanModelId(modelId)
-    const channel: SourceChannel = provider === 'free-llm' ? 'freellm' : 'cliproxy'
-    const normalizedModelId = `${channel}:${cleanId}`
+    let channel: SourceChannel = provider === 'free-llm' ? 'freellm' : 'cliproxy'
+    let normalizedModelId = `${channel}:${cleanId}`
+    let usedAttempt: Attempt | null = null
 
-    let streamResult
-    if (provider === 'free-llm') {
-      streamResult = await streamFreeLlm({
-        modelId: cleanId,
-        messages,
-        systemPrompt,
-        maxTokens,
-        model: cleanId,
-      })
-    } else {
-      streamResult = await streamCliProxy({
-        modelId: cleanId,
-        messages,
-        systemPrompt,
-        maxTokens,
-      })
-    }
+    const streamResult = streamText({
+      model: createChainModel(programmingChain(provider === 'free-llm' ? 'free-llm' : 'cli-proxy', cleanId), a => {
+        usedAttempt = a
+        channel = channelOf(a)
+        normalizedModelId = a.via === 'cli-proxy' ? `cliproxy:${a.model}`
+          : a.via === 'free-llm' ? `freellm:${a.model}`
+          : attemptModelId(a)
+      }),
+      messages: systemPrompt ? [{ role: 'system' as const, content: systemPrompt }, ...messages] : messages,
+      maxOutputTokens: maxTokens,
+    })
 
     let fullContent = ''
     let inputTokens = 0
@@ -103,12 +121,17 @@ export async function POST(req: NextRequest) {
 
           const latencyMs = Date.now() - startTime
           const costs = calculateModelCosts(normalizedModelId, inputTokens, outputTokens, channel)
+          // 免費通道額度用完改走付費時，記下實際成本
+          const used = usedAttempt as Attempt | null
+          const paidCostUsd = used && (used.via === 'direct' || used.via === 'openrouter')
+            ? costForUsedModel(attemptModelId(used), inputTokens, outputTokens)
+            : 0
 
           const finishReasonMeta = JSON.stringify({
             source: channel,
             model: normalizedModelId,
-            savedUsd: costs.savedCostUsd,
-            isFree: true,
+            savedUsd: paidCostUsd > 0 ? 0 : costs.savedCostUsd,
+            isFree: paidCostUsd === 0,
             service: 'programming',
           })
 
@@ -121,7 +144,7 @@ export async function POST(req: NextRequest) {
             model_id: normalizedModelId,
             input_tokens: inputTokens,
             output_tokens: outputTokens,
-            cost_usd: 0,
+            cost_usd: paidCostUsd,
             latency_ms: latencyMs,
             finish_reason: finishReasonMeta,
           })
@@ -136,7 +159,7 @@ export async function POST(req: NextRequest) {
               model_id: null,
               input_tokens: inputTokens,
               output_tokens: outputTokens,
-              cost_usd: 0,
+              cost_usd: paidCostUsd,
               latency_ms: latencyMs,
               finish_reason: finishReasonMeta,
             })
@@ -158,6 +181,7 @@ export async function POST(req: NextRequest) {
                 message_count: (existingUd.message_count || 0) + 1,
                 input_tokens: (existingUd.input_tokens || 0) + inputTokens,
                 output_tokens: (existingUd.output_tokens || 0) + outputTokens,
+                total_cost_usd: (existingUd.total_cost_usd || 0) + paidCostUsd,
               }).eq('id', existingUd.id)
             } else {
               await supabase.from('usage_daily').insert({
@@ -167,7 +191,7 @@ export async function POST(req: NextRequest) {
                 message_count: 1,
                 input_tokens: inputTokens,
                 output_tokens: outputTokens,
-                total_cost_usd: 0,
+                total_cost_usd: paidCostUsd,
               })
             }
           } catch (udErr) {
