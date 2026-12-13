@@ -8,8 +8,12 @@ import {
 import {
   DollarSign, Activity, Zap, Shield, Terminal,
   ArrowDownRight, RefreshCw, Search, ArrowUpDown, Info, Sparkles,
-  Layers, MessageSquare, Flame, Headphones, Megaphone, FileCheck, FlaskConical, Globe, Wrench, Code2, Mail
+  Layers, MessageSquare, Flame, Headphones, Megaphone, FileCheck, FlaskConical, Globe, Wrench, Code2, Mail, ExternalLink
 } from 'lucide-react'
+
+// 免費代理管理控制台網址（寫死，不依賴環境變數）
+const CLI_PROXY_PANEL_URL = 'https://imseby-cli-proxy.fly.dev/management.html'
+const FREE_LLM_PANEL_URL  = 'https://imseby-free-llm.fly.dev/'
 import { formatCost, formatTokens } from '@/lib/utils/format'
 import { type SourceChannel } from '@/lib/ai/token-cost-tracker'
 
@@ -434,14 +438,25 @@ export function AdminUsageDashboard({ initialData }: { initialData?: AdminUsageD
               ))}
             </div>
 
-            <button
-              onClick={() => handleTestProxy('cli-proxy')}
-              disabled={testingProxy !== null}
-              className="text-xs px-2.5 py-1 rounded-lg border border-blue-300 dark:border-blue-800 bg-white dark:bg-card text-blue-700 dark:text-blue-300 hover:bg-blue-50 transition-colors shrink-0 flex items-center gap-1"
-            >
-              {testingProxy === 'cli-proxy' ? <RefreshCw className="w-3 h-3 animate-spin" /> : <Zap className="w-3 h-3" />}
-              連線測試
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <a
+                href={CLI_PROXY_PANEL_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="text-xs px-2.5 py-1 rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition-colors flex items-center gap-1"
+              >
+                <ExternalLink className="w-3 h-3" />
+                進入控制台
+              </a>
+              <button
+                onClick={() => handleTestProxy('cli-proxy')}
+                disabled={testingProxy !== null}
+                className="text-xs px-2.5 py-1 rounded-lg border border-blue-300 dark:border-blue-800 bg-white dark:bg-card text-blue-700 dark:text-blue-300 hover:bg-blue-50 transition-colors flex items-center gap-1"
+              >
+                {testingProxy === 'cli-proxy' ? <RefreshCw className="w-3 h-3 animate-spin" /> : <Zap className="w-3 h-3" />}
+                連線測試
+              </button>
+            </div>
           </div>
         </div>
 
@@ -508,14 +523,25 @@ export function AdminUsageDashboard({ initialData }: { initialData?: AdminUsageD
               ))}
             </div>
 
-            <button
-              onClick={() => handleTestProxy('free-llm')}
-              disabled={testingProxy !== null}
-              className="text-xs px-2.5 py-1 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-white dark:bg-card text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 transition-colors shrink-0 flex items-center gap-1"
-            >
-              {testingProxy === 'free-llm' ? <RefreshCw className="w-3 h-3 animate-spin" /> : <Zap className="w-3 h-3" />}
-              連線測試
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <a
+                href={FREE_LLM_PANEL_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="text-xs px-2.5 py-1 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 transition-colors flex items-center gap-1"
+              >
+                <ExternalLink className="w-3 h-3" />
+                進入控制台
+              </a>
+              <button
+                onClick={() => handleTestProxy('free-llm')}
+                disabled={testingProxy !== null}
+                className="text-xs px-2.5 py-1 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-white dark:bg-card text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 transition-colors flex items-center gap-1"
+              >
+                {testingProxy === 'free-llm' ? <RefreshCw className="w-3 h-3 animate-spin" /> : <Zap className="w-3 h-3" />}
+                連線測試
+              </button>
+            </div>
           </div>
         </div>
       </div>
