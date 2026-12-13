@@ -407,6 +407,8 @@ export interface FallbackResult {
   attemptsCount: number
 }
 
+const FREE_LLM_FIRST_TOKEN_TIMEOUT_MS = 10_000
+
 export async function streamWithFallback(
   rawChain: readonly Attempt[],
   params: ChatParams,
@@ -433,6 +435,11 @@ export async function streamWithFallback(
 
   for (let i = 0; i < chain.length; i++) {
     const attempt = chain[i]
+    // FreeLLM 10 秒內沒開始輸出就放棄、換下一個（只限等待第一段內容，開始輸出後不中斷）
+    const firstContent = new AbortController()
+    const firstContentTimer = attempt.via === 'free-llm'
+      ? setTimeout(() => firstContent.abort(new Error('FreeLLM 逾時（10 秒未回應）')), FREE_LLM_FIRST_TOKEN_TIMEOUT_MS)
+      : undefined
     try {
       const model: LanguageModel = buildModel(attempt)
       const stream = await streamText({
@@ -440,7 +447,7 @@ export async function streamWithFallback(
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         messages: messagesWithImage as any,
         maxOutputTokens: isClaude5(attempt) ? Math.max(params.maxTokens ?? 4096, 16000) : (params.maxTokens ?? 4096),
-        abortSignal: AbortSignal.timeout(30000),
+        abortSignal: AbortSignal.any([AbortSignal.timeout(30000), firstContent.signal]),
       })
 
       // streamText() 不等網路請求完成就回傳（它是懶串流）。像「model does not
@@ -468,6 +475,8 @@ export async function streamWithFallback(
         if (next.value.type === 'error') { peekError = next.value.error; break }
         if (CONTENT_PART_TYPES.has(next.value.type)) break
       }
+      clearTimeout(firstContentTimer)
+      if (firstContent.signal.aborted) throw firstContent.signal.reason
       if (peekError !== undefined) {
         throw peekError
       }
@@ -489,6 +498,7 @@ export async function streamWithFallback(
         attemptsCount: i + 1,
       }
     } catch (err) {
+      clearTimeout(firstContentTimer)
       lastError = err
       // 任何錯誤都換下一個（付費模型出錯不收費；免費通道常見 429/下架）
       console.warn(`[fallback:chat] ${attemptModelId(attempt)} failed:`, err instanceof Error ? err.message : err)
