@@ -88,65 +88,106 @@ const orFree = (...match: string[]): Attempt => ({ via: 'openrouter-free', match
 const orKimi: Attempt = { via: 'openrouter', model: 'moonshotai/kimi-k2.5', openWeight: true }
 const gemini3FlashDirect: Attempt = { via: 'direct', provider: 'google', model: 'gemini-3-flash-preview' }
 
-// CLIProxy 的 Claude：有 5.5 就用 5.5，沒有就用 4.6 / 4.5（依每日 /models 清單）
-const CLI_SONNET = cli('claude-sonnet-4-6', ['claude-sonnet-5-5', 'claude-sonnet-5.5'])
-const CLI_HAIKU = cli('claude-haiku-4-5-20251001', ['claude-haiku-5-5', 'claude-haiku-5.5'])
+// ── CLIProxy 現有模型（依 /v1/models 實測，2026-12）────────────────────────────
+// id 原樣照抄：多數純 id 由 proxy 自動路由；帶 devin/ 前綴者走 Devin 帳號（獨立免費額度）。
+// 同一等級先用原生帳號、再用 Devin 帳號，盡量耗免費再付費。
+// 旗艦（複雜推理／工具／長文／程式）
+const CLI_OPUS         = cli('claude-opus-5-5')
+const CLI_OPUS_DEVIN   = cli('devin/claude-opus-5-5')
+const CLI_GPT6         = cli('gpt-6-luna')
+const CLI_GPT6_DEVIN   = cli('devin/gpt-6-sol')
+const CLI_GEM4         = cli('gemini-4-hydrogen-high')
+const CLI_GEM4_DEVIN   = cli('devin/gemini-4-hydrogen')
+const CLI_KIMI3        = cli('kimi-k3.1-pro')
+const CLI_GROK         = cli('grok-4.7')
+// 中階（日常高品質）
+const CLI_SONNET       = cli('claude-sonnet-5-5')
+const CLI_SONNET_DEVIN = cli('devin/claude-sonnet-5-5')
+const CLI_GPT56        = cli('gpt-5.6-luna')
+const CLI_GPT56_DEVIN  = cli('devin/gpt-5-6-sol')
+const CLI_GEM_FLASH    = cli('gemini-3-flash')
+const CLI_GEM_FLASH_DEVIN = cli('devin/gemini-3-8-flash')
+const CLI_KIMI2        = cli('kimi-k2.8')
+const CLI_GROK2        = cli('grok-4.6')
+// 輕量（擷取／分類／翻譯／量大對話；快又省額度）
+const CLI_HAIKU        = cli('claude-haiku-5-5')
+const CLI_HAIKU_DEVIN  = cli('devin/claude-haiku-5-5')
+const CLI_GPT_MINI     = cli('devin/gpt-5-4-mini')
+const CLI_GEM_LITE     = cli('gemini-2.5-flash')
+const CLI_DS_FLASH     = cli('devin/deepseek-v4-flash')
 
-// ── 13 類模型鏈（見 PR 說明的完整表） ─────────────────────────────────────────
+// ── 13 類模型鏈（CLIProxy 多帳號優先，耗盡免費再進付費） ───────────────────────
 
-/** 1. 工具呼叫（行銷 Agent）：小模型多輪工具呼叫成功率低，不放 Groq/FreeLLM，也不放 Haiku */
+/** 1. 工具呼叫（行銷 Agent）：小模型多輪工具呼叫成功率低，走旗艦級 */
 const TOOLS: Attempt[] = [
-  cli('gpt-5.5'), CLI_SONNET, cli('kimi-k2.5'), cli('gemini-2.5-pro'),
+  CLI_OPUS, CLI_GPT6, CLI_SONNET, CLI_GEM4,
+  CLI_OPUS_DEVIN, CLI_GPT6_DEVIN, CLI_SONNET_DEVIN, CLI_GEM4_DEVIN,
+  CLI_KIMI3, CLI_GROK,
   orKimi, ...paid('gemini-2.5-pro'), ...paid('claude-sonnet-5-5'),
 ]
 
-/** 2. 程式碼修改（autofix）：Anthropic 官方說 Haiku 只適合簡單修改，所以不放 */
+/** 2. 程式碼修改（autofix）：旗艦級為主 */
 const CODING: Attempt[] = [
-  cli('gpt-5.5'), CLI_SONNET, cli('kimi-k2.5'), cli('gemini-2.5-pro'),
-  ...paid('deepseek-flash'), orKimi, ...paid('gemini-2.5-pro'), ...paid('claude-sonnet-5-5'),
+  CLI_OPUS, CLI_GPT6, CLI_SONNET, CLI_GEM4,
+  CLI_OPUS_DEVIN, CLI_GPT6_DEVIN, CLI_SONNET_DEVIN,
+  CLI_KIMI3, CLI_GROK,
+  ...paid('deepseek-flash'), orKimi, ...paid('claude-sonnet-5-5'),
 ]
 
-/** 3. 擷取／分類／摘要（輸出需通過 JSON 等驗證） */
+/** 3. 擷取／分類／摘要（輸出需通過 JSON 等驗證）：輕量優先 */
 const EXTRACTION: Attempt[] = [
-  cli('gemini-3-flash'), cli('gpt-5.4-mini'), CLI_HAIKU,
+  CLI_GEM_FLASH, CLI_HAIKU, CLI_GEM_LITE, CLI_GPT_MINI,
+  CLI_HAIKU_DEVIN, CLI_GEM_FLASH_DEVIN, CLI_DS_FLASH,
   groq('groq-qwen3-32b'), freeLlm('qwen3-32b'), freeLlm('glm-4.7-flash'), orFree('nemotron', 'lightning'),
   ...paid('claude-haiku-5-5'), ...paid('deepseek-flash'),
 ]
 
-/** 4. 推理（排班、財務）：Groq 改用 gpt-oss-120b（Groq 下架公告建議的替代之一）與 QwQ 32B */
+/** 4. 推理（排班、財務） */
 const REASONING: Attempt[] = [
-  cli('kimi-k2.5'), cli('gpt-5.5'), cli('grok-3-mini'),
+  CLI_OPUS, CLI_GPT6, CLI_KIMI3, CLI_GEM4,
+  CLI_OPUS_DEVIN, CLI_GPT6_DEVIN, CLI_SONNET,
+  CLI_GPT56, CLI_KIMI2, CLI_GROK, CLI_GROK2,
   groq('groq-gpt-oss-120b'), groq('groq-qwq-32b'),
   ...paid('claude-haiku-5-5'), ...paid('deepseek-flash'), orKimi, ...paid('claude-sonnet-5-5'),
 ]
 
 /** 5. 翻譯 */
 const TRANSLATE: Attempt[] = [
-  cli('gemini-3-flash'), cli('gpt-5.4-mini'), CLI_HAIKU, freeLlm('qwen3-32b'),
+  CLI_GEM_FLASH, CLI_HAIKU, CLI_GEM_LITE,
+  CLI_HAIKU_DEVIN, CLI_GEM_FLASH_DEVIN,
+  freeLlm('qwen3-32b'),
   ...paid('claude-haiku-5-5'), gemini3FlashDirect,
 ]
 
-/** 6. 圖片／文件辨識（只放支援圖片輸入的模型；Haiku 5.5 圖片支援未查證，先不放） */
+/** 6. 圖片／文件辨識（只放支援圖片輸入的模型：Gemini / Claude 5.x） */
 const VISION: Attempt[] = [
-  cli('gemini-2.5-pro'), cli('gemini-3-flash'), cli('gpt-5.4-mini'), orFree('nemotron', 'vl'),
+  CLI_GEM4, CLI_GEM_FLASH, CLI_OPUS, CLI_SONNET,
+  CLI_GEM4_DEVIN, CLI_SONNET_DEVIN,
+  orFree('nemotron', 'vl'),
   ...paid('gemini-2.5-flash'), ...paid('claude-sonnet-5-5'),
 ]
 
 /** 7. 長文內容 */
 const CONTENT: Attempt[] = [
-  cli('gemini-2.5-pro'), cli('gpt-5.5'), CLI_SONNET, cli('kimi-k2.5'),
+  CLI_OPUS, CLI_GPT6, CLI_SONNET, CLI_GEM4,
+  CLI_OPUS_DEVIN, CLI_SONNET_DEVIN, CLI_GPT6_DEVIN, CLI_GPT56_DEVIN,
+  CLI_KIMI3,
   ...paid('claude-haiku-5-5'), orKimi, ...paid('claude-sonnet-5-5'),
 ]
 
-/** 8. 一般對話（量大）：先用 Groq/FreeLLM，省下 CLIProxy 額度 */
+/** 8. 一般對話（量大）：先用 Groq/FreeLLM，再用 CLIProxy 輕量，省下旗艦額度 */
 const DAILY: Attempt[] = [
   groq('groq-qwen3-32b'), groq('groq-gpt-oss-20b'), freeLlm('qwen3-32b'), freeLlm('llama-3.3-70b'),
-  orFree('nemotron', 'lightning'), cli('gemini-3-flash'), cli('gpt-5.4-mini'),
+  orFree('nemotron', 'lightning'),
+  CLI_GEM_FLASH, CLI_HAIKU, CLI_GPT_MINI, CLI_GEM_LITE, CLI_HAIKU_DEVIN,
   ...paid('claude-haiku-5-5'), ...paid('gemini-2.5-flash'),
 ]
 
-/** 11. 只用 Claude（客服高風險、任務計畫書） */
-const PREMIUM: Attempt[] = [CLI_SONNET, ...paid('claude-sonnet-5-5')]
+/** 11. 只用 Claude（客服高風險、任務計畫書）：原生 + Devin 兩帳號 */
+const PREMIUM: Attempt[] = [
+  CLI_OPUS, CLI_SONNET, CLI_OPUS_DEVIN, CLI_SONNET_DEVIN,
+  ...paid('claude-sonnet-5-5'),
+]
 
 export const FALLBACK_CHAINS = {
   tools: TOOLS,
