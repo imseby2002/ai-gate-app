@@ -8386,6 +8386,13 @@
     "zhNamePlaceholder": "e.g. Electricity",
     "cf": {
       "errTransfer": "A transfer needs different source and destination accounts",
+      "errMultiSum": "Store amounts total {sum} must equal {amt}",
+      "errMultiPick": "Select at least 2 stores",
+      "multiRemain": "Remaining {amt}",
+      "multiEach": "{amt} each",
+      "multiCustom": "Enter amount per store",
+      "multiEqual": "Split equally",
+      "storeMulti": "Multiple stores (split)",
       "errStore": "Please select a store (choose “No specific store” for company-wide)",
       "storeAll": "No specific store (company-wide, e.g. platform payout)",
       "storePick": "— Select store —",

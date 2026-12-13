@@ -8386,6 +8386,13 @@
     "zhNamePlaceholder": "例：電費",
     "cf": {
       "errTransfer": "轉帳需指定不同的轉出與轉入帳戶",
+      "errMultiSum": "各門市金額合計 {sum} 需等於總金額 {amt}",
+      "errMultiPick": "多家門市請至少勾選 2 家",
+      "multiRemain": "尚差 {amt}",
+      "multiEach": "每家 {amt}",
+      "multiCustom": "自填每家金額",
+      "multiEqual": "平均分攤",
+      "storeMulti": "多家門市（分攤）",
       "errStore": "請選擇門市（全公司共用請選「不分門市」）",
       "storeAll": "不分門市（全公司，例如平台撥款）",
       "storePick": "— 請選擇門市 —",

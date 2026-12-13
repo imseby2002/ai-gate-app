@@ -47,6 +47,7 @@ interface Cashflow {
   to_account_id: string | null
   receipt_url: string
   store_code?: string
+  store_alloc?: { code: string; amount?: number | null }[] | null
   created_at: string
 }
 
@@ -105,6 +106,8 @@ function InputEl({ value, onChange, placeholder, type = 'text', disabled }: {
 }
 
 // ─── Cashflow Record Form Modal ───────────────────────────────────
+const MULTI = '__multi__'
+
 function CashflowFormModal({
   initial,
   accounts,
@@ -136,8 +139,15 @@ function CashflowFormModal({
   const [addedCount, setAddedCount] = useState(0)
   const isNew = !initial.id
   // 門市：新增時必選（損益表依門市歸屬）；「不分門市」＝全公司（例如平台撥款）
-  const [storeCode, setStoreCode] = useState<string | null>(isNew ? null : (initial.store_code ?? ''))
+  const [storeCode, setStoreCode] = useState<string | null>(isNew ? null : (Array.isArray(initial.store_alloc) && initial.store_alloc.length ? MULTI : (initial.store_code ?? '')))
   const [storeOpts, setStoreOpts] = useState<{ code: string; name: string; kind: string }[]>([])
+  // 多家門市：MULTI；平均分攤或自填每家金額
+  const initAlloc = Array.isArray(initial.store_alloc) ? initial.store_alloc.filter(a => a?.code) : []
+  const [multi, setMulti] = useState<string[]>(initAlloc.map(a => a.code))
+  const [multiCustom, setMultiCustom] = useState(initAlloc.some(a => Number(a.amount) > 0))
+  const [multiAmt, setMultiAmt] = useState<Record<string, number>>(Object.fromEntries(initAlloc.map(a => [a.code, Number(a.amount) || 0])))
+  const isMulti = storeCode === MULTI
+  const multiSum = multi.reduce((s, c) => s + (multiAmt[c] || 0), 0)
   useEffect(() => {
     fetch('/api/hr/pnl/stores').then(r => r.ok ? r.json() : { stores: [] }).then(j => setStoreOpts(j.stores ?? [])).catch(() => {})
   }, [])
@@ -173,6 +183,10 @@ function CashflowFormModal({
       setErr(t('cf.errStore'))
       return
     }
+    if (type !== 'transfer' && isMulti) {
+      if (multi.length < 2) { setErr(t('cf.errMultiPick')); return }
+      if (multiCustom && Math.round(multiSum) !== Math.round(amount)) { setErr(t('cf.errMultiSum', { sum: multiSum.toLocaleString(), amt: amount.toLocaleString() })); return }
+    }
     setErr('')
     const ok = await onSave({
       type, category, category_parent: categoryParent,
@@ -181,7 +195,8 @@ function CashflowFormModal({
       account_id: accountId || null,
       to_account_id: type === 'transfer' ? (toAccountId || null) : null,
       receipt_url: initial.receipt_url ?? '',
-      store_code: type === 'transfer' ? '' : (storeCode ?? '')
+      store_code: type === 'transfer' || isMulti ? '' : (storeCode ?? ''),
+      store_alloc: type !== 'transfer' && isMulti ? multi.map(code => ({ code, amount: multiCustom ? (multiAmt[code] || 0) : null })) : null
     }, isNew)
     // 新增模式：保留日期、類型、科目與帳戶，清空金額與內容，方便連續輸入
     if (ok && isNew) {
@@ -275,8 +290,36 @@ function CashflowFormModal({
                 className={`h-8 w-full rounded-md border bg-background px-2 text-xs ${storeCode === null ? 'border-amber-400' : ''}`}>
                 <option value="__none__">{t('cf.storePick')}</option>
                 <option value="">{t('cf.storeAll')}</option>
+                <option value={MULTI}>{t('cf.storeMulti')}</option>
                 {storeOpts.map(o => <option key={o.code} value={o.code}>{o.code} · {o.name}</option>)}
               </select>
+              {isMulti && (
+                <div className="mt-2 rounded-md border p-2 space-y-2">
+                  <div className="flex items-center gap-3 text-xs">
+                    <label className="flex items-center gap-1"><input type="radio" checked={!multiCustom} onChange={() => setMultiCustom(false)} />{t('cf.multiEqual')}</label>
+                    <label className="flex items-center gap-1"><input type="radio" checked={multiCustom} onChange={() => setMultiCustom(true)} />{t('cf.multiCustom')}</label>
+                    {multi.length > 0 && !multiCustom && amount > 0 && <span className="text-muted-foreground ml-auto">{t('cf.multiEach', { amt: Math.round(amount / multi.length).toLocaleString() })}</span>}
+                    {multiCustom && <span className={`ml-auto ${Math.round(multiSum) === Math.round(amount) ? 'text-emerald-600' : 'text-amber-600'}`}>{t('cf.multiRemain', { amt: Math.round(amount - multiSum).toLocaleString() })}</span>}
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1 max-h-48 overflow-auto">
+                    {storeOpts.map(o => {
+                      const on = multi.includes(o.code)
+                      return (
+                        <div key={o.code} className="flex items-center gap-1 text-xs">
+                          <label className="flex items-center gap-1 min-w-0 flex-1">
+                            <input type="checkbox" checked={on} onChange={e => setMulti(m => e.target.checked ? [...m, o.code] : m.filter(c => c !== o.code))} />
+                            <span className="truncate">{o.code}</span>
+                          </label>
+                          {multiCustom && on && (
+                            <Input type="number" value={multiAmt[o.code] || ''} onChange={e => setMultiAmt(a => ({ ...a, [o.code]: Number(e.target.value) || 0 }))}
+                              className="h-6 w-24 text-xs font-mono" placeholder="0" />
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
