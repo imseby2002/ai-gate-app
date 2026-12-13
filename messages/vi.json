@@ -410,6 +410,9 @@
   },
   "CsInbox": {
     "openLineChat": "Mở chat LINE OA",
+    "replyThis": "Trả lời",
+    "replyingTo": "Đang trả lời",
+    "cancelReply": "Hủy trả lời",
     "title": "Hộp thư thống nhất",
     "refresh": "Làm mới",
     "sendFailed": "Gửi thất bại",
@@ -9297,6 +9300,9 @@
   },
   "CsWorkspace": {
     "openLineChat": "Mở chat LINE OA",
+    "replyThis": "Trả lời",
+    "replyingTo": "Đang trả lời",
+    "cancelReply": "Hủy trả lời",
     "step": {
       "product": "Chọn tour/sản phẩm/phòng",
       "date_depart": "Ngày khởi hành",

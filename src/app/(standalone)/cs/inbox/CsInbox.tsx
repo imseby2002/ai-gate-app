@@ -74,6 +74,8 @@ interface Bubble {
   text: string
   at: string
   image?: string
+  id?: string
+  replyTo?: string
 }
 
 export function CsInbox({ initialIndustry, initialTarget }: { initialIndustry: string; initialTarget?: { platform: string; from_id: string } | null }) {
@@ -99,6 +101,8 @@ export function CsInbox({ initialIndustry, initialTarget }: { initialIndustry: s
   const [customerSummary, setCustomerSummary] = useState<string | null>(null)
   const [loadingThread, setLoadingThread] = useState(false)
   const [draft, setDraft] = useState('')
+  // 引用回覆：選定要回覆的客人訊息
+  const [replyTarget, setReplyTarget] = useState<Bubble | null>(null)
   const [sending, setSending] = useState(false)
   const imageInputRef = useRef<HTMLInputElement>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -278,6 +282,7 @@ export function CsInbox({ initialIndustry, initialTarget }: { initialIndustry: s
     syncUrl(c)
     activeKeyRef.current = convoKey(c)
     setActive(c)
+    setReplyTarget(null)
     setBubbles([])
     setErr(null)
     setCustomerSummary(null)
@@ -311,20 +316,23 @@ export function CsInbox({ initialIndustry, initialTarget }: { initialIndustry: s
     setSending(true)
     setErr(null)
     // 樂觀顯示
-    const optimistic: Bubble = { side: 'out', sender: 'agent', text, at: new Date().toISOString() }
+    const quote = replyTarget
+    const optimistic: Bubble = { side: 'out', sender: 'agent', text, at: new Date().toISOString(), ...(quote ? { replyTo: quote.text } : {}) }
     setBubbles(prev => [...prev, optimistic])
     setDraft('')
+    setReplyTarget(null)
     try {
       const res = await fetch('/api/marketing/cs-send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ platform: active.platform, to: active.from_id, text, industry }),
+        body: JSON.stringify({ platform: active.platform, to: active.from_id, text, industry, ...(quote?.id ? { replyToId: quote.id } : {}) }),
       })
       const data = await res.json()
       if (!res.ok) {
         setErr(data.error ?? t('sendFailed'))
         setBubbles(prev => prev.filter(b => b !== optimistic))
         setDraft(text)
+        setReplyTarget(quote)
       } else {
         setTakeover(true)
         loadThread(active, true)
@@ -333,6 +341,7 @@ export function CsInbox({ initialIndustry, initialTarget }: { initialIndustry: s
       setErr(t('networkError'))
       setBubbles(prev => prev.filter(b => b !== optimistic))
       setDraft(text)
+      setReplyTarget(quote)
     } finally {
       setSending(false)
     }
@@ -680,6 +689,9 @@ export function CsInbox({ initialIndustry, initialTarget }: { initialIndustry: s
                               ? 'bg-[#fdf0d5] text-gray-800 rounded-tr-sm'
                               : 'bg-[#d6e9ff] text-gray-800 rounded-tr-sm'
                         }`}>
+                          {b.replyTo && (
+                            <div className="mb-1 border-l-2 border-amber-400 pl-2 text-xs text-gray-500 line-clamp-2">{b.replyTo}</div>
+                          )}
                           {b.image ? (
                             <a href={b.image} target="_blank" rel="noreferrer">
                               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -701,6 +713,9 @@ export function CsInbox({ initialIndustry, initialTarget }: { initialIndustry: s
                           })()}
                         </div>
                         <div className={`text-[10px] text-muted-foreground mt-0.5 flex items-center gap-2 ${b.side === 'out' ? 'justify-end' : ''}`}>
+                          {b.side === 'in' && b.id && (
+                            <button type="button" onClick={() => setReplyTarget(b)} className="text-[#1a73e8]">↩ {t('replyThis')}</button>
+                          )}
                           {b.side === 'out' && !!b.text.trim() && (
                             <button type="button" title={t('addToFaq')}
                               onClick={() => {
@@ -773,6 +788,15 @@ export function CsInbox({ initialIndustry, initialTarget }: { initialIndustry: s
                         <Bot className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
                         <span>{t.rich('aiReplyingHint', { b: (chunks) => <strong>{chunks}</strong> })}</span>
                       </span>
+                    </div>
+                  )}
+                  {replyTarget && (
+                    <div className="flex items-start gap-2 text-xs bg-amber-50 dark:bg-amber-950/30 border-l-2 border-amber-400 rounded px-2 py-1.5 mb-2">
+                      <div className="flex-1 min-w-0">
+                        <div className="text-amber-700 dark:text-amber-400">{t('replyingTo')}</div>
+                        <div className="text-muted-foreground line-clamp-2 break-words">{replyTarget.text || '【圖片】'}</div>
+                      </div>
+                      <button type="button" onClick={() => setReplyTarget(null)} aria-label={t('cancelReply')} title={t('cancelReply')} className="text-muted-foreground hover:text-foreground">✕</button>
                     </div>
                   )}
                   <div className="flex items-end gap-2">

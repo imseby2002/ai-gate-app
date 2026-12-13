@@ -410,6 +410,9 @@
   },
   "CsInbox": {
     "openLineChat": "開啟 LINE 後台聊天",
+    "replyThis": "回覆",
+    "replyingTo": "回覆",
+    "cancelReply": "取消回覆",
     "title": "統一收件匣",
     "refresh": "重新整理",
     "sendFailed": "送出失敗",
@@ -9297,6 +9300,9 @@
   },
   "CsWorkspace": {
     "openLineChat": "開啟 LINE 後台聊天",
+    "replyThis": "回覆",
+    "replyingTo": "回覆",
+    "cancelReply": "取消回覆",
     "step": {
       "product": "行程/產品/房型 選擇",
       "date_depart": "出發日期",
