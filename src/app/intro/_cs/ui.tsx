@@ -24,6 +24,7 @@ export async function CsNav() {
       <div className="ml-auto flex items-center gap-4 text-[13px] text-[#9fb3bf]">
         <Link href="/intro/features" className="hover:text-white">{tr("完整功能")}</Link>
         <Link href="/intro/pricing" className="hover:text-white">{tr("方案價格")}</Link>
+        <Link href="/intro/bundle" className="hover:text-white">{tr("組合方案")}</Link>
         <Link href="/login" className="hover:text-white">{tr("登入")}</Link>
         <span className="text-white [&_.bg-popover]:text-foreground"><LanguageSwitcher currentLocale={await getLocale()} /></span>
       </div>
@@ -96,6 +97,7 @@ export async function CsFooter() {
       <span className="flex items-center gap-2"><Headphones className="h-3.5 w-3.5" />{" "}{tr("IMT 智能客服 · cs.im-tourist.com")}</span>
       <Link href="/intro/features" className="hover:text-[#3d4a52]">{tr("完整功能")}</Link>
       <Link href="/intro/pricing" className="hover:text-[#3d4a52]">{tr("方案價格")}</Link>
+      <Link href="/intro/bundle" className="hover:text-[#3d4a52]">{tr("組合方案")}</Link>
       <Link href="/privacy" className="hover:text-[#3d4a52]">{tr("隱私權政策")}</Link>
     </footer>
   )
