@@ -71,6 +71,7 @@ export const COMPARISON_GROUPS: Array<{ title: string; rows: Array<{ label: stri
     rows: [
       { label: 'iCal 同步（備援，非即時）', values: ['✓', '✓', '✓', '✓'] },
       { label: 'Email 同步（OTA 信件轉單，備援）', values: col(f => yes(f.emailSync)) },
+      { label: '讀後台連接器（抓真實訂單，含本地平台）', values: ['限 2 平台', '全部平台', '全部平台', '全部平台'], market: '通常不支援' },
       { label: '即時同步 60+ 平台（秒級防超賣）', values: ['另購', '另購', '另購', '另購'], market: '另購 add-on $15/月（涵蓋 8 間）' },
       { label: '與 IMT 智能客服串接（AI 查訂單）', values: col(f => yes(f.csIntegration)) },
     ],
