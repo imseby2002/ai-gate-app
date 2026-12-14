@@ -32,12 +32,17 @@ export type IncomingOrg = {
   phoneNormalized?: string
   address?: string
   aiCategory?: string
+  /** 無電話的聊天管道名單（Messenger psid／Zalo user id 等）去重用唯一鍵，格式 "平台:id" */
+  externalId?: string
+  /** 名單來源標記（例如 'zalo_follow'、'messenger_ad'），存進 raw 供前端篩選用 */
+  leadSource?: string
   [k: string]: unknown
 }
 
-/** 有正規化電話用電話；否則用 名稱+地址 正規化 */
+/** 有正規化電話用電話；沒電話但有聊天管道 externalId 用它；否則用 名稱+地址 正規化 */
 export function dedupKey(o: IncomingOrg): string {
   if (o.phoneNormalized && o.phoneNormalized.trim()) return 'p:' + o.phoneNormalized.trim()
+  if (o.externalId && String(o.externalId).trim()) return 'c:' + String(o.externalId).trim()
   const basis = `${(o.name ?? '').trim().toLowerCase()}|${(o.address ?? '').trim().toLowerCase()}`
   return 'n:' + createHash('sha1').update(basis).digest('hex').slice(0, 16)
 }

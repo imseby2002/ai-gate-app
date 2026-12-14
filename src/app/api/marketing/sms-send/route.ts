@@ -33,6 +33,7 @@ export async function POST(req: NextRequest) {
     groups = {},
     defaultText = '',
     zaloTemplateId,
+    zaloTemplateDataFields,
   } = body
 
   if (!defaultText?.trim() && Object.keys(groups).length === 0) {
@@ -78,6 +79,7 @@ export async function POST(req: NextRequest) {
     groupTexts,
     zaloTemplateId || zns.templateId,
     zns.accessToken,
+    zaloTemplateDataFields,
   )
 
   // 成功發送才扣點：依實際門號國別與分段數計算成本
