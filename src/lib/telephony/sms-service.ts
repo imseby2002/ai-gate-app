@@ -341,6 +341,8 @@ export async function sendBatchSms(
   groupTexts?: Record<string, string>,
   zaloTemplateId?: string,
   zaloAccessToken?: string,
+  /** ZNS 範本變數對照：範本欄位名稱 → 內容樣板（支援 {name}、{phone}），行銷用 ZNS 範本靠這個帶入動態內容 */
+  zaloTemplateDataFields?: Record<string, string>,
 ): Promise<{
   total: number
   success: number
@@ -358,12 +360,20 @@ export async function sendBatchSms(
       .replace(/\{name\}/g, item.name || '客戶')
       .replace(/\{phone\}/g, rawPhone)
 
+    const zaloTemplateData = zaloTemplateDataFields && Object.keys(zaloTemplateDataFields).length > 0
+      ? Object.fromEntries(Object.entries(zaloTemplateDataFields).map(([k, v]) => [
+          k,
+          String(v ?? '').replace(/\{name\}/g, item.name || '客戶').replace(/\{phone\}/g, rawPhone),
+        ]))
+      : undefined
+
     const res = await sendSmsMessage({
       phone: rawPhone,
       text: personalizedText,
       name: item.name,
       zaloTemplateId,
       zaloAccessToken,
+      zaloTemplateData,
     })
 
     results.push(res)
