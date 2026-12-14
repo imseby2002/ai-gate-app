@@ -24,6 +24,7 @@ export async function BkNav() {
       <div className="ml-auto flex items-center gap-4 text-[13px] text-[#b9ab9c]">
         <Link href="/intro/features" className="hover:text-white">{tr("完整功能")}</Link>
         <Link href="/intro/pricing" className="hover:text-white">{tr("方案比較")}</Link>
+        <Link href="/intro/bundle" className="hover:text-white">{tr("民宿組合")}</Link>
         <Link href="/login" className="hover:text-white">{tr("登入")}</Link>
         <span className="text-white [&_.bg-popover]:text-foreground"><LanguageSwitcher currentLocale={await getLocale()} /></span>
       </div>
@@ -96,6 +97,7 @@ export async function BkFooter() {
       <span className="flex items-center gap-2"><BedDouble className="h-3.5 w-3.5" />{" "}{tr("IMT 智能訂房系統 · booking.im-tourist.com")}</span>
       <Link href="/intro/features" className="hover:text-[#4a4038]">{tr("完整功能")}</Link>
       <Link href="/intro/pricing" className="hover:text-[#4a4038]">{tr("方案比較")}</Link>
+      <Link href="/intro/bundle" className="hover:text-[#4a4038]">{tr("民宿組合")}</Link>
       <Link href="/privacy" className="hover:text-[#4a4038]">{tr("隱私權政策")}</Link>
     </footer>
   )
