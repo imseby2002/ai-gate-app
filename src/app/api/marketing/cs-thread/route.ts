@@ -40,6 +40,10 @@ interface Bubble {
   text: string
   at: string
   image?: string
+  /** 客人訊息的 cs_messages.id：收件匣「回覆這則訊息」用 */
+  id?: string
+  /** 真人回覆引用的客人訊息內容 */
+  replyTo?: string
 }
 
 const THREAD_PAGE = 50
@@ -114,7 +118,7 @@ export async function GET(req: NextRequest) {
       .eq('user_id', ctx.ownerId)
       .eq('platform', platform)
       .eq('from_id', to)
-    let rows: { message: string | null; reply: string | null; intent: string | null; created_at: string; image_path?: string | null }[] = []
+    let rows: { id?: string; message: string | null; reply: string | null; intent: string | null; created_at: string; image_path?: string | null; reply_to_text?: string | null; platform_msg_id?: string | null; quote_token?: string | null }[] = []
     let hasOlder = false
     let hasNewer = false
     if (around) {
@@ -168,11 +172,12 @@ export async function GET(req: NextRequest) {
         bubbles.push({
           side: fromAgent ? 'out' : 'in', sender: fromAgent ? 'agent' : 'customer',
           text: signed.has(r.image_path) ? '' : '【圖片】', image: signed.get(r.image_path), at: r.created_at,
+          ...(!fromAgent && (r.platform_msg_id || r.quote_token) ? { id: r.id } : {}),
         })
         continue
       }
       if (r.message && String(r.message).trim()) {
-        bubbles.push({ side: 'in', sender: 'customer', text: r.message, at: r.created_at })
+        bubbles.push({ side: 'in', sender: 'customer', text: r.message, at: r.created_at, ...(r.platform_msg_id || r.quote_token ? { id: r.id } : {}) })
       }
       if (r.reply && String(r.reply).trim()) {
         bubbles.push({
@@ -180,6 +185,7 @@ export async function GET(req: NextRequest) {
           sender: r.intent === 'agent' ? 'agent' : 'ai',
           text: r.reply,
           at: r.created_at,
+          ...(r.reply_to_text ? { replyTo: r.reply_to_text } : {}),
         })
       }
     }

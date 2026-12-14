@@ -11,21 +11,7 @@
  */
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
-import { createHash } from 'crypto'
-
-type IncomingOrg = {
-  name: string
-  phoneNormalized?: string
-  address?: string
-  aiCategory?: string
-  [k: string]: unknown
-}
-
-function dedupKey(o: IncomingOrg): string {
-  if (o.phoneNormalized && o.phoneNormalized.trim()) return 'p:' + o.phoneNormalized.trim()
-  const basis = `${(o.name ?? '').trim().toLowerCase()}|${(o.address ?? '').trim().toLowerCase()}`
-  return 'n:' + createHash('sha1').update(basis).digest('hex').slice(0, 16)
-}
+import { upsertProspectOrgs, type IncomingOrg } from '@/lib/marketing/prospect-store'
 
 export async function GET() {
   const supabase = await createClient()
@@ -51,48 +37,7 @@ export async function POST(req: NextRequest) {
   const incoming: IncomingOrg[] = Array.isArray(body?.orgs) ? body.orgs : []
   if (incoming.length === 0) return NextResponse.json({ orgs: [], added: 0, duplicated: 0 })
 
-  // 以 dedup_key 收斂本批內部重複
-  const byKey = new Map<string, IncomingOrg>()
-  for (const o of incoming) {
-    if (!o?.name) continue
-    byKey.set(dedupKey(o), o)
-  }
-  const keys = [...byKey.keys()]
-
-  // 查既有
-  const { data: existing } = await supabase
-    .from('prospect_orgs')
-    .select('id, dedup_key, search_count')
-    .eq('user_id', user.id)
-    .in('dedup_key', keys)
-  const existingMap = new Map((existing ?? []).map((e) => [e.dedup_key, e]))
-
-  const now = new Date().toISOString()
-  let added = 0, duplicated = 0
-
-  for (const [key, o] of byKey) {
-    const prior = existingMap.get(key)
-    const row = {
-      user_id: user.id,
-      dedup_key: key,
-      name: o.name,
-      phone_normalized: o.phoneNormalized ?? null,
-      address: o.address ?? null,
-      ai_category: o.aiCategory ?? null,
-      raw: o as Record<string, unknown>,
-      last_seen_at: now,
-    }
-    if (prior) {
-      duplicated++
-      // 保留 selected/call_status，只更新出現次數與最近時間、刷新原始資料
-      await supabase.from('prospect_orgs')
-        .update({ ...row, search_count: (prior.search_count ?? 1) + 1 })
-        .eq('id', prior.id)
-    } else {
-      added++
-      await supabase.from('prospect_orgs').insert({ ...row, first_seen_at: now })
-    }
-  }
+  const { added, duplicated } = await upsertProspectOrgs(supabase, user.id, incoming)
 
   // 回傳合併後完整名單
   const { data: merged } = await supabase

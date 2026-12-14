@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createGoogleGenerativeAI } from '@ai-sdk/google'
+import { createChainModel, subscriptionFirstChain, type Attempt } from '@/lib/ai/proxy-fallback'
 import { createOpenAI } from '@ai-sdk/openai'
 import { generateText } from 'ai'
 import { createClient } from '@/lib/supabase/server'
@@ -18,36 +18,35 @@ interface ModelInstance {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   model: any
   modelId: string
-  channel: 'deepseek' | 'openrouter' | 'google' | 'openai'
+  channel: 'deepseek' | 'openrouter' | 'google' | 'openai' | 'cliproxy' | 'freellm'
+}
+
+function hasChainChannel() {
+  return !!(process.env.CLI_PROXY_API_URL || process.env.NEXT_PUBLIC_CLI_PROXY_API_URL
+    || (process.env.FREE_LLM_API_KEY && (process.env.FREE_LLM_URL || process.env.NEXT_PUBLIC_FREE_LLM_URL))
+    || process.env.DEEPSEEK_API_KEY?.trim() || process.env.OPENROUTER_API_KEY
+    || process.env.GOOGLE_AI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY || process.env.GEMINI_API_KEY)
 }
 
 function getModel(): ModelInstance | null {
-  // 優先順位 1：DeepSeek (超低成本、高質量中文/越文翻譯)
-  const deepseekKey = process.env.DEEPSEEK_API_KEY?.trim()
-  if (deepseekKey) {
-    const deepseek = createOpenAI({
-      apiKey: deepseekKey,
-      baseURL: 'https://api.deepseek.com',
+  // 先用 CLIProxy 月租額度 → FreeLLM → DeepSeek 直連 → OpenRouter DeepSeek → Gemini 2.5 Flash 直連；
+  // 實際用到哪個通道就記哪個（onUsed 會改寫 modelId／channel 供用量追蹤）
+  if (hasChainChannel()) {
+    const inst: ModelInstance = { model: null, modelId: 'deepseek-chat', channel: 'deepseek' }
+    inst.model = createChainModel([
+      ...subscriptionFirstChain('deepseek', 'deepseek-chat'),
+      { via: 'openrouter', model: 'deepseek/deepseek-chat' },
+      { via: 'direct', provider: 'google', model: 'gemini-2.5-flash' },
+    ], (a: Attempt) => {
+      if (a.via === 'cli-proxy') { inst.modelId = `cliproxy:${a.model}`; inst.channel = 'cliproxy' }
+      else if (a.via === 'free-llm') { inst.modelId = `freellm:${a.model}`; inst.channel = 'freellm' }
+      else if (a.via === 'openrouter') { inst.modelId = a.model; inst.channel = 'openrouter' }
+      else if (a.via === 'direct') { inst.modelId = a.model; inst.channel = a.provider === 'google' ? 'google' : 'deepseek' }
     })
-    return { model: deepseek.chat('deepseek-chat'), modelId: 'deepseek-chat', channel: 'deepseek' }
+    return inst
   }
 
-  // DeepSeek 備援：OpenRouter DeepSeek
-  if (process.env.OPENROUTER_API_KEY) {
-    const openrouter = createOpenAI({
-      apiKey: process.env.OPENROUTER_API_KEY,
-      baseURL: 'https://openrouter.ai/api/v1',
-    })
-    return { model: openrouter.chat('deepseek/deepseek-chat'), modelId: 'deepseek/deepseek-chat', channel: 'openrouter' }
-  }
-
-  // 優先順位 2：Google Gemini 2.5 Flash (快速、低成本備援)
-  if (process.env.GOOGLE_GENERATIVE_AI_API_KEY) {
-    const google = createGoogleGenerativeAI({ apiKey: process.env.GOOGLE_GENERATIVE_AI_API_KEY })
-    return { model: google('gemini-2.5-flash'), modelId: 'gemini-2.5-flash', channel: 'google' }
-  }
-
-  // 優先順位 3：OpenAI gpt-4o-mini
+  // 最後備援：OpenAI gpt-4o-mini
   if (process.env.OPENAI_API_KEY) {
     const openai = createOpenAI({ apiKey: process.env.OPENAI_API_KEY })
     return { model: openai('gpt-4o-mini'), modelId: 'gpt-4o-mini', channel: 'openai' }

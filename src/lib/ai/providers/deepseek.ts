@@ -1,5 +1,5 @@
-import { createOpenAI } from '@ai-sdk/openai'
 import { streamText } from 'ai'
+import { subscriptionFirstModel, type Attempt } from '../proxy-fallback'
 
 export interface ChatParams {
   modelId: string
@@ -8,12 +8,8 @@ export interface ChatParams {
   maxTokens?: number
 }
 
-export async function streamDeepSeek(params: ChatParams) {
-  const deepseek = createOpenAI({
-    apiKey: process.env.DEEPSEEK_API_KEY!,
-    baseURL: 'https://api.deepseek.com/v1',
-  })
-
+// 先用 CLIProxy 月租額度，再 FreeLLM，最後才直連 DeepSeek API Key
+export async function streamDeepSeek(params: ChatParams, onUsed?: (attempt: Attempt) => void) {
   const modelName = params.modelId === 'deepseek-reasoner'
     ? 'deepseek-reasoner'
     : 'deepseek-chat'
@@ -23,7 +19,7 @@ export async function streamDeepSeek(params: ChatParams) {
     : params.messages
 
   return streamText({
-    model: deepseek.chat(modelName),
+    model: subscriptionFirstModel('deepseek', modelName, onUsed),
     messages,
     maxOutputTokens: params.maxTokens ?? 4096,
   })

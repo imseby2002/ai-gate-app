@@ -6,7 +6,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { getMarketingEntitlements } from '@/lib/marketing/entitlements'
-import { createGoogleGenerativeAI } from '@ai-sdk/google'
+import { subscriptionFirstModel } from '@/lib/ai/proxy-fallback'
 import { generateText } from 'ai'
 import { outputLangInstruction } from '@/lib/ai/output-lang'
 import { setUsageUser, trackLlm, withUsage } from '@/lib/marketing/usage'
@@ -63,7 +63,6 @@ export const POST = withUsage('[marketing] 產品行銷設計師-analyze', async
     return NextResponse.json({ error: '請輸入產品名稱' }, { status: 400 })
   }
 
-  const google = createGoogleGenerativeAI({ apiKey: process.env.GOOGLE_AI_API_KEY! })
 
   const textCtx = `產品名稱：${productName}
 產業類別：${industry ?? '未提供'}
@@ -85,7 +84,7 @@ export const POST = withUsage('[marketing] 產品行銷設計師-analyze', async
 
   try {
     const { text, usage } = await generateText({
-      model: google('gemini-2.5-flash'),
+      model: subscriptionFirstModel('google', 'gemini-2.5-flash'),
       providerOptions: {
         google: { thinkingConfig: { thinkingBudget: 0 } },
       },

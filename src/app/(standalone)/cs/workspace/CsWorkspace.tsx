@@ -919,7 +919,7 @@ function Unit12CustomerService({
   const threadPrevScrollHeight = useRef<number | null>(null)
   const [inboxConvos, setInboxConvos] = useState<InboxConvo[]>([])
   const [activeConvo, setActiveConvo] = useState<InboxConvo | null>(null)
-  const [threadBubbles, setThreadBubbles] = useState<Array<{ side: 'in' | 'out'; sender: 'customer' | 'ai' | 'agent'; text: string; at: string; image?: string }>>([])
+  const [threadBubbles, setThreadBubbles] = useState<Array<{ side: 'in' | 'out'; sender: 'customer' | 'ai' | 'agent'; text: string; at: string; image?: string; id?: string; replyTo?: string }>>([])
   const [threadLoading, setThreadLoading] = useState(false)
   const [threadProfile, setThreadProfile] = useState<ThreadProfile | null>(null)
   const [summaryOpen, setSummaryOpen] = useState(false)
@@ -929,6 +929,8 @@ function Unit12CustomerService({
   const [inboxPlatformFilter, setInboxPlatformFilter] = useState<string>('all')
   const [inboxThreadKey, setInboxThreadKey] = useState<string | null>(null)
   const [inboxReplyText, setInboxReplyText] = useState('')
+  // 引用回覆：選定要回覆的客人訊息（換對話就清掉）
+  const [inboxReplyTarget, setInboxReplyTarget] = useState<{ id: string; text: string } | null>(null)
   const [inboxSending, setInboxSending] = useState(false)
   const [inboxSendError, setInboxSendError] = useState('')
 
@@ -1931,9 +1933,13 @@ function Unit12CustomerService({
     }
   }
 
+  const activeConvoKey = activeConvo ? `${activeConvo.platform}:${activeConvo.from_id}` : ''
+  useEffect(() => { setInboxReplyTarget(null) }, [activeConvoKey])
+
   async function sendInboxReply() {
     if (!activeConvo || !inboxReplyText.trim() || inboxSending) return
     const text = inboxReplyText.trim()
+    const quote = inboxReplyTarget
     setInboxSending(true)
     setInboxSendError('')
     const optimisticBubble = {
@@ -1941,9 +1947,11 @@ function Unit12CustomerService({
       sender: 'agent' as const,
       text,
       at: new Date().toISOString(),
+      ...(quote ? { replyTo: quote.text } : {}),
     }
     setThreadBubbles(prev => [...prev, optimisticBubble])
     setInboxReplyText('')
+    setInboxReplyTarget(null)
     try {
       const res = await fetch('/api/marketing/cs-send', {
         method: 'POST',
@@ -1954,6 +1962,7 @@ function Unit12CustomerService({
           text,
           industry: ind,
           fromName: activeConvo.name,
+          ...(quote ? { replyToId: quote.id } : {}),
         }),
       })
       const d = await res.json()
@@ -1970,11 +1979,13 @@ function Unit12CustomerService({
         setInboxSendError(d.error ?? t('unknownError'))
         setThreadBubbles(prev => prev.filter(b => b !== optimisticBubble))
         setInboxReplyText(text)
+        setInboxReplyTarget(quote)
       }
     } catch (e) {
       setInboxSendError(String(e))
       setThreadBubbles(prev => prev.filter(b => b !== optimisticBubble))
       setInboxReplyText(text)
+      setInboxReplyTarget(quote)
     } finally {
       setInboxSending(false)
     }
@@ -5457,6 +5468,9 @@ function Unit12CustomerService({
                                       </span>
                                     )}
                                   </div>
+                                  {bubble.replyTo && (
+                                    <div className="mb-1 border-l-2 border-amber-400 pl-2 text-xs text-gray-500 line-clamp-2">{bubble.replyTo}</div>
+                                  )}
                                   {bubble.image ? (
                                     <a href={bubble.image} target="_blank" rel="noreferrer">
                                       {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -5476,6 +5490,12 @@ function Unit12CustomerService({
                                       </>
                                     )
                                   })()}
+                                  {!isOut && bubble.id && (
+                                    <button type="button" onClick={() => setInboxReplyTarget({ id: bubble.id!, text: bubble.text || '【圖片】' })}
+                                      className="mt-1.5 text-[10px] text-blue-600 underline opacity-80 hover:opacity-100">
+                                      ↩ {t('replyThis')}
+                                    </button>
+                                  )}
                                   {isOut && !!bubble.text.trim() && (
                                     <button
                                       type="button"
@@ -5515,6 +5535,15 @@ function Unit12CustomerService({
                                 {t('openLineChat')}
                               </a>
                             )}
+                          </div>
+                        )}
+                        {inboxReplyTarget && (
+                          <div className="flex items-start gap-2 text-xs bg-amber-50 border-l-2 border-amber-400 rounded px-2 py-1.5 mb-2">
+                            <div className="flex-1 min-w-0">
+                              <div className="text-amber-700">{t('replyingTo')}</div>
+                              <div className="text-gray-500 line-clamp-2 break-words">{inboxReplyTarget.text}</div>
+                            </div>
+                            <button type="button" onClick={() => setInboxReplyTarget(null)} aria-label={t('cancelReply')} title={t('cancelReply')} className="text-gray-400 hover:text-gray-700">✕</button>
                           </div>
                         )}
                         <div className="flex items-end gap-2">
