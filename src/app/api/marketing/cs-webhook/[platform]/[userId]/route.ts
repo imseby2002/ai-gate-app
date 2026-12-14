@@ -25,6 +25,7 @@ import { buildSellSection, type CsCustomerRow } from '@/lib/cs/sell-section'
 import { buildCrmSection } from '@/lib/crm/cs-context'
 import { queryBnbCheckin, checkBeforeCheckin, PASSWORD_READY_MARKER, queryBookingByGuestName, queryBookingByPhone, noDataFoundSuffix, NAME_VERIFY_ASK_RE, CHECKIN_INTENT_ASK, wrapUnknownIntentResult, wrapImageDerivedResultForConfirm, looksLikeGuestName, isAffirmativeReply, detectBookingPlatform, stripPlatformMention, orderLookupAltMethods, platformReplyGuidance } from '@/lib/cs/checkin-lookup'
 import { detectMessageLanguage } from '@/lib/marketing/lang'
+import { upsertProspectOrgs } from '@/lib/marketing/prospect-store'
 import { getCsEntitlements } from '@/lib/cs/entitlements'
 import { commitCsRoomBooking, getCsBookingMode, getOfficialBookingUrl, buildReferInstruction, buildReferStandingRule, ROOM_BOOKING_TEXT_RE, type CsBookingMode } from '@/lib/cs/booking-commit'
 import { generateCsReplyL2, generateCsReplyL3, generateCsReplySearch, IMAGE_DOWNGRADE_REPLY, notifyOwnerUpgradeNudge } from '@/lib/cs/csReply'
@@ -3543,6 +3544,19 @@ export async function POST(
         if (!msg || msg.is_echo) continue          // 略過 echo（粉專自己送出的）與非訊息事件
         const customerId: string = evt.sender?.id ?? ''
         if (!customerId) continue
+
+        // 點擊「導流廣告」（Click-to-Messenger／Click-to-Instagram）開啟的對話，Meta 會在事件
+        // 或訊息上附帶 referral.source === 'ADS'；有此標記才視為廣告名單寫入潛在客戶名單，
+        // 一般自然私訊不會有這個欄位，不會被誤收。
+        const referral = (msg?.referral ?? evt?.referral) as { source?: string } | undefined
+        if (referral?.source === 'ADS') {
+          await upsertProspectOrgs(getServiceClient(), userId, [{
+            name: `${isIG ? 'Instagram' : 'Messenger'} 廣告名單 ${customerId.slice(-6)}`,
+            externalId: `${platform}:${customerId}`,
+            leadSource: isIG ? 'instagram_ad' : 'messenger_ad',
+          }]).catch(err => console.error('[cs-webhook] messenger ad referral → prospect_orgs', err))
+        }
+
         const { history, gapNote } = await loadHistory(userId, customerId)
 
         // 目前僅處理文字；純附件（圖片/貼圖）先以佔位讓 AI 得體回應
@@ -3765,6 +3779,31 @@ export async function POST(
     const oaToken = creds.zalo_oa_access_token ?? ''
     const body    = await req.json()
     const event   = body?.event_name ?? ''
+    // 客人剛加 OA 好友（例如點了 Zalo「加好友廣告」）：還沒傳訊息也要先進收件匣與潛在客戶名單。
+    // 比照 LINE follow 事件的修法；Zalo webhook 本身不會標示是否來自廣告，故所有新好友一律視為潛在客戶。
+    if (event === 'follow') {
+      const followerId: string = body?.sender?.id ?? ''
+      if (followerId) {
+        const sb = getServiceClient()
+        const now = new Date().toISOString()
+        const { data: existing } = await sb.from('cs_customers').select('id')
+          .eq('user_id', userId).eq('platform', platform).eq('from_id', followerId).eq('industry', knowledge.industry).maybeSingle()
+        if (existing) {
+          await sb.from('cs_customers').update({ last_message_at: now, updated_at: now }).eq('id', existing.id)
+        } else {
+          await sb.from('cs_customers').insert({
+            user_id: userId, platform, from_id: followerId, industry: knowledge.industry,
+            stage: 'new', message_count: 0, last_message_at: now, updated_at: now,
+          })
+        }
+        await upsertProspectOrgs(sb, userId, [{
+          name: `Zalo 好友 ${followerId.slice(-6)}`,
+          externalId: `zalo:${followerId}`,
+          leadSource: 'zalo_follow',
+        }]).catch(err => console.error('[cs-webhook] zalo follow → prospect_orgs', err))
+      }
+      return NextResponse.json({ ok: true })
+    }
     if (event === 'user_send_text') {
       const text: string     = body?.message?.text ?? ''
       const senderId: string = body?.sender?.id ?? ''
