@@ -21,14 +21,17 @@ async function missionForRun(ctx: AgentRunContext): Promise<MissionRow> {
   return mission
 }
 
-// 非 mission run 的行銷工具退回用：以使用者本人為資料歸屬
+// 行銷工具的資料歸屬帳號：目標任務的 owner → 一般任務建立時切換的公司 → 使用者本人
 async function ownerForRun(ctx: AgentRunContext): Promise<string> {
   const admin = createAdminClient()
-  const { data: run } = await admin.from('agent_runs').select('mission_id').eq('id', ctx.runId).maybeSingle()
+  const { data: run } = await admin.from('agent_runs').select('mission_id, input').eq('id', ctx.runId).maybeSingle()
   if (run?.mission_id) {
     const mission = await loadMission(admin, run.mission_id as string)
     if (mission) return mission.owner_id
   }
+  // 一般任務（未綁目標任務）：建立時記下的「當時切換的公司」資料歸屬帳號
+  const companyOwnerId = (run?.input as { companyOwnerId?: unknown } | null)?.companyOwnerId
+  if (typeof companyOwnerId === 'string' && companyOwnerId) return companyOwnerId
   return ctx.userId
 }
 

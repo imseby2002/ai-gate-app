@@ -97,7 +97,8 @@ export async function POST(req: NextRequest) {
       status: 'queued',
       trigger_type: 'manual',
       goal,
-      input: input ?? {},
+      // companyOwnerId 由伺服器依目前切換的公司寫入（覆蓋前端傳入值），工具據此讀取該公司的行銷資料與平台帳號
+      input: { ...(input ?? {}), companyOwnerId: await resolveMissionOwner(createAdminClient(), user.id) },
       next_tick_at: new Date().toISOString(),
     })
     .select()
