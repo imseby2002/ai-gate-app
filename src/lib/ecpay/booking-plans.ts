@@ -3,7 +3,7 @@
 // 年繳為短期促銷價（打 7 折），金額是初版粗估，之後想調整價格只要改這裡，不用動結帳流程。
 export const BOOKING_PLAN_PACKAGES = [
   { id: 'core_monthly',       plan: 'core',       cycle: 'monthly', usdPrice: 8,   label: 'CORE 方案（月繳）' },
-  { id: 'core_yearly',        plan: 'core',       cycle: 'yearly',  usdPrice: 67,  label: 'CORE 方案（年繳）' },
+  { id: 'core_yearly',        plan: 'core',       cycle: 'yearly',  usdPrice: 77,  label: 'CORE 方案（年繳）' },
   { id: 'pro_monthly',        plan: 'pro',        cycle: 'monthly', usdPrice: 29,  label: 'PRO 方案（月繳）' },
   { id: 'pro_yearly',         plan: 'pro',        cycle: 'yearly',  usdPrice: 244, label: 'PRO 方案（年繳）' },
   { id: 'enterprise_monthly', plan: 'enterprise', cycle: 'monthly', usdPrice: 49,  label: 'MAX 方案（月繳）' },

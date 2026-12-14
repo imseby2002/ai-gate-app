@@ -3,7 +3,7 @@
 import { useTranslations } from 'next-intl'
 import {
   MessageSquare, Sparkles, BookOpen, Database, Calculator,
-  FlaskConical, ClipboardList, Ticket, Inbox, Zap, Lock, ArrowLeft, LayoutDashboard, Info, Smartphone,
+  FlaskConical, ClipboardList, Ticket, Inbox, Zap, Lock, ArrowLeft, LayoutDashboard, Info, Smartphone, Package,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { CsPlanFeatures } from '@/lib/cs/entitlements'
@@ -63,6 +63,7 @@ export function CsSideNav({
         }),
       )}
       {row({ label: t('upgradePlan'), icon: Zap, href: '/cs/plan', isActive: active === 'plan' })}
+      {row({ label: t('bundlePlan'), icon: Package, href: '/bundle/plan', isActive: active === 'bundle' })}
       {row({ label: t('navAbout'), icon: Info, href: '/cs/about', isActive: active === 'about' })}
       {row({ label: t('downloadApp'), icon: Smartphone, href: MOBILE_APP_ANDROID_URL, isActive: false })}
     </nav>
