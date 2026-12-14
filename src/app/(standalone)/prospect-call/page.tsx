@@ -134,6 +134,13 @@ interface SmsRule {
   maxEmployees: number
 }
 
+// Zalo ZNS 範本變數對照：範本欄位名稱 → 內容樣板（支援 {name}、{phone}）
+interface ZnsField {
+  id: string
+  key: string
+  value: string
+}
+
 interface Config {
   keywords: string
   location: string
@@ -151,6 +158,8 @@ interface Config {
   emailRules: EmailRule[]
   smsTemplates: SmsTemplate[]
   smsRules: SmsRule[]
+  zaloZnsFields: ZnsField[]
+  zaloZnsFallbackText: string
   fromName: string
   fromEmail: string
 }
@@ -219,6 +228,8 @@ function makeDefaultConfig(t: Translate): Config {
     smsRules: [
       { id: 'srule-1', name: t('def.generalCustomer'), desc: t('def.generalCustomerDesc'), templateId: 'sms-1', customTag: '', minEmployees: 0, maxEmployees: 0 },
     ],
+    zaloZnsFields: [],
+    zaloZnsFallbackText: '',
     fromName: t('def.marketingTeam'),
     fromEmail: '',
   }
@@ -477,10 +488,10 @@ function RoutingRuleEditor({
 export default function ProspectCallPage() {
   const t = useTranslations('Prospect')
   const locale = useLocale()
-  const [activeTab, setActiveTab] = useState<'phone' | 'email' | 'sms' | 'schedule'>('phone')
+  const [activeTab, setActiveTab] = useState<'phone' | 'email' | 'sms' | 'zalo' | 'schedule'>('phone')
   const [config, setConfig] = useState<Config>(() => makeDefaultConfig(t))
   const [branches, setBranches] = useState<Branch[]>([])
-  const [openSections, setOpenSections] = useState({ collect: true, filter: true, distance: true, scripts: true, mapping: false, call: true, emailTemplates: true, emailRules: true, emailSettings: true, smsTemplates: true, smsRules: true, schedule: false })
+  const [openSections, setOpenSections] = useState({ collect: true, filter: true, distance: true, scripts: true, mapping: false, call: true, emailTemplates: true, emailRules: true, emailSettings: true, smsTemplates: true, smsRules: true, znsFields: true, znsFallback: true, schedule: false })
   const [schedule, setSchedule] = useState<ProspectSchedule>(DEFAULT_SCHEDULE)
   const [scheduleSaving, setScheduleSaving] = useState(false)
   const [scheduleSaved, setScheduleSaved] = useState(false)
@@ -500,6 +511,17 @@ export default function ProspectCallPage() {
   // SMS-specific state
   const [sendingSms, setSendingSms] = useState<string | null>(null)  // ruleId being sent
   const [smsResults, setSmsResults] = useState<Record<string, { ok: number; fail: number }>>({})
+  // Zalo ZNS-specific state
+  const [znsStatus, setZnsStatus] = useState<{ configured: boolean; templateId: string | null } | null>(null)
+  const [sendingZns, setSendingZns] = useState(false)
+  const [znsResult, setZnsResult] = useState<{ ok: number; fail: number } | null>(null)
+
+  useEffect(() => {
+    fetch('/api/marketing/zalo-zns-status')
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => { if (d) setZnsStatus(d) })
+      .catch(() => {})
+  }, [])
 
   // AI 腳本生成 Modal 狀態
   const [aiGenOpen, setAiGenOpen] = useState(false)
@@ -991,6 +1013,47 @@ export default function ProspectCallPage() {
     }
   }
 
+  // ── Zalo ZNS 範本變數 CRUD ──────────────────────────────────────────────────
+
+  const addZnsField = () => setC('zaloZnsFields', [...(config.zaloZnsFields ?? []), { id: `zns-${Date.now()}`, key: '', value: '' }])
+  const updateZnsField = (id: string, patch: Partial<ZnsField>) =>
+    setC('zaloZnsFields', (config.zaloZnsFields ?? []).map(f => f.id === id ? { ...f, ...patch } : f))
+  const removeZnsField = (id: string) =>
+    setC('zaloZnsFields', (config.zaloZnsFields ?? []).filter(f => f.id !== id))
+
+  // ── Batch Zalo ZNS send（僅越南門號 +84；無須對方先加 OA 好友） ──────────────
+
+  const vnOrgs = selectedOrgs.filter(o => o.phoneNormalized?.startsWith('+84'))
+
+  const batchZalo = async () => {
+    if (vnOrgs.length === 0) { setError(t('zns.noVnTitle')); return }
+    if (!config.zaloZnsFallbackText.trim()) { setError(t('zns.fallbackHint')); return }
+    setSendingZns(true)
+    try {
+      const recipients = vnOrgs.map(o => ({ phone: o.phoneNormalized!, name: o.name }))
+      const zaloTemplateDataFields = Object.fromEntries(
+        (config.zaloZnsFields ?? []).filter(f => f.key.trim()).map(f => [f.key.trim(), f.value]),
+      )
+      const res = await fetch('/api/marketing/sms-send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          recipients,
+          groups: {},
+          defaultText: config.zaloZnsFallbackText,
+          zaloTemplateDataFields,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error)
+      setZnsResult({ ok: data.success, fail: data.total - data.success })
+    } catch (e) {
+      setError(String(e))
+    } finally {
+      setSendingZns(false)
+    }
+  }
+
   // ── Org → rule assignment (first-match wins) ──────────────────────────────
 
   const assignRules = (orgList: ProspectOrg[]): Record<string, string> => {
@@ -1256,7 +1319,7 @@ export default function ProspectCallPage() {
 
         {/* Tabs */}
         <div className="flex gap-1 border-b">
-          {([['phone', `📞 ${t('tabPhone')}`], ['email', `📧 ${t('tabEmail')}`], ['sms', `💬 ${t('tabSms')}`], ['schedule', `⏱ ${t('tabSchedule')}`]] as const).map(([tab, label]) => (
+          {([['phone', `📞 ${t('tabPhone')}`], ['email', `📧 ${t('tabEmail')}`], ['sms', `💬 ${t('tabSms')}`], ['zalo', `📲 ${t('tabZalo')}`], ['schedule', `⏱ ${t('tabSchedule')}`]] as const).map(([tab, label]) => (
             <button key={tab} onClick={() => setActiveTab(tab)}
               className={`px-5 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors ${
                 activeTab === tab
@@ -2014,6 +2077,61 @@ export default function ProspectCallPage() {
 
             </>}
 
+            {activeTab === 'zalo' && <>
+
+            {/* Step 4: Zalo ZNS 範本變數 */}
+            <Section title={t('zns.title')} icon={MessageSquare}
+              open={openSections.znsFields} onToggle={() => toggleSection('znsFields')}>
+              <p className="text-xs text-gray-500">{t('zns.hint')}</p>
+
+              {znsStatus && !znsStatus.configured && (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-700 space-y-1">
+                  <p className="font-medium">{t('zns.notConfigured')}</p>
+                  <a href="/marketing-auto/platforms" className="underline font-medium">{t('zns.goSetup')}</a>
+                </div>
+              )}
+              {znsStatus?.configured && (
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-700">
+                  {t('zns.configuredTemplate', { id: znsStatus.templateId ?? '' })}
+                </div>
+              )}
+
+              <div className="space-y-2">
+                {(config.zaloZnsFields ?? []).map(f => (
+                  <div key={f.id} className="flex items-center gap-2">
+                    <input value={f.key} onChange={e => updateZnsField(f.id, { key: e.target.value })}
+                      className="w-36 h-8 px-2 rounded-lg border text-xs outline-none focus:ring-2 bg-white"
+                      placeholder={t('zns.fieldKey')} />
+                    <input value={f.value} onChange={e => updateZnsField(f.id, { value: e.target.value })}
+                      className="flex-1 h-8 px-2 rounded-lg border text-xs outline-none focus:ring-2 bg-white"
+                      placeholder={t('zns.fieldValue')} />
+                    <button type="button" onClick={() => removeZnsField(f.id)}
+                      className="p-1.5 rounded-lg hover:bg-red-50 text-gray-400 hover:text-red-500">
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+                <button type="button" onClick={addZnsField}
+                  className="flex items-center gap-1.5 w-full py-2 rounded-lg border-2 border-dashed text-xs text-gray-500 hover:bg-gray-50 justify-center">
+                  <Plus className="h-3.5 w-3.5" />{t('zns.addField')}
+                </button>
+                {(config.zaloZnsFields ?? []).length === 0 && (
+                  <p className="text-[11px] text-gray-400">{t('zns.noFields')}</p>
+                )}
+              </div>
+            </Section>
+
+            {/* Step 5: 備援簡訊文字 */}
+            <Section title={t('zns.fallbackTitle')} icon={Settings2}
+              open={openSections.znsFallback} onToggle={() => toggleSection('znsFallback')}>
+              <p className="text-xs text-gray-500">{t('zns.fallbackHint')}</p>
+              <textarea value={config.zaloZnsFallbackText} onChange={e => setC('zaloZnsFallbackText', e.target.value)}
+                rows={3} placeholder={t('zns.fallbackPlaceholder')}
+                className="w-full px-2 py-1.5 rounded-lg border text-xs outline-none focus:ring-2 resize-none bg-white" />
+            </Section>
+
+            </>}
+
           </div>
 
           {/* ── Right: Run + Results ── */}
@@ -2200,6 +2318,39 @@ export default function ProspectCallPage() {
                     </div>
                   )
                 })}
+              </div>
+            )}
+
+            {/* ── Zalo ZNS right panel ── */}
+            {activeTab === 'zalo' && selectedOrgs.length > 0 && (
+              <div className="space-y-4">
+                <h3 className="text-sm font-semibold text-gray-700">{t('zns.sendTitle')}</h3>
+
+                {vnOrgs.length === 0 && (
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-700 space-y-1">
+                    <p className="font-medium">{t('zns.noVnTitle')}</p>
+                    <p>{t('zns.noVnHint')}</p>
+                  </div>
+                )}
+
+                <div className="p-4 rounded-xl border space-y-2">
+                  <div className="flex items-center justify-between">
+                    <div className="text-[10px] text-gray-400">{t('zns.hasVnPhone', { count: vnOrgs.length })}</div>
+                    <button type="button"
+                      onClick={batchZalo}
+                      disabled={sendingZns || vnOrgs.length === 0 || !znsStatus?.configured || !config.zaloZnsFallbackText.trim()}
+                      className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium text-white disabled:opacity-50"
+                      style={{ background: 'var(--primary)' }}>
+                      {sendingZns ? <><Loader2 className="h-3 w-3 animate-spin" />{t('zns.sending')}</> : <><MessageSquare className="h-3 w-3" />{t('zns.sendN', { count: vnOrgs.length })}</>}
+                    </button>
+                  </div>
+                  {znsResult && (
+                    <div className="flex gap-3 text-xs">
+                      <span className="text-green-600">{t('res.success', { n: znsResult.ok })}</span>
+                      {znsResult.fail > 0 && <span className="text-red-500">{t('res.fail', { n: znsResult.fail })}</span>}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 
