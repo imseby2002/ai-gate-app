@@ -21,7 +21,8 @@ import {
 // 付費版（有效的客服或訂房付費訂閱）免一次性啟用費；免費版首購收 $25 且限年繳。
 export async function POST(req: NextRequest) {
   const supabase = await createClient()
-  const ctx = await getBnbContext(supabase, 'cs')
+  // 即時同步屬訂房功能，用 booking 身分解析擁有者（單獨訂房用戶也能加購）
+  const ctx = await getBnbContext(supabase, 'booking')
   if (!ctx) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   if (!ctx.canSettings) return NextResponse.json({ error: '沒有加購的權限' }, { status: 403 })
   const ownerId = ctx.ownerId
