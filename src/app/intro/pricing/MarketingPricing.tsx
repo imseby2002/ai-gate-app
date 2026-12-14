@@ -45,6 +45,16 @@ export async function MarketingPricing() {
         sub={tr("所有方案都能使用 13 項 AI 專家技能；差別在能開幾個行銷案、能自動化到多深。")}
       />
 
+      <section className="max-w-5xl mx-auto px-6 pt-10">
+        <Link href="/intro/bundle"
+          className="flex items-center justify-between gap-3 rounded-2xl border border-[#d9cffb] bg-gradient-to-r from-[#f3eefe] to-[#fdeef6] px-5 py-4 hover:border-[#6a4be0] transition-colors">
+          <span className="text-[14px] text-[#3f3a4d]">
+            <b className="text-[#17131f]">{tr("經營民宿？")}</b>{tr("客服＋訂房一次開通更省，看民宿組合方案（體驗 $0／標準 $19／旗艦 $35）。")}
+          </span>
+          <span className="shrink-0 text-[13px] font-bold text-[#6a4be0] whitespace-nowrap">{tr("看組合方案")} →</span>
+        </Link>
+      </section>
+
       <section className="max-w-5xl mx-auto px-6 py-12">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-2xl bg-white p-5 border border-[#e6e2ee] flex flex-col">
