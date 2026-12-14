@@ -71,7 +71,7 @@ const COPY: Record<Locale, Copy> = {
     cards: {
       free: ['5 房源（不可加購）', '官網固定模板', 'iCal 同步', '動態定價規則', '優惠碼', '與 CS 串接（訂單密碼連動）'],
       core: ['8 房源（+$4/房源）', '1 位協作者', '官網 AI 設計', '動態定價規則', '優惠碼', 'Email 同步（OTA信件轉單）', '與 CS 串接（訂單密碼連動）'],
-      pro: ['10 房源（+$3/房源）', '2 位協作者', '優惠碼', '即時同步 60+ 平台（秒級防超賣）', '與 CS 串接（訂單密碼連動）', '每月 1 次免費協助設定'],
+      pro: ['10 房源（+$3/房源）', '2 位協作者', '優惠碼', '即時同步 60+ 平台（另購 add-on）', '與 CS 串接（訂單密碼連動）', '每月 1 次免費協助設定'],
       enterprise: ['16 房源（+$2/房源）', '無上限協作者', '動態定價客製規則', '優惠碼', '每月 2 次免費協助設定'],
     },
     rows: [
@@ -82,7 +82,7 @@ const COPY: Record<Locale, Copy> = {
       { label: '官網 AI 設計（FREE 為固定模板）', values: ['—', '✓', '✓', '✓'] },
       { label: 'iCal 同步（備援，非即時）', values: ['✓', '✓', '✓', '✓'] },
       { label: 'Email 同步（OTA信件轉單，備援）', values: ['—', '✓', '✓', '✓'] },
-      { label: '即時同步 60+ 平台（秒級防超賣）', values: ['—', '—', '✓（全房源皆含）', '✓（全房源皆含）'] },
+      { label: '即時同步 60+ 平台（秒級防超賣）', values: ['另購', '另購', '另購', '另購'] },
       { label: '與 CS 串接（訂單密碼連動）', values: ['✓', '✓', '✓', '✓'] },
       { label: '人工協助設置（超額單價 $20）', values: ['0 次/月', '0 次/月', '1 次/月', '2 次/月'] },
     ],
@@ -123,7 +123,7 @@ const COPY: Record<Locale, Copy> = {
     cards: {
       free: ['5 properties (no add-ons)', 'Fixed website templates', 'iCal sync', 'Dynamic pricing rules', 'Promo codes', 'CS integration (order password lookup)'],
       core: ['8 properties (+$4/property)', '1 collaborator', 'AI website design', 'Dynamic pricing rules', 'Promo codes', 'Email sync (OTA order import)', 'CS integration (order password lookup)'],
-      pro: ['10 properties (+$3/property)', '2 collaborators', 'Promo codes', 'Real-time sync, 60+ channels (prevents overbooking)', 'CS integration (order password lookup)', '1 free setup assist / month'],
+      pro: ['10 properties (+$3/property)', '2 collaborators', 'Promo codes', 'Real-time sync, 60+ channels (add-on)', 'CS integration (order password lookup)', '1 free setup assist / month'],
       enterprise: ['16 properties (+$2/property)', 'Unlimited collaborators', 'Custom dynamic pricing rules', 'Promo codes', '2 free setup assists / month'],
     },
     rows: [
@@ -134,7 +134,7 @@ const COPY: Record<Locale, Copy> = {
       { label: 'AI website design (FREE: fixed templates)', values: ['—', '✓', '✓', '✓'] },
       { label: 'iCal sync (backup, not real-time)', values: ['✓', '✓', '✓', '✓'] },
       { label: 'Email sync (OTA order import, backup)', values: ['—', '✓', '✓', '✓'] },
-      { label: 'Real-time sync, 60+ channels (prevents overbooking)', values: ['—', '—', '✓ (all properties)', '✓ (all properties)'] },
+      { label: 'Real-time sync, 60+ channels (prevents overbooking)', values: ['Add-on', 'Add-on', 'Add-on', 'Add-on'] },
       { label: 'CS integration (order password lookup)', values: ['✓', '✓', '✓', '✓'] },
       { label: 'Setup assist (overage $20/session)', values: ['0/month', '0/month', '1/month', '2/month'] },
     ],
@@ -175,7 +175,7 @@ const COPY: Record<Locale, Copy> = {
     cards: {
       free: ['5 phòng (không mua thêm)', 'Mẫu website cố định', 'Đồng bộ iCal', 'Quy tắc định giá động', 'Mã khuyến mãi', 'Tích hợp CS (tra mật khẩu đơn)'],
       core: ['8 phòng (+$4/phòng)', '1 cộng tác viên', 'Thiết kế website AI', 'Quy tắc định giá động', 'Mã khuyến mãi', 'Đồng bộ Email (nhập đơn từ OTA)', 'Tích hợp CS (tra mật khẩu đơn)'],
-      pro: ['10 phòng (+$3/phòng)', '2 cộng tác viên', 'Mã khuyến mãi', 'Đồng bộ tức thời 60+ kênh (chống overbooking)', 'Tích hợp CS (tra mật khẩu đơn)', '1 lần hỗ trợ cài đặt miễn phí/tháng'],
+      pro: ['10 phòng (+$3/phòng)', '2 cộng tác viên', 'Mã khuyến mãi', 'Đồng bộ tức thời 60+ kênh (mua thêm add-on)', 'Tích hợp CS (tra mật khẩu đơn)', '1 lần hỗ trợ cài đặt miễn phí/tháng'],
       enterprise: ['16 phòng (+$2/phòng)', 'Cộng tác viên không giới hạn', 'Quy tắc định giá tùy chỉnh', 'Mã khuyến mãi', '2 lần hỗ trợ cài đặt miễn phí/tháng'],
     },
     rows: [
@@ -186,7 +186,7 @@ const COPY: Record<Locale, Copy> = {
       { label: 'Thiết kế website AI (FREE: mẫu cố định)', values: ['—', '✓', '✓', '✓'] },
       { label: 'Đồng bộ iCal (dự phòng, không tức thời)', values: ['✓', '✓', '✓', '✓'] },
       { label: 'Đồng bộ Email (nhập đơn OTA, dự phòng)', values: ['—', '✓', '✓', '✓'] },
-      { label: 'Đồng bộ tức thời 60+ kênh (chống overbooking)', values: ['—', '—', '✓ (tất cả phòng)', '✓ (tất cả phòng)'] },
+      { label: 'Đồng bộ tức thời 60+ kênh (chống overbooking)', values: ['Mua thêm', 'Mua thêm', 'Mua thêm', 'Mua thêm'] },
       { label: 'Tích hợp CS (tra mật khẩu đơn)', values: ['✓', '✓', '✓', '✓'] },
       { label: 'Hỗ trợ cài đặt (vượt hạn mức $20/lần)', values: ['0 lần/tháng', '0 lần/tháng', '1 lần/tháng', '2 lần/tháng'] },
     ],
