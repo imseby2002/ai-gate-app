@@ -77,6 +77,8 @@ export interface BookingEntitlements {
   features: BookingPlanFeatures
   extraProperties: number
   propertyLimit: number
+  /** 即時同步 add-on 是否生效（已購且未過期）。與方案層級脫鉤，全檔通用。 */
+  realtimeAddonActive: boolean
 }
 
 /**
@@ -104,14 +106,18 @@ export async function getBookingEntitlements(
     .maybeSingle()
   if (ownerProfile?.user_type === 'admin') {
     const features: BookingPlanFeatures = { ...BOOKING_PLAN_FEATURES.enterprise, propertyBaseLimit: Infinity, extraPropertyPriceUsd: 0 }
-    return { plan: 'enterprise', features, extraProperties: 0, propertyLimit: Infinity }
+    return { plan: 'enterprise', features, extraProperties: 0, propertyLimit: Infinity, realtimeAddonActive: true }
   }
 
   const { data } = await admin
     .from('booking_subscriptions')
-    .select('plan, status, extra_properties, feature_overrides, current_period_end')
+    .select('plan, status, extra_properties, feature_overrides, current_period_end, realtime_sync_active, realtime_period_end')
     .eq('user_id', ownerId)
     .maybeSingle()
+
+  // 即時同步 add-on：已開通且未過期才生效（與方案層級無關）
+  const realtimeAddonActive = !!data?.realtime_sync_active
+    && (!data.realtime_period_end || new Date(data.realtime_period_end).getTime() > Date.now())
 
   // 到期即失效：一次性付款、無自動續訂與定時降級 cron，一律在讀取時檢查
   // current_period_end，過期就視同免費方案（與 CS 模組同一套規則）。
@@ -130,5 +136,5 @@ export async function getBookingEntitlements(
   const features: BookingPlanFeatures = { ...BOOKING_PLAN_FEATURES[plan], ...overrides }
   const extraProperties = data?.extra_properties ?? 0
 
-  return { plan, features, extraProperties, propertyLimit: features.propertyBaseLimit + extraProperties }
+  return { plan, features, extraProperties, propertyLimit: features.propertyBaseLimit + extraProperties, realtimeAddonActive }
 }
