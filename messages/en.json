@@ -14069,6 +14069,10 @@
       "title": "Enterprise plan",
       "desc": "One plan enables ERP, marketing, customer service and AI tools for the whole company, priced by locations and users"
     },
+    "bundle": {
+      "title": "B&B Bundle",
+      "desc": "Buy CS + Booking together, activated at once and cheaper than separately: Free $0 / Standard $19 / Flagship $35"
+    },
     "pricingOf": "{name} plans",
     "pricingOthers": "For other systems (ERP, AI Agent, etc.), see the Enterprise plan or check inside each system after logging in.",
     "privacy": "Privacy policy",

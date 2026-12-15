@@ -14069,6 +14069,10 @@
       "title": "Gói Doanh nghiệp",
       "desc": "Một gói mở ERP, marketing, CSKH và công cụ AI cho cả công ty, tính theo số điểm kinh doanh và số người dùng"
     },
+    "bundle": {
+      "title": "Gói Homestay",
+      "desc": "Mua CSKH + Đặt phòng cùng lúc, kích hoạt đồng thời và rẻ hơn mua riêng: Trải nghiệm $0 / Tiêu chuẩn $19 / Cao cấp $35"
+    },
     "pricingOf": "Gói {name}",
     "pricingOthers": "Các hệ thống khác (ERP, AI Agent…), xem gói Doanh nghiệp hoặc đăng nhập để xem trong từng hệ thống.",
     "privacy": "Chính sách bảo mật",
