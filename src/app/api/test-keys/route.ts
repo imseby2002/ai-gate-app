@@ -150,7 +150,7 @@ async function testHeyGen(): Promise<string> {
   const key = process.env.HEYGEN_API_KEY
   if (!key) return '❌ 未設定'
   try {
-    const res = await fetch('https://api.heygen.com/v2/avatars', {
+    const res = await fetch('https://api.heygen.com/v3/avatars/looks?limit=1', {
       headers: { 'X-Api-Key': key },
     })
     if (res.ok) return '✅ 正常'
