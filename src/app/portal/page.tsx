@@ -128,6 +128,13 @@ export default async function PortalPage() {
             </span>
             <ArrowRight className="h-5 w-5 text-indigo-600 shrink-0" />
           </a>
+          <a href={sub('booking', '/intro/bundle')} className="sm:col-span-2 rounded-2xl border-2 border-violet-500 bg-white p-5 flex items-center justify-between gap-3 hover:shadow-md">
+            <span>
+              <span className="flex items-center gap-2 font-bold text-violet-700"><BedDouble className="h-4 w-4" /> {t('bundle.title')}</span>
+              <span className="block mt-1 text-sm text-slate-600">{t('bundle.desc')}</span>
+            </span>
+            <ArrowRight className="h-5 w-5 text-violet-600 shrink-0" />
+          </a>
           {pricing.map(p => (
             <a key={p.href} href={p.href} className="rounded-2xl border bg-white p-5 flex items-center justify-between gap-3 hover:border-indigo-300">
               <span className="font-semibold">{t('pricingOf', { name: p.label })}</span>
