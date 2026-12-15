@@ -12,6 +12,7 @@ import { createClient, createAdminClient } from '@/lib/supabase/server'
 import { getBnbContext } from '@/lib/bnb/context'
 import { sendToCustomer, sendImageToCustomer, HUMAN_AGENT_TAG } from '@/lib/cs/send'
 import { STAFF_ACTIVE_SUBJECT } from '@/lib/cs/handoff'
+import { recordSentRef } from '@/lib/cs/sent-refs'
 
 export async function POST(req: NextRequest) {
   const supabase = await createClient()
@@ -28,9 +29,19 @@ export async function POST(req: NextRequest) {
   const admin = await createAdminClient()
   const now = new Date().toISOString()
 
-  // 引用回覆：只能引用同一位客人的訊息
-  let quoted: { id: string; text: string; platformMsgId?: string; quoteToken?: string } | null = null
-  if (typeof replyToId === 'string' && replyToId) {
+  // 引用回覆：只能引用同一位客人對話裡的訊息。'ref:' 開頭＝我方（AI／真人）說過的話
+  let quoted: { id: string | null; text: string; platformMsgId?: string; quoteToken?: string } | null = null
+  if (typeof replyToId === 'string' && replyToId.startsWith('ref:')) {
+    const { data: r } = await admin.from('cs_sent_refs')
+      .select('text, platform_msg_id, quote_token')
+      .eq('id', replyToId.slice(4)).eq('user_id', ctx.ownerId).eq('platform', platform).eq('from_id', to)
+      .maybeSingle()
+    if (r) quoted = {
+      id: null, text: String(r.text ?? '').slice(0, 200),
+      platformMsgId: (r.platform_msg_id as string | null) ?? undefined,
+      quoteToken: (r.quote_token as string | null) ?? undefined,
+    }
+  } else if (typeof replyToId === 'string' && replyToId) {
     const { data: q } = await admin.from('cs_messages')
       .select('id, message, platform_msg_id, quote_token')
       .eq('id', replyToId).eq('user_id', ctx.ownerId).eq('platform', platform).eq('from_id', to)
@@ -98,6 +109,7 @@ export async function POST(req: NextRequest) {
       ...(quoted ? { quote: { platformMsgId: quoted.platformMsgId, quoteToken: quoted.quoteToken } } : {}),
     })
     if (!result.ok) return NextResponse.json({ error: result.error ?? '送訊失敗' }, { status: 502 })
+    await recordSentRef(ctx.ownerId, platform, to, message, result.ref)
   }
 
   // reply token 一次性，無論結果如何用完即刪

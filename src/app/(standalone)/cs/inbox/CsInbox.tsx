@@ -713,7 +713,7 @@ export function CsInbox({ initialIndustry, initialTarget }: { initialIndustry: s
                           })()}
                         </div>
                         <div className={`text-[10px] text-muted-foreground mt-0.5 flex items-center gap-2 ${b.side === 'out' ? 'justify-end' : ''}`}>
-                          {b.side === 'in' && b.id && (
+                          {b.id && (
                             <button type="button" onClick={() => setReplyTarget(b)} className="text-[#1a73e8]">↩ {t('replyThis')}</button>
                           )}
                           {b.side === 'out' && !!b.text.trim() && (

@@ -23,6 +23,7 @@ import { buildBookingSystemPrompt, BOOKING_HUMAN_CONFIRM_NOTICE, type BookingFlo
 import { sendTicketNotification, type NotifyWebhook } from '@/lib/cs/ticket-notify'
 import { buildSellSection, type CsCustomerRow } from '@/lib/cs/sell-section'
 import { buildCrmSection } from '@/lib/crm/cs-context'
+import { parseSentRef, recordSentRef, type SentRef } from '@/lib/cs/sent-refs'
 import { queryBnbCheckin, checkBeforeCheckin, PASSWORD_READY_MARKER, queryBookingByGuestName, queryBookingByPhone, noDataFoundSuffix, NAME_VERIFY_ASK_RE, CHECKIN_INTENT_ASK, wrapUnknownIntentResult, wrapImageDerivedResultForConfirm, looksLikeGuestName, isAffirmativeReply, detectBookingPlatform, stripPlatformMention, orderLookupAltMethods, platformReplyGuidance } from '@/lib/cs/checkin-lookup'
 import { detectMessageLanguage } from '@/lib/marketing/lang'
 import { upsertProspectOrgs } from '@/lib/marketing/prospect-store'
@@ -3233,7 +3234,7 @@ async function replyLine(
   token: string,
   sender?: { name?: string; iconUrl?: string },
   pushTo?: string,
-) {
+): Promise<SentRef | null> {
   const { cleanText, imageUrls } = extractImageUrls(text)
   const validIconUrl = sender?.iconUrl && /^https:\/\//i.test(sender.iconUrl.trim()) ? sender.iconUrl.trim().slice(0, 1000) : undefined
   const validSenderName = sender?.name?.trim() ? sender.name.trim().slice(0, 20) : undefined
@@ -3262,40 +3263,50 @@ async function replyLine(
       ...(senderObj ? { sender: senderObj } : {}),
     })
   }
-  if (!messages.length) return
+  if (!messages.length) return null
+  // 回應的 sentMessages[0] 是文字那則（文字排第一）；沒有文字就不記，避免引用到圖片
+  const refOf = async (res: Response | null) => cleanText && res?.ok ? parseSentRef('line', await res.json().catch(() => null)) : null
   const r = await fetch('https://api.line.me/v2/bot/message/reply', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify({ replyToken, messages }),
   }).catch(() => null)
-  if (r?.ok || !pushTo) return
+  if (r?.ok || !pushTo) return refOf(r)
   // 免費回覆失敗（AI 處理太久、reply token 過期或已被用掉）→ 改用推播補送，文字與圖片合在同一次推播（只算 1 則額度）
-  await fetch('https://api.line.me/v2/bot/message/push', {
+  const p = await fetch('https://api.line.me/v2/bot/message/push', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify({ to: pushTo, messages }),
   }).catch(() => null)
+  return refOf(p)
 }
 
-async function replyWhatsApp(to: string, text: string, phoneId: string, token: string) {
+async function replyWhatsApp(to: string, text: string, phoneId: string, token: string): Promise<SentRef | null> {
   const { cleanText, imageUrls } = extractImageUrls(text)
   const send = (body: Record<string, unknown>) => fetch(`https://graph.facebook.com/v19.0/${phoneId}/messages`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify({ messaging_product: 'whatsapp', to, ...body }),
   })
-  if (cleanText) await send({ type: 'text', text: { body: cleanText } })
+  let ref: SentRef | null = null
+  if (cleanText) {
+    const r = await send({ type: 'text', text: { body: cleanText } }).catch(() => null)
+    if (r?.ok) ref = parseSentRef('whatsapp', await r.json().catch(() => null))
+  }
   for (const url of imageUrls) await send({ type: 'image', image: { link: url } })
+  return ref
 }
 
-async function replyTelegram(chatId: string | number, text: string, botToken: string) {
+async function replyTelegram(chatId: string | number, text: string, botToken: string): Promise<SentRef | null> {
   const { cleanText, imageUrls } = extractImageUrls(text)
+  let ref: SentRef | null = null
   if (cleanText) {
-    await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+    const r = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ chat_id: chatId, text: cleanText }),
-    })
+    }).catch(() => null)
+    if (r?.ok) ref = parseSentRef('telegram', await r.json().catch(() => null))
   }
   for (const url of imageUrls) {
     await fetch(`https://api.telegram.org/bot${botToken}/sendPhoto`, {
@@ -3304,29 +3315,40 @@ async function replyTelegram(chatId: string | number, text: string, botToken: st
       body: JSON.stringify({ chat_id: chatId, photo: url }),
     })
   }
+  return ref
 }
 
 // ── FB Messenger / Instagram Direct（同一套 Meta Send API，需在 24h 客服窗口內）──
-async function replyMessenger(recipientId: string, text: string, pageToken: string) {
+async function replyMessenger(recipientId: string, text: string, pageToken: string): Promise<SentRef | null> {
   const { cleanText, imageUrls } = extractImageUrls(text)
   const send = (message: Record<string, unknown>) => fetch('https://graph.facebook.com/v19.0/me/messages', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${pageToken}` },
     body: JSON.stringify({ recipient: { id: recipientId }, messaging_type: 'RESPONSE', message }),
   })
-  if (cleanText) await send({ text: cleanText })
+  let ref: SentRef | null = null
+  if (cleanText) {
+    const r = await send({ text: cleanText }).catch(() => null)
+    if (r?.ok) ref = parseSentRef('messenger', await r.json().catch(() => null))
+  }
   for (const url of imageUrls) await send({ attachment: { type: 'image', payload: { url, is_reusable: true } } })
+  return ref
 }
 
-async function replyInstagram(recipientId: string, text: string, igToken: string) {
+async function replyInstagram(recipientId: string, text: string, igToken: string): Promise<SentRef | null> {
   const { cleanText, imageUrls } = extractImageUrls(text)
   const send = (message: Record<string, unknown>) => fetch('https://graph.facebook.com/v19.0/me/messages', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${igToken}` },
     body: JSON.stringify({ recipient: { id: recipientId }, message }),
   })
-  if (cleanText) await send({ text: cleanText })
+  let ref: SentRef | null = null
+  if (cleanText) {
+    const r = await send({ text: cleanText }).catch(() => null)
+    if (r?.ok) ref = parseSentRef('messenger', await r.json().catch(() => null))
+  }
   for (const url of imageUrls) await send({ attachment: { type: 'image', payload: { url, is_reusable: true } } })
+  return ref
 }
 
 export async function POST(
@@ -3466,10 +3488,11 @@ export async function POST(
         if (imgBuf && imgMime) saveInboundImage(userId, platform, customerId, knowledge.industry, imgBuf, imgMime, fromName, lineRef)
         const reply = await replyToCustomer(userId, platform, customerId, knowledge, history, text, gapNote, fromName, imgBuf, imgMime, clientLocale, lineRef)
         if (reply && token && replyToken) {
-          await replyLine(replyToken, reply, token, {
+          const sent = await replyLine(replyToken, reply, token, {
             name: knowledge.aiSenderName,
             iconUrl: knowledge.aiSenderIconUrl,
           }, customerId)
+          void recordSentRef(userId, platform, customerId, reply, sent)
         }
         // reply token 省額度：AI 已回覆 → token 已用完，清除；AI 靜音（真人接管）→ 暫存供收件匣免費回覆
         void persistLineReplyToken(userId, platform, customerId, reply ? '' : replyToken)
@@ -3527,7 +3550,7 @@ export async function POST(
       if (imgBuf && imgMime) saveInboundImage(userId, platform, to, knowledge.industry, imgBuf, imgMime, fromName, { id: msg.id })
 
       const reply = await replyToCustomer(userId, platform, to, knowledge, history, text, gapNote, fromName, imgBuf, imgMime, undefined, { id: msg.id })
-      if (reply && token && phoneId && to) await replyWhatsApp(to, reply, phoneId, token)
+      if (reply && token && phoneId && to) void recordSentRef(userId, platform, to, reply, await replyWhatsApp(to, reply, phoneId, token))
       await saveHistory(userId, to, withTurn(history, text || '【圖片】', reply))
     }
     return NextResponse.json({ ok: true })
@@ -3579,8 +3602,8 @@ export async function POST(
 
         const reply = await replyToCustomer(userId, platform, customerId, knowledge, history, text, gapNote, undefined, undefined, undefined, undefined, msg.mid ? { id: String(msg.mid) } : undefined)
         if (reply && token) {
-          if (isIG) await replyInstagram(customerId, reply, token)
-          else await replyMessenger(customerId, reply, token)
+          const sent = isIG ? await replyInstagram(customerId, reply, token) : await replyMessenger(customerId, reply, token)
+          void recordSentRef(userId, platform, customerId, reply, sent)
         }
         await saveHistory(userId, customerId, withTurn(history, text, reply))
       }
@@ -3765,7 +3788,7 @@ export async function POST(
         // 1. AI auto-reply to customer
         const clientLocale = message.from?.language_code || undefined
         const reply = await replyToCustomer(userId, 'telegram', customerId, knowledge, history, text, gapNote, fromName, imgBuf, imgMime, clientLocale, tgRef)
-        if (reply) await replyTelegram(chatId, reply, botToken)
+        if (reply) void recordSentRef(userId, 'telegram', customerId, reply, await replyTelegram(chatId, reply, botToken))
         await saveHistory(userId, customerId, withTurn(history, text || '【圖片】', reply))
 
         // 2. Forward to admin if configured
