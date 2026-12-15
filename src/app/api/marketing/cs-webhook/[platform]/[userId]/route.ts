@@ -2257,7 +2257,7 @@ function cleanReply(raw: string): string {
 // 上限從 10 拉到 32：門鎖/WiFi 密碼偶爾比 10 碼長（例如知識庫常見的英數混合密碼），
 // 上限太短會讓超長的捏造值完全落在偵測範圍外、悄悄放行。
 // 用捕獲群組留住標籤（密碼/房號/門鎖代碼），房號的「有憑有據」判斷比密碼更嚴格——見下方。
-const SENSITIVE_REVEAL_RE = /((?:房門|房間)?密碼|房號|門鎖代碼)[：:是為]?\s*([A-Za-z0-9#]{3,32})/g
+const SENSITIVE_REVEAL_RE = /((?:房門|房間|大門)?密碼|房號|門鎖代碼)[：:是為]?\s*([A-Za-z0-9#]{3,32})/g
 // 真實案例：客人說「已付訂金1000元，想確認餘款」，系統其實從未查詢、也查不到任何訂金／
 // 餘額資料（check-in 查詢流程只回房號密碼，不含金流明細），AI 卻直接編了一個「剩餘款項
 // 為1200元」給客人——3132-1000 根本不等於1200，純屬憑空捏造。餘款/尾款這類金額跟房號
@@ -2465,6 +2465,14 @@ async function enforceNoFabricatedReveal(
   if (FAKE_CONFIRMATION_RE.test(reply) && !externalDataSection.includes('找到')) {
     return NO_FABRICATION_FALLBACK
   }
+  // 查詢結果要求「一字不改照抄」的核對問句時，不信任 AI 自己改寫——真實案例：系統查到訂單、
+  // 要先問客人來意，AI 卻自己依昨天的對話推算成「明天入住」回給今天入住的客人。
+  if (externalDataSection.includes(CHECKIN_INTENT_ASK) && !reply.includes(CHECKIN_INTENT_ASK)) return CHECKIN_INTENT_ASK
+  const verifyAsk = externalDataSection.match(/請問訂房登記的姓名是不是「[^」\n]{1,40}」[^\n]*/)
+  if (verifyAsk && !NAME_VERIFY_ASK_RE.test(reply)) return verifyAsk[0]
+  // 沒有任何查詢結果卻寫出「房門／大門密碼：（文字）」——真實案例：AI 寫「房門密碼：依現場電子鎖設定為主」
+  const hasLookupResult = /【(入住資訊查詢結果|訂單查詢結果|外部資料表)/.test(externalDataSection)
+  if (!hasLookupResult && /(房門|大門)密碼[：:]\s*[^\sA-Za-z0-9#]/.test(reply)) return NO_FABRICATION_FALLBACK
   const idMatches = [...reply.matchAll(SENSITIVE_REVEAL_RE)]
   const balanceMatches = [...reply.matchAll(BALANCE_REVEAL_RE)]
   if (!idMatches.length && !balanceMatches.length) return reply
@@ -2489,7 +2497,12 @@ async function enforceNoFabricatedReveal(
     }
     if (backedByQuery(value)) return false
     if (label === '房號') return true
-    return !knowledgeBase.includes(value)
+    // 知識庫背書要整段相符：真實案例：知識庫 WiFi 密碼「19770803aa」，AI 截一段「1977」當大門密碼給客人。
+    // 大門密碼還要知識庫裡確實寫在「大門」旁邊（固定大門密碼的商家），不能拿 WiFi 等其他密碼頂替。
+    const esc = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const token = `${esc}(?![A-Za-z0-9])`
+    if (label === '大門密碼') return !new RegExp(`大門[^\\n]{0,12}(?<![A-Za-z0-9])${token}`).test(knowledgeBase)
+    return !new RegExp(`(?<![A-Za-z0-9])${token}`).test(knowledgeBase)
   })
   const hasUnbackedBalance = balanceMatches.some(([, , value]) => !backedByQuery(value.replace(/,/g, '')))
   if (hasUnbackedBalance) {
@@ -2679,7 +2692,7 @@ async function getAIReply(
       // 客人來意：上一輪 AI 已在要求身份資料，或客人最近幾則訊息有提到入住／密碼，就算已知
       // 是來取密碼的——比對成功可以直接給；來意不明（一開口就丟姓名或單號）時，查到資料
       // 也要先跟客人確認（姓名＋入住日期，或是否要查入住密碼），客人肯定後才給。
-      const CHECKIN_INTENT_RE = /入住|密碼|房號|開門|check\s*in|鑰匙|門鎖|進房|到(了|門口|現場)|password/i
+      const CHECKIN_INTENT_RE = /入住|密碼|房號|開門|check\s*in|鑰匙|門鎖|進房|到(了|門口|現場|樓下)|樓下|抵達|(要|來|過去)住|password/i
       const recentUserMsgs = [...history.filter(m => m.role === 'user').slice(-3).map(m => m.content), message]
       const intentKnown = /大名|姓名|訂單編號|訂單號碼|電話號碼|手機號碼/.test(lastAssistantMsg)
         || recentUserMsgs.some(t => CHECKIN_INTENT_RE.test(t))
@@ -2812,7 +2825,7 @@ async function getAIReply(
       // 客人之前已提供過訂單號碼或手機（儲存於 customerFacts），若本輪對話提出入住或詢問密碼需求（例如「我到了」「我要辦理入住」「請問密碼」），
       // 自動引用已知身分查詢入住資訊；若已到入住日 15:00 後自動給密碼，若未到入住日/時間則自動提醒，免去客人重複打同一組號碼的困擾。
       if (!orderLookupDone && !passwordFromDatasource && customerFacts) {
-        const hasCheckinIntent = intentConfirmed || /入住|密碼|房號|開門|check\s*in|鑰匙|門鎖|進房|辦理入住|到(了|門口|現場)|行李|寄放|提早|提前到|先進去|休息/i.test(message)
+        const hasCheckinIntent = intentConfirmed || /入住|密碼|房號|開門|check\s*in|鑰匙|門鎖|進房|辦理入住|到(了|門口|現場|樓下)|樓下|抵達|(要|來|過去)住|行李|寄放|提早|提前到|先進去|休息/i.test(message)
         if (hasCheckinIntent) {
           // 依序用記住的訂單號碼、手機、核對過的姓名重查，前一種查無就換下一種。
           // 真實案例：客人早上用姓名核對身分拿到大門密碼，記住的手機查不到訂單，下午要房門密碼時
