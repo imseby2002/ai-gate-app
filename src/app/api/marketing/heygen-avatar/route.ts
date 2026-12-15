@@ -1,9 +1,10 @@
-﻿/**
+/**
  * GET  /api/marketing/heygen-avatar          → 列出可用 avatars & voices
  * POST /api/marketing/heygen-avatar          → 提交影片生成任務
  * GET  /api/marketing/heygen-avatar?videoId= → 查詢任務狀態
  *
- * HeyGen API v2: https://docs.heygen.com/reference/video-generation
+ * HeyGen API v3（v1/v2 已於 2026-10-31 停止支援）:
+ *   https://developers.heygen.com/endpoint-version-comparison
  *
  * Env: HEYGEN_API_KEY
  */
@@ -21,6 +22,28 @@ function heygenHeaders() {
   return { 'X-Api-Key': key, 'Content-Type': 'application/json' }
 }
 
+type Page = { data?: Record<string, unknown>[]; has_more?: boolean; next_token?: string | null }
+
+// v3 列表為 cursor 分頁，最多抓 maxPages 頁
+async function fetchPages(path: string, params: Record<string, string>, headers: Record<string, string>, maxPages = 10) {
+  const out: Record<string, unknown>[] = []
+  let token: string | null = null
+  for (let i = 0; i < maxPages; i++) {
+    const qs = new URLSearchParams(params)
+    if (token) qs.set('token', token)
+    const res = await fetch(`${HEYGEN_BASE}${path}?${qs}`, { headers })
+    if (!res.ok) return { ok: false as const, status: res.status, items: out }
+    const page = (await res.json()) as Page
+    out.push(...(page.data ?? []))
+    if (!page.has_more || !page.next_token) break
+    token = page.next_token
+  }
+  return { ok: true as const, status: 200, items: out }
+}
+
+const VOICE_LANGS = ['zh', 'en', 'vi', 'ja', 'ko']
+const VOICE_LANG_NAMES = /chinese|mandarin|cantonese|english|vietnamese|japanese|korean/i
+
 // ── GET: list avatars / voices OR poll video status ─────────────────────────
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url)
@@ -36,15 +59,19 @@ export async function GET(req: NextRequest) {
 
     // ── Poll video status ─────────────────────────────────────────────────────
     if (videoId) {
-      const res = await fetch(`${HEYGEN_BASE}/v1/video_status.get?video_id=${videoId}`, { headers })
+      const res = await fetch(`${HEYGEN_BASE}/v3/videos/${encodeURIComponent(videoId)}`, { headers })
       if (!res.ok) {
         const err = await res.json().catch(() => ({}))
         return NextResponse.json({ error: err?.message ?? `HeyGen 查詢失敗 (${res.status})` }, { status: res.status })
       }
       const data = await res.json()
       const video = data?.data ?? data
-      const status: string = video?.status ?? 'processing'
+      const raw: string = video?.status ?? 'processing'
+      const status = raw === 'pending' ? 'processing' : raw
       const videoUrl: string = video?.video_url ?? ''
+      if (status === 'failed') {
+        return NextResponse.json({ status, videoUrl: '', error: video?.failure_message ?? video?.failure_code ?? 'HeyGen 生成失敗' })
+      }
 
       // If completed, download and store in Supabase
       if (status === 'completed' && videoUrl) {
@@ -80,33 +107,48 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ status, videoUrl })
     }
 
-    // ── List avatars ──────────────────────────────────────────────────────────
+    // ── List avatars（v3 looks：id 即 POST /v3/videos 的 avatar_id）────────────
     if (type === 'avatars') {
-      const res = await fetch(`${HEYGEN_BASE}/v2/avatars`, { headers })
-      if (!res.ok) return NextResponse.json({ error: `HeyGen avatars 失敗 (${res.status})` }, { status: res.status })
-      const data = await res.json()
-      const avatars = (data?.data?.avatars ?? []).map((a: Record<string, unknown>) => ({
-        id: a.avatar_id,
-        name: a.avatar_name,
-        preview: a.preview_image_url ?? a.thumbnail_image_url ?? '',
-        gender: a.gender ?? '',
-      }))
+      const [mine, pub] = await Promise.all([
+        fetchPages('/v3/avatars/looks', { ownership: 'private', limit: '50' }, headers),
+        fetchPages('/v3/avatars/looks', { ownership: 'public', limit: '50' }, headers),
+      ])
+      if (!mine.ok && !pub.ok) return NextResponse.json({ error: `HeyGen avatars 失敗 (${pub.status})` }, { status: pub.status })
+      const seen = new Set<string>()
+      const avatars = [...mine.items, ...pub.items]
+        .filter(a => !a.status || a.status === 'completed')
+        .filter(a => { const id = String(a.id ?? ''); if (!id || seen.has(id)) return false; seen.add(id); return true })
+        .map(a => ({
+          id: a.id,
+          name: a.name ?? a.id,
+          preview: a.preview_image_url ?? '',
+          gender: a.gender ?? '',
+        }))
       return NextResponse.json({ avatars })
     }
 
-    // ── List voices ───────────────────────────────────────────────────────────
+    // ── List voices（v3 /models/audio/voices）────────────────────────────────
     if (type === 'voices') {
-      const res = await fetch(`${HEYGEN_BASE}/v2/voices`, { headers })
-      if (!res.ok) return NextResponse.json({ error: `HeyGen voices 失敗 (${res.status})` }, { status: res.status })
-      const data = await res.json()
-      const voices = (data?.data?.voices ?? [])
-        .filter((v: Record<string, unknown>) => ['zh', 'en', 'vi', 'ja', 'ko'].includes((v.language as string)?.slice(0, 2)))
-        .map((v: Record<string, unknown>) => ({
+      const [mine, pub] = await Promise.all([
+        fetchPages('/v3/models/audio/voices', { type: 'private', limit: '100' }, headers),
+        fetchPages('/v3/models/audio/voices', { type: 'public', limit: '100' }, headers),
+      ])
+      if (!mine.ok && !pub.ok) return NextResponse.json({ error: `HeyGen voices 失敗 (${pub.status})` }, { status: pub.status })
+      const all = [...mine.items, ...pub.items].filter(v => !v.status || v.status === 'ACTIVE')
+      const langOk = (v: Record<string, unknown>) => {
+        const loc = String(v.locale ?? v.language ?? '').toLowerCase()
+        return VOICE_LANGS.includes(loc.slice(0, 2)) || VOICE_LANG_NAMES.test(String(v.language ?? ''))
+      }
+      const filtered = all.filter(langOk)
+      const seen = new Set<string>()
+      const voices = (filtered.length ? filtered : all)
+        .filter(v => { const id = String(v.voice_id ?? ''); if (!id || seen.has(id)) return false; seen.add(id); return true })
+        .map(v => ({
           id: v.voice_id,
-          name: v.display_name ?? v.name,
-          language: v.language,
-          gender: v.gender,
-          preview: v.preview_audio ?? '',
+          name: v.name ?? v.voice_id,
+          language: v.language ?? v.locale ?? '',
+          gender: v.gender ?? '',
+          preview: v.preview_audio_url ?? '',
         }))
       return NextResponse.json({ voices })
     }
@@ -129,7 +171,6 @@ export async function POST(req: NextRequest) {
     voiceId,
     script,
     ratio = '16:9',     // '16:9' | '9:16' | '1:1'
-    background = '#FFFFFF',
   } = body
 
   if (!avatarId) return NextResponse.json({ error: '請選擇主播 Avatar' }, { status: 400 })
@@ -146,38 +187,20 @@ export async function POST(req: NextRequest) {
   const insufficient = await precheckUsage(user.id, costUsd)
   if (insufficient) return NextResponse.json(insufficient, { status: 402 })
 
-  const dimensionMap: Record<string, { width: number; height: number }> = {
-    '16:9': { width: 1280, height: 720 },
-    '9:16': { width: 720,  height: 1280 },
-    '1:1':  { width: 720,  height: 720 },
-  }
-  const dimension = dimensionMap[ratio] ?? dimensionMap['16:9']
+  const aspectRatio = ['16:9', '9:16', '1:1', '4:5', '5:4'].includes(ratio) ? ratio : '16:9'
 
   try {
     const headers = heygenHeaders()
 
     const payload = {
-      video_inputs: [{
-        character: {
-          type: 'avatar',
-          avatar_id: avatarId,
-          avatar_style: 'normal',
-        },
-        voice: {
-          type: 'text',
-          voice_id: voiceId,
-          input_text: script,
-        },
-        background: {
-          type: 'color',
-          value: background,
-        },
-      }],
-      dimension,
-      test: false,
+      type: 'avatar',
+      avatar_id: avatarId,
+      voice_id: voiceId,
+      script,
+      aspect_ratio: aspectRatio,
     }
 
-    const res = await fetch(`${HEYGEN_BASE}/v2/video/generate`, {
+    const res = await fetch(`${HEYGEN_BASE}/v3/videos`, {
       method: 'POST',
       headers,
       body: JSON.stringify(payload),
@@ -186,7 +209,7 @@ export async function POST(req: NextRequest) {
     if (!res.ok) {
       const err = await res.json().catch(() => ({}))
       return NextResponse.json(
-        { error: err?.message ?? err?.error ?? `HeyGen 提交失敗 (${res.status})` },
+        { error: err?.error?.message || err?.message || (typeof err?.error === 'string' ? err.error : '') || `HeyGen 提交失敗 (${res.status})` },
         { status: res.status },
       )
     }
