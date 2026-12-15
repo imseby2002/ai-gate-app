@@ -5490,7 +5490,7 @@ function Unit12CustomerService({
                                       </>
                                     )
                                   })()}
-                                  {!isOut && bubble.id && (
+                                  {bubble.id && (
                                     <button type="button" onClick={() => setInboxReplyTarget({ id: bubble.id!, text: bubble.text || '【圖片】' })}
                                       className="mt-1.5 text-[10px] text-blue-600 underline opacity-80 hover:opacity-100">
                                       ↩ {t('replyThis')}

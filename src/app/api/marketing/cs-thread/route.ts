@@ -40,7 +40,7 @@ interface Bubble {
   text: string
   at: string
   image?: string
-  /** 客人訊息的 cs_messages.id：收件匣「回覆這則訊息」用 */
+  /** 可被引用的訊息：客人訊息為 cs_messages.id，我方訊息為 'ref:' + cs_sent_refs.id */
   id?: string
   /** 真人回覆引用的客人訊息內容 */
   replyTo?: string
@@ -165,6 +165,25 @@ export async function GET(req: NextRequest) {
       }
     }
 
+    // 我方送出訊息的平台 id（cs_sent_refs）：依「同一段文字、時間相近」對到對話氣泡，有對到的才能被引用
+    const refByText = new Map<string, { id: string; at: number }[]>()
+    if (rows.length) {
+      const from = new Date(new Date(rows[0].created_at).getTime() - 10 * 60_000).toISOString()
+      const until = new Date(new Date(rows[rows.length - 1].created_at).getTime() + 10 * 60_000).toISOString()
+      const { data: refs } = await createAdminClient().from('cs_sent_refs').select('id, text, created_at')
+        .eq('user_id', ctx.ownerId).eq('platform', platform).eq('from_id', to)
+        .gte('created_at', from).lte('created_at', until)
+      for (const r of refs ?? []) {
+        const k = String(r.text)
+        refByText.set(k, [...(refByText.get(k) ?? []), { id: r.id as string, at: new Date(r.created_at as string).getTime() }])
+      }
+    }
+    const outRefId = (text: string, at: string) => {
+      const t = new Date(at).getTime()
+      const hit = (refByText.get(text) ?? []).find(r => Math.abs(r.at - t) < 10 * 60_000)
+      return hit ? `ref:${hit.id}` : undefined
+    }
+
     const bubbles: Bubble[] = []
     for (const r of rows ?? []) {
       if (r.image_path) {
@@ -186,6 +205,7 @@ export async function GET(req: NextRequest) {
           text: r.reply,
           at: r.created_at,
           ...(r.reply_to_text ? { replyTo: r.reply_to_text } : {}),
+          ...(outRefId(r.reply, r.created_at) ? { id: outRefId(r.reply, r.created_at) } : {}),
         })
       }
     }

@@ -9,6 +9,7 @@
 import { loadChannelCredentials } from '@/lib/channels/resolve'
 import type { ChannelModuleId } from '@/lib/channels/platforms'
 import { LINE_QUOTA_ERROR } from '@/lib/cs/line-quota'
+import { parseSentRef, type SentRef } from '@/lib/cs/sent-refs'
 
 // 收件匣真人回覆寫進 AI 對話紀錄時加的標記：AI 依此知道這句是員工說的，內容優先於知識庫
 export const HUMAN_AGENT_TAG = '【真人客服】'
@@ -16,6 +17,8 @@ export const HUMAN_AGENT_TAG = '【真人客服】'
 export interface SendResult {
   ok: boolean
   error?: string
+  /** 這則訊息在原平台的 id／LINE quoteToken（之後可被引用） */
+  ref?: SentRef | null
 }
 
 /**
@@ -72,7 +75,7 @@ export async function sendToCustomer(
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
           body: JSON.stringify({ replyToken: opts.lineReplyToken, messages: [lineMsg] }),
         })
-        if (r.ok) return { ok: true, channel: 'reply' }
+        if (r.ok) return { ok: true, channel: 'reply', ref: parseSentRef('line', await r.json().catch(() => null)) }
         // 非 ok（token 失效）→ 落入下方 Push
       }
 
@@ -87,7 +90,7 @@ export async function sendToCustomer(
         if (res.status === 429 && /monthly limit/i.test(body.message ?? '')) return { ok: false, error: LINE_QUOTA_ERROR }
         return { ok: false, error: `LINE 推播失敗（${res.status}${body.message ? `：${body.message}` : ''}）` }
       }
-      return { ok: true, channel: 'push' }
+      return { ok: true, channel: 'push', ref: parseSentRef('line', await res.json().catch(() => null)) }
     }
 
     // ── WhatsApp Cloud / Business（24 小時客服窗口內可主動送） ─────────────
@@ -109,7 +112,7 @@ export async function sendToCustomer(
         const msg = j?.error?.message
         return { ok: false, error: msg ? `WhatsApp：${msg}` : `WhatsApp 送訊失敗（${res.status}）` }
       }
-      return { ok: true }
+      return { ok: true, ref: parseSentRef(platform, await res.json().catch(() => null)) }
     }
 
     // ── FB Messenger / Instagram Direct（Meta Send API，須在 24 小時客服窗口內） ──
@@ -135,7 +138,7 @@ export async function sendToCustomer(
         const msg = j?.error?.message
         return { ok: false, error: msg ? `${label}：${msg}` : `${label} 送訊失敗（${res.status}）` }
       }
-      return { ok: true }
+      return { ok: true, ref: parseSentRef(platform, await res.json().catch(() => null)) }
     }
 
     // ── Telegram ──────────────────────────────────────────────────────────
@@ -151,7 +154,7 @@ export async function sendToCustomer(
         }),
       })
       if (!res.ok) return { ok: false, error: `Telegram 送訊失敗（${res.status}）` }
-      return { ok: true }
+      return { ok: true, ref: parseSentRef(platform, await res.json().catch(() => null)) }
     }
 
     // ── Zalo OA ─────────────────────────────────────────────────────────────
