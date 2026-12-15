@@ -13894,6 +13894,8 @@
       "plan_video_content": "Planned video content",
       "create_content_set": "Created a content set",
       "generate_marketing_image": "Generated a marketing image",
+      "generate_marketing_video": "Generated a marketing video",
+      "check_marketing_video": "Checked video progress",
       "schedule_content": "Scheduled content",
       "publish_to_social": "Published to social media",
       "meta_ads_insights": "Checked ad performance",
