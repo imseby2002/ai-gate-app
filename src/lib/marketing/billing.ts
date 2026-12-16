@@ -12,6 +12,7 @@ import { getCompanyBillingContext } from '@/lib/company/billing-context'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getMarketingEntitlements, type MarketingPlan } from './entitlements'
 import { ENTERPRISE_TIER_DEFS } from '@/lib/company/enterprise-plans'
+import { heygenUsdPerMin, type HeyGenEngine } from '@/lib/marketing/heygen-engines'
 
 export { getBalance }
 
@@ -139,8 +140,7 @@ export function ttsCost(text: string, modelId = 'eleven_multilingual_v2'): numbe
   return ([...text].length / 1000) * rate
 }
 
-// HeyGen API 虛擬主播（Avatar III，720p／1080p）：$1／分鐘，依影片秒數計
-export const HEYGEN_AVATAR_COST_PER_SEC = 1 / 60
+// HeyGen API 虛擬主播：依所選模型（engine）每分鐘單價 × 影片秒數，見 lib/marketing/heygen-engines.ts
 
 /** 依腳本估算朗讀秒數：中日韓字約每秒 4 字、其他語言約每秒 2.5 個字詞 */
 export function estimateSpeechSeconds(text: string): number {
@@ -149,8 +149,8 @@ export function estimateSpeechSeconds(text: string): number {
   return Math.max(1, Math.ceil(cjk / 4 + words / 2.5))
 }
 
-export function heygenVideoCost(script: string): number {
-  return estimateSpeechSeconds(script) * HEYGEN_AVATAR_COST_PER_SEC
+export function heygenVideoCost(script: string, engine: HeyGenEngine = 'avatar_iv', avatarType?: string): number {
+  return estimateSpeechSeconds(script) * heygenUsdPerMin(engine, avatarType) / 60
 }
 
 // ── 電話／簡訊／Email 供應商成本（USD），扣點＝成本 × 方案倍率 ────────────────
