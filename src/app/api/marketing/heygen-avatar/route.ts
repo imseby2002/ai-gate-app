@@ -12,6 +12,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { chargeUsage, estimateSpeechSeconds, heygenVideoCost, precheckUsage } from '@/lib/marketing/billing'
 import { getMarketingEntitlements } from '@/lib/marketing/entitlements'
+import { enginesForAvatar, isHeyGenEngine, type HeyGenEngine } from '@/lib/marketing/heygen-engines'
 
 const HEYGEN_BASE = 'https://api.heygen.com'
 
@@ -123,6 +124,8 @@ export async function GET(req: NextRequest) {
           name: a.name ?? a.id,
           preview: a.preview_image_url ?? '',
           gender: a.gender ?? '',
+          avatarType: a.avatar_type ?? '',
+          engines: enginesForAvatar(a.supported_api_engines as string[] | undefined),
         }))
       return NextResponse.json({ avatars })
     }
@@ -171,7 +174,10 @@ export async function POST(req: NextRequest) {
     voiceId,
     script,
     ratio = '16:9',     // '16:9' | '9:16' | '1:1'
+    engine: engineIn,
   } = body
+  // 模型（engine）：沒帶或不認得時用 Avatar IV（HeyGen 預設）
+  const engine: HeyGenEngine = isHeyGenEngine(engineIn) ? engineIn : 'avatar_iv'
 
   if (!avatarId) return NextResponse.json({ error: '請選擇主播 Avatar' }, { status: 400 })
   if (!voiceId)  return NextResponse.json({ error: '請選擇聲音' }, { status: 400 })
@@ -182,8 +188,23 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: '目前方案未開放主播行銷，請升級至 MAX 方案', plan }, { status: 403 })
   }
 
-  // 依腳本估算影片秒數 × HeyGen 每秒成本 × 方案倍率扣點
-  const costUsd = heygenVideoCost(script)
+  // 查主播類型與可用模型，避免送出不支援的模型
+  let avatarType = ''
+  try {
+    const look = await fetch(`${HEYGEN_BASE}/v3/avatars/looks/${encodeURIComponent(avatarId)}`, { headers: heygenHeaders() })
+    if (look.ok) {
+      const j = await look.json()
+      const item = (j?.data ?? j) as Record<string, unknown>
+      avatarType = String(item?.avatar_type ?? '')
+      const supported = enginesForAvatar(item?.supported_api_engines as string[] | undefined)
+      if (!supported.includes(engine)) {
+        return NextResponse.json({ error: `這位主播不支援 ${engine}，可用：${supported.join('、')}` }, { status: 400 })
+      }
+    }
+  } catch { /* 查不到就照使用者選的送出 */ }
+
+  // 依腳本估算影片秒數 × 所選模型每秒成本 × 方案倍率扣點
+  const costUsd = heygenVideoCost(script, engine, avatarType)
   const insufficient = await precheckUsage(user.id, costUsd)
   if (insufficient) return NextResponse.json(insufficient, { status: 402 })
 
@@ -198,6 +219,9 @@ export async function POST(req: NextRequest) {
       voice_id: voiceId,
       script,
       aspect_ratio: aspectRatio,
+      engine: { type: engine },
+      // Avatar 6 只支援 1080p／2K
+      ...(engine.startsWith('heygen-avatar-6') ? { resolution: '1080p' } : {}),
     }
 
     const res = await fetch(`${HEYGEN_BASE}/v3/videos`, {
@@ -218,7 +242,7 @@ export async function POST(req: NextRequest) {
     const videoId: string = data?.data?.video_id ?? data?.video_id ?? ''
     if (!videoId) return NextResponse.json({ error: 'HeyGen 未回傳 video_id' }, { status: 500 })
 
-    const cost = await chargeUsage(user.id, costUsd, `[marketing] 主播行銷影片 HeyGen 約 ${estimateSpeechSeconds(script)} 秒`)
+    const cost = await chargeUsage(user.id, costUsd, `[marketing] 主播行銷影片 HeyGen ${engine} 約 ${estimateSpeechSeconds(script)} 秒`)
     return NextResponse.json({ videoId, status: 'processing', cost })
   } catch (e) {
     return NextResponse.json({ error: String(e) }, { status: 500 })
