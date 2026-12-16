@@ -3702,7 +3702,7 @@
         "anchor_script": "🎙️ 主播口播腳本"
       },
       "anchorTitle": "主播口播腳本設定",
-      "anchorSubtitle": "（此腳本將直接用於 Unit 11 主播影片生成）",
+      "anchorSubtitle": "（此腳本將直接用於「9. 主播行銷」的主播影片生成）",
       "videoDuration": "影片時長",
       "durationOpt": "{s} 秒（約 {chars} 字）",
       "anchorStyle": "口播風格",
@@ -3713,7 +3713,7 @@
         "輕鬆幽默": "輕鬆幽默",
         "商務正式": "商務正式"
       },
-      "anchorNote": "生成後 Unit 11 主播行銷會自動使用此腳本，無需重新輸入。",
+      "anchorNote": "生成後「9. 主播行銷」會自動使用此腳本，無需重新輸入。",
       "userRules": "使用者特別規定",
       "userRulesHint": "（選填，可指定風格、禁用字詞、必帶訊息等）",
       "userRulesPlaceholder": "例如：禁止使用『最好』『最強』等誇大字眼；必須提及限時優惠；文案要帶有緊迫感…",
@@ -3799,7 +3799,7 @@
       "manualPrompt": "手動輸入 Prompt",
       "manualPlaceholder": "輸入英文 Prompt，例如：Professional marketing photo of luxury skincare products on white marble...",
       "generatingShort": "生成中…",
-      "successHint": "已生成 {n} 張圖片，儲存於 Supabase Storage，可於單元9上傳至各平台。"
+      "successHint": "已生成 {n} 張圖片，儲存於 Supabase Storage，可於「8. 上傳平台」上傳至各平台。"
     },
     "u7": {
       "errTypes": "請至少選一種影片類型",
@@ -3870,7 +3870,7 @@
         "veo3": "VEO3 生成中…",
         "sora": "SORA 生成中…"
       },
-      "promptEmpty": "影片 Prompt 不可為空，請先完成單元 7 腳本或手動輸入描述",
+      "promptEmpty": "影片 Prompt 不可為空，請先完成「6. 影片腳本」或手動輸入描述",
       "selectDuration": "選擇影片時長",
       "durHint": {
         "5": "超短 · 快速",
@@ -3904,7 +3904,7 @@
       "noUnit7": "<b>尚未執行步驟6「影片腳本」</b>，可在下方直接輸入 Prompt 生成影片。",
       "manualPlaceholder": "描述影片畫面，例如：A woman holds a skincare product and smiles, close-up shot, warm lighting, smooth camera movement…",
       "notice": "<b>注意：</b>影片生成通常需要 <b>1-3 分鐘</b>，提交後頁面會自動每 6 秒輪詢狀態，請勿離開此頁面。生成完成後影片將自動顯示。",
-      "successHint": "已生成 {n} 支影片，可於單元9上傳至各平台。"
+      "successHint": "已生成 {n} 支影片，可於「8. 上傳平台」上傳至各平台。"
     },
     "u9": {
       "errPlatform": "請至少選一個平台",
@@ -3963,9 +3963,9 @@
       "systemManaged": "寄件人由系統統一設定，無需填寫。所有行銷信件會透過系統已驗證的網域寄出。",
       "step1Title": "Step 1 — Email 模板（腳本）",
       "step1Hint": "定義不同的 Email 內容模板，稍後在發送規則中選用",
-      "applyUnit4All": "套用 Unit 4 至所有模板",
+      "applyUnit4All": "套用「3. 文案產出」至所有模板",
       "templateNamePlaceholder": "模板名稱（例如：博主版腳本）",
-      "applyUnit4": "套用 Unit 4",
+      "applyUnit4": "套用「3. 文案產出」",
       "emailSubject": "Email 主旨",
       "emailSubjectPlaceholder": "Email 主旨…",
       "emailBody": "Email 內文",
@@ -4031,7 +4031,7 @@
       },
       "errAvatar": "請選擇主播 Avatar",
       "errVoice": "請選擇聲音",
-      "errScript": "請先在 Unit 4 文案產出中勾選「🎙️ 主播口播腳本」並生成",
+      "errScript": "請先在「3. 文案產出」勾選「🎙️ 主播口播腳本」並生成",
       "submitFailed": "提交失敗",
       "title": "主播行銷",
       "subtitle": "使用 HeyGen 虛擬主播生成行銷影片",
@@ -4049,9 +4049,9 @@
       "customColor": "自訂顏色",
       "anchorScript": "主播口播腳本",
       "durStyle": "{dur}秒 · {style}",
-      "fromUnit4": "來自 Unit 4 文案產出（{n} 字）· 如需修改請返回 Unit 4 重新生成",
+      "fromUnit4": "來自「3. 文案產出」（{n} 字）· 如需修改請返回「3. 文案產出」重新生成",
       "noScript": "尚無主播腳本",
-      "noScriptHint": "請前往 Unit 4 文案產出 → 勾選「🎙️ 主播口播腳本」→ 設定秒數 → 產生文案",
+      "noScriptHint": "請前往「3. 文案產出」→ 勾選「🎙️ 主播口播腳本」→ 設定秒數 → 產生文案",
       "submitting": "提交生成中…",
       "genVideo": "生成主播影片",
       "videoLog": "主播影片記錄",
@@ -4264,7 +4264,7 @@
       "whTgHint": "將 Bot 加入群組後，傳訊息給 @userinfobot 可查詢 Chat ID",
       "addNotifyChannel": "新增通知管道",
       "saveSettings": "儲存設定",
-      "kbHint": "AI 客服優先從這裡查找答案，找不到才回到公司資料（Unit 2）",
+      "kbHint": "AI 客服優先從這裡查找答案，找不到才回到「公司資料設定」",
       "kbDirectInput": "直接輸入知識內容",
       "kbFaqTag": "FAQ / 產品資料",
       "kbDesc": "放 FAQ、產品規格、價格等<b>具體資訊</b>，AI 客服會從這裡查找答案。<br></br>這裡<b>不是</b> Prompt 設定，Prompt 請到「AI 設定」分頁設定。",
@@ -4565,7 +4565,7 @@
       "twilioBird": "Twilio (備援 Bird)",
       "intlSmsNote": "全球 180+ 國直達",
       "smsContent": "簡訊推廣內容 (SMS Content)",
-      "useUnit4": "帶入單元4文案",
+      "useUnit4": "帶入「3. 文案產出」文案",
       "aiSms": "AI 產生 70 字精準簡訊",
       "smsPh": "請輸入簡訊內容... 支援變數 '{name}' (客戶名稱)。\n例：【喬民宿】親愛的'{name}'，感謝支持！本週專屬住宿優惠已發送，點擊查看詳情: https://example.com/promo 回覆 STOP 停閱",
       "charCount": "當前字數：",
@@ -9537,7 +9537,7 @@
     "whTgHint": "將 Bot 加入群組後，傳訊息給 @userinfobot 可查詢 Chat ID",
     "addNotifyChannel": "新增通知管道",
     "saveSettings": "儲存設定",
-    "kbHint": "AI 客服優先從這裡查找答案，找不到才回到公司資料（Unit 2）",
+    "kbHint": "AI 客服優先從這裡查找答案，找不到才回到「公司資料設定」",
     "kbDirectInput": "直接輸入知識內容",
     "kbFaqTag": "FAQ / 產品資料",
     "kbDesc": "放 FAQ、產品規格、價格等<b>具體資訊</b>，AI 客服會從這裡查找答案。<br></br>這裡<b>不是</b> Prompt 設定，Prompt 請到「AI 設定」分頁設定。",
