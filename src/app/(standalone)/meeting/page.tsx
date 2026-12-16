@@ -18,9 +18,9 @@ import { MeetingChat } from '@/components/meeting/MeetingChat'
 import { GuestInviteDialog } from '@/components/meeting/GuestInviteDialog'
 import { MeetingViewerGrants } from '@/components/meeting/MeetingViewerGrants'
 import {
-  fetchAzureSpeechToken, preloadAzureSpeechSdk, startAzureRecognition,
-  type AzureRecognitionController, type AzureSpeechToken,
-} from '@/lib/meeting/azure-speech'
+  fetchSpeechToken as fetchAzureSpeechToken, startCloudRecognition as startAzureRecognition,
+  type SpeechController as AzureRecognitionController, type SpeechToken as AzureSpeechToken,
+} from '@/lib/meeting/cloud-speech'
 
 // 解析講者別名與合併對映（支援鏈式合併）
 function resolveSpeakerDisplayName(rawSpeaker: string, aliases: Record<string, string>): string {
@@ -365,11 +365,10 @@ export default function MeetingPage() {
     setParticipants(((ps ?? []) as { name: string }[]).map(p => p.name).filter(Boolean))
   }, [supabase])
 
-  // ── 進入會議：記住代碼、預載 Azure SDK 與 token，按下錄音即可立即開始 ──
+  // ── 進入會議：記住代碼、預取語音辨識 token，按下錄音即可立即開始 ──
   useEffect(() => {
     if (!meeting) return
     setRoomParam(meeting.room_code)
-    void preloadAzureSpeechSdk().catch(() => {})
     void fetchAzureSpeechToken().then(data => {
       if (data.configured) azureTokenRef.current = { data, at: Date.now() }
     })
@@ -884,12 +883,11 @@ export default function MeetingPage() {
         ? cached.data
         : await fetchAzureSpeechToken()
       azureTokenRef.current = null
-      if (!tokenData.configured || !tokenData.token || !tokenData.region) return false
+      if (!tokenData.configured || !tokenData.token) return false
       if (!recordingRef.current) return true
 
       const ctrl = await startAzureRecognition({
         token: tokenData.token,
-        region: tokenData.region,
         mode: meeting?.meeting_mode || 'online',
         languages: inputLang === 'auto' && meeting ? meetingLangs(meeting) : [inputLang],
         maxSpeakers: expectedSpeakersRef.current || expectedSpeakers,
@@ -965,7 +963,7 @@ export default function MeetingPage() {
       }
     } catch {}
 
-    // 先嘗試 Azure AI 語音識別與多人聲紋分離；未配置或建立失敗則降級為瀏覽器 Web Speech API
+    // 先嘗試雲端語音辨識（Soniox）與講者分離；未配置或建立失敗則降級為瀏覽器 Web Speech API
     if (await startAzure()) return
     if (recordingRef.current) startWebSpeech()
   }, [startAzure, startWebSpeech])
@@ -1584,7 +1582,7 @@ export default function MeetingPage() {
             {speechEngine === 'azure' ? (
               <span className="font-medium text-blue-600 dark:text-blue-400 flex items-center gap-1">
                 <Sparkles className="h-3 w-3" />
-                {meeting.meeting_mode === 'in_person' ? 'Azure 聲紋分離中' : 'Azure AI 語音'}
+                {meeting.meeting_mode === 'in_person' ? 'AI 講者分離中' : 'AI 語音辨識'}
               </span>
             ) : (
               t('listening')
