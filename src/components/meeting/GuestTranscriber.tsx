@@ -38,10 +38,17 @@ export function GuestTranscriber({ meetingId, token, languages }: { meetingId: s
     const text = content.trim()
     if (!text) return
     setLast(text)
-    await fetch('/api/meeting/lines', {
+    const res = await fetch('/api/meeting/lines', {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'x-meeting-guest': token },
       body: JSON.stringify({ meetingId, content: text, source_lang: lang ?? languages[0] ?? 'zh-TW' }),
-    }).catch(() => {})
+    }).catch(() => null)
+    const j = res?.ok ? await res.json().catch(() => null) : null
+    if (j?.id) {
+      void fetch('/api/meeting/correct', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-meeting-guest': token },
+        body: JSON.stringify({ meetingId, lineId: j.id }),
+      }).catch(() => {})
+    }
   }, [meetingId, token, languages])
 
   const stop = useCallback(async () => {
