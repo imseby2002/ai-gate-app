@@ -3702,7 +3702,7 @@
         "anchor_script": "🎙️ Kịch bản MC"
       },
       "anchorTitle": "Cài đặt kịch bản MC",
-      "anchorSubtitle": "(Kịch bản này dùng trực tiếp cho tạo video MC ở Unit 11)",
+      "anchorSubtitle": "(Kịch bản này dùng trực tiếp cho tạo video MC ở bước 9 \"Tiếp thị MC\")",
       "videoDuration": "Thời lượng video",
       "durationOpt": "{s} giây (~{chars} chữ)",
       "anchorStyle": "Phong cách nói",
@@ -3713,7 +3713,7 @@
         "輕鬆幽默": "Thoải mái & hài hước",
         "商務正式": "Trang trọng kinh doanh"
       },
-      "anchorNote": "Sau khi tạo, Unit 11 Tiếp thị MC sẽ tự dùng kịch bản này, không cần nhập lại.",
+      "anchorNote": "Sau khi tạo, bước 9 \"Tiếp thị MC\" sẽ tự dùng kịch bản này, không cần nhập lại.",
       "userRules": "Quy định riêng của người dùng",
       "userRulesHint": "(tùy chọn; có thể chỉ định phong cách, từ cấm, thông điệp bắt buộc, v.v.)",
       "userRulesPlaceholder": "VD: không dùng từ phóng đại như \"tốt nhất\", \"mạnh nhất\"; phải nhắc ưu đãi có hạn; nội dung cần tạo cảm giác cấp bách…",
@@ -3799,7 +3799,7 @@
       "manualPrompt": "Nhập Prompt thủ công",
       "manualPlaceholder": "Nhập prompt tiếng Việt, VD: Ảnh chụp tiếp thị chuyên nghiệp sản phẩm chăm sóc da cao cấp trên mặt đá cẩm thạch trắng...",
       "generatingShort": "Đang tạo…",
-      "successHint": "Đã tạo {n} hình, lưu ở Supabase Storage; có thể tải lên các nền tảng ở Unit 9."
+      "successHint": "Đã tạo {n} hình, lưu ở Supabase Storage; có thể tải lên các nền tảng ở bước 8 \"Tải lên nền tảng\"."
     },
     "u7": {
       "errTypes": "Vui lòng chọn ít nhất một loại video",
@@ -3870,7 +3870,7 @@
         "veo3": "VEO3 đang tạo…",
         "sora": "SORA đang tạo…"
       },
-      "promptEmpty": "Prompt video không được trống; hãy hoàn tất kịch bản Unit 7 hoặc nhập mô tả thủ công trước",
+      "promptEmpty": "Prompt video không được trống; hãy hoàn tất kịch bản bước 6 \"Kịch bản video\" hoặc nhập mô tả thủ công trước",
       "selectDuration": "Chọn thời lượng video",
       "durHint": {
         "5": "Siêu ngắn · nhanh",
@@ -3904,7 +3904,7 @@
       "noUnit7": "<b>Chưa chạy bước「Kịch bản video」(bước 6)</b>; bạn có thể nhập prompt bên dưới để tạo video.",
       "manualPlaceholder": "Mô tả video, VD: Người phụ nữ cầm sản phẩm chăm sóc da mỉm cười, quay cận cảnh, ánh sáng ấm áp, chuyển động mượt mà…",
       "notice": "<b>Lưu ý:</b> Tạo video thường mất <b>1-3 phút</b>. Sau khi gửi, trang sẽ tự kiểm tra trạng thái mỗi 6 giây — đừng rời trang. Video hiện tự động khi xong.",
-      "successHint": "Đã tạo {n} video; có thể tải lên các nền tảng ở Unit 9."
+      "successHint": "Đã tạo {n} video; có thể tải lên các nền tảng ở bước 8 \"Tải lên nền tảng\"."
     },
     "u9": {
       "errPlatform": "Vui lòng chọn ít nhất một nền tảng",
@@ -3963,9 +3963,9 @@
       "systemManaged": "Người gửi do hệ thống thiết lập — không cần cấu hình. Mọi email marketing được gửi từ tên miền đã xác minh của hệ thống.",
       "step1Title": "Bước 1 — Mẫu Email (Kịch bản)",
       "step1Hint": "Định nghĩa các mẫu nội dung Email để dùng trong quy tắc gửi",
-      "applyUnit4All": "Áp dụng Unit 4 cho mọi mẫu",
+      "applyUnit4All": "Áp dụng bước 3 \"Tạo nội dung\" cho mọi mẫu",
       "templateNamePlaceholder": "Tên mẫu (VD: Kịch bản blogger)",
-      "applyUnit4": "Áp dụng Unit 4",
+      "applyUnit4": "Áp dụng bước 3 \"Tạo nội dung\"",
       "emailSubject": "Tiêu đề Email",
       "emailSubjectPlaceholder": "Tiêu đề Email…",
       "emailBody": "Nội dung Email",
@@ -4031,7 +4031,7 @@
       },
       "errAvatar": "Vui lòng chọn MC Avatar",
       "errVoice": "Vui lòng chọn giọng",
-      "errScript": "Hãy tick \"🎙️ Kịch bản MC\" ở Unit 4 và tạo trước",
+      "errScript": "Hãy tick \"🎙️ Kịch bản MC\" ở bước 3 \"Tạo nội dung\" và tạo trước",
       "submitFailed": "Gửi thất bại",
       "title": "Tiếp thị MC",
       "subtitle": "Tạo video tiếp thị bằng MC ảo HeyGen",
@@ -4049,9 +4049,9 @@
       "customColor": "Màu tùy chỉnh",
       "anchorScript": "Kịch bản MC",
       "durStyle": "{dur} giây · {style}",
-      "fromUnit4": "Từ Unit 4 ({n} ký tự) · cần sửa thì quay lại Unit 4 tạo lại",
+      "fromUnit4": "Từ bước 3 \"Tạo nội dung\" ({n} ký tự) · cần sửa thì quay lại bước 3 \"Tạo nội dung\" tạo lại",
       "noScript": "Chưa có kịch bản MC",
-      "noScriptHint": "Vào Unit 4 → tick \"🎙️ Kịch bản MC\" → đặt số giây → tạo nội dung",
+      "noScriptHint": "Vào bước 3 \"Tạo nội dung\" → tick \"🎙️ Kịch bản MC\" → đặt số giây → tạo nội dung",
       "submitting": "Đang gửi…",
       "genVideo": "Tạo video MC",
       "videoLog": "Nhật ký video MC",
@@ -4264,7 +4264,7 @@
       "whTgHint": "Thêm bot vào nhóm rồi nhắn @userinfobot để xem Chat ID",
       "addNotifyChannel": "Thêm kênh thông báo",
       "saveSettings": "Lưu cài đặt",
-      "kbHint": "AI CSKH tìm câu trả lời ở đây trước, không có mới quay về dữ liệu công ty (Unit 2)",
+      "kbHint": "AI CSKH tìm câu trả lời ở đây trước, không có mới quay về dữ liệu công ty (\"Cài đặt dữ liệu công ty\")",
       "kbDirectInput": "Nhập trực tiếp nội dung tri thức",
       "kbFaqTag": "FAQ / Dữ liệu sản phẩm",
       "kbDesc": "Đặt <b>thông tin cụ thể</b> như FAQ, thông số sản phẩm, giá ở đây; AI CSKH sẽ tìm câu trả lời tại đây.<br></br>Đây <b>không phải</b> Prompt — hãy đặt Prompt ở tab \"Cài đặt AI\".",
@@ -9537,7 +9537,7 @@
     "whTgHint": "Thêm bot vào nhóm rồi nhắn @userinfobot để xem Chat ID",
     "addNotifyChannel": "Thêm kênh thông báo",
     "saveSettings": "Lưu cài đặt",
-    "kbHint": "AI CSKH tìm câu trả lời ở đây trước, không có mới quay về dữ liệu công ty (Unit 2)",
+    "kbHint": "AI CSKH tìm câu trả lời ở đây trước, không có mới quay về dữ liệu công ty (\"Cài đặt dữ liệu công ty\")",
     "kbDirectInput": "Nhập trực tiếp nội dung tri thức",
     "kbFaqTag": "FAQ / Dữ liệu sản phẩm",
     "kbDesc": "Đặt <b>thông tin cụ thể</b> như FAQ, thông số sản phẩm, giá ở đây; AI CSKH sẽ tìm câu trả lời tại đây.<br></br>Đây <b>không phải</b> Prompt — hãy đặt Prompt ở tab \"Cài đặt AI\".",
