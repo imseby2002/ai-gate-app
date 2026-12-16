@@ -50,6 +50,10 @@ export async function startCloudRecognition(options: {
   maxSpeakers?: number
   /** 辨識語言（app 代碼 zh-TW / vi / en），第一個為主要語言 */
   languages: string[]
+  /** 專有名詞（門市、產品、人名等），提高辨識正確率 */
+  terms?: string[]
+  /** 會議背景說明 */
+  contextText?: string
   onRecognized: (text: string, speakerLabel?: string, detectedLang?: string) => void
   onInterim?: (text: string, speakerLabel?: string) => void
   onError?: (err: unknown) => void
@@ -58,6 +62,7 @@ export async function startCloudRecognition(options: {
   const langs = options.languages.filter(l => APP_TO_SONIOX[l])
   if (!langs.length) langs.push('zh-TW')
   const primaryLang = langs[0]
+  const terms = Array.from(new Set((options.terms ?? []).map(t => t.trim()).filter(t => t && t.length <= 40))).slice(0, 300)
 
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
@@ -181,6 +186,11 @@ export async function startCloudRecognition(options: {
         language_hints: langs.map(l => APP_TO_SONIOX[l]),
         enable_language_identification: langs.length > 1,
         enable_speaker_diarization: diarize,
+        context: {
+          general: [{ key: 'domain', value: '茶飲餐飲連鎖企業內部會議' }],
+          ...(options.contextText ? { text: options.contextText.slice(0, 4000) } : {}),
+          ...(terms.length ? { terms } : {}),
+        },
       }))
       resolve()
     }

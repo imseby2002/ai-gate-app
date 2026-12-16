@@ -398,6 +398,14 @@ export default function MeetingPage() {
             setLines(prev => (prev.some(x => x.id === l.id) ? prev : [...prev, l]))
           },
         )
+        .on(
+          'postgres_changes',
+          { event: 'UPDATE', schema: 'public', table: 'meeting_lines', filter: `meeting_id=eq.${meeting.id}` },
+          payload => {
+            const l = payload.new as Line
+            setLines(prev => prev.map(x => (x.id === l.id ? { ...x, content: l.content } : x)))
+          },
+        )
         .subscribe(status => {
           if (!active) return
           if (status === 'TIMED_OUT' || status === 'CHANNEL_ERROR' || status === 'CLOSED') {
@@ -780,6 +788,17 @@ export default function MeetingPage() {
       if (data) {
         const newLine = data as Line
         setLines(prev => (prev.some(x => x.id === newLine.id) ? prev : [...prev, newLine]))
+        // AI 校正同音錯字並轉繁體；結果寫回資料庫，其他人經 Realtime UPDATE 同步
+        void fetch('/api/meeting/correct', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ meetingId: meeting.id, lineId: newLine.id }),
+        }).then(r => (r.ok ? r.json() : null)).then((j: { content?: string; changed?: boolean } | null) => {
+          if (j?.changed && j.content) {
+            const content = j.content
+            setLines(prev => prev.map(x => (x.id === newLine.id ? { ...x, content } : x)))
+          }
+        }).catch(() => {})
       }
     } catch (e) {
       console.error('[Meeting] addLine exception:', e)
@@ -890,6 +909,11 @@ export default function MeetingPage() {
         token: tokenData.token,
         mode: meeting?.meeting_mode || 'online',
         languages: inputLang === 'auto' && meeting ? meetingLangs(meeting) : [inputLang],
+        terms: [
+          ...(meeting?.context_keywords ?? '').split(/[,，、;；\n]+/).map(s => s.replace(/^[^:：]*[:：]\s*/, '')),
+          ...participants,
+        ],
+        contextText: meeting?.title ? `會議主題：${meeting.title}` : undefined,
         maxSpeakers: expectedSpeakersRef.current || expectedSpeakers,
         onInterim: (text, speaker) => {
           lastActiveRef.current = Date.now()
@@ -931,7 +955,7 @@ export default function MeetingPage() {
       console.warn('[Meeting] Azure Speech start failed:', e)
       return false
     }
-  }, [meeting, inputLang, addLine, startWebSpeech])
+  }, [meeting, inputLang, addLine, startWebSpeech, participants])
 
   const startRec = useCallback(async () => {
     setMicDenied(false)
