@@ -14377,6 +14377,9 @@
       "messaged": "Đã nhắn",
       "replied": "Đã trả lời",
       "skipped": "Bỏ qua"
-    }
+    },
+    "generating": "Đang tạo…",
+    "generated": "Đã tạo, có thể sửa rồi bấm Sao chép",
+    "statusManual": "Tiến độ bên dưới (Đã kết bạn, Đã chấp nhận…) do bạn tự đánh dấu; hệ thống không tự biết đối phương đã chấp nhận hay chưa."
   }
 }
