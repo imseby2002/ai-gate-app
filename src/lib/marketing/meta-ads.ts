@@ -32,7 +32,9 @@ async function graph(path: string, token: string, params: Record<string, unknown
   const data = await res.json().catch(() => ({}))
   if (!res.ok || data.error) {
     const e = data.error ?? {}
-    throw new Error(`Meta API ${path}：${e.error_user_msg || e.message || res.status}`)
+    const err = new Error(`Meta API ${path}：${e.error_user_msg || e.message || res.status}`) as Error & { subcode?: number }
+    err.subcode = Number(e.error_subcode) || undefined
+    throw err
   }
   return data
 }
@@ -122,4 +124,36 @@ export async function createAwarenessCampaign(c: MetaAdsCreds, input: LaunchInpu
 
 export async function setStatus(c: MetaAdsCreds, objectIds: string[], status: 'ACTIVE' | 'PAUSED') {
   for (const id of objectIds) await graph(id, c.token, { status }, 'POST')
+}
+
+// ── 自訂廣告受眾（客戶名單）──────────────────────────────────────────────────
+// 依 https://developers.facebook.com/docs/marketing-api/audiences/guides/custom-audiences ：
+//   POST act_{id}/customaudiences（subtype=CUSTOM、customer_file_source=USER_PROVIDED_ONLY）建立空受眾，
+//   再 POST /{audience_id}/users 加入名單（payload 為 schema＋data，所有欄位 SHA256 雜湊，每次最多 10000 筆）。
+
+export const META_AUDIENCE_TERMS_ERROR = 1870090
+
+export async function listCustomAudiences(c: MetaAdsCreds): Promise<{ id: string; name: string; approximate_count_lower_bound?: number }[]> {
+  const data = await graph(`${c.adAccountId}/customaudiences`, c.token, { fields: 'id,name,subtype,approximate_count_lower_bound', limit: '200' })
+  return ((data.data ?? []) as { id: string; name: string; subtype?: string; approximate_count_lower_bound?: number }[])
+    .filter(a => !a.subtype || a.subtype === 'CUSTOM')
+}
+
+export async function createCustomAudience(c: MetaAdsCreds, name: string, description: string): Promise<string> {
+  const data = await graph(`${c.adAccountId}/customaudiences`, c.token, {
+    name, subtype: 'CUSTOM', description, customer_file_source: 'USER_PROVIDED_ONLY',
+  }, 'POST')
+  return String(data.id)
+}
+
+/** rows：已雜湊的 [EMAIL, PHONE, COUNTRY]；沒有的欄位給空字串 */
+export async function addAudienceUsers(c: MetaAdsCreds, audienceId: string, rows: string[][]) {
+  let received = 0
+  for (let i = 0; i < rows.length; i += 10000) {
+    const data = await graph(`${audienceId}/users`, c.token, {
+      payload: { schema: ['EMAIL', 'PHONE', 'COUNTRY'], data: rows.slice(i, i + 10000) },
+    }, 'POST')
+    received += Number(data.num_received ?? 0)
+  }
+  return { received }
 }
