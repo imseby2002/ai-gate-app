@@ -144,6 +144,36 @@ export default function LeadsPage() {
     URL.revokeObjectURL(url)
   }
 
+  // 同步到 Meta 自訂廣告受眾
+  const [metaOpen, setMetaOpen] = useState(false)
+  const [metaAudiences, setMetaAudiences] = useState<{ id: string; name: string; approximate_count_lower_bound?: number }[]>([])
+  const [metaTarget, setMetaTarget] = useState('')
+  const [metaName, setMetaName] = useState('')
+  const [metaBusy, setMetaBusy] = useState(false)
+  const [metaMsg, setMetaMsg] = useState('')
+  async function openMeta() {
+    setMetaOpen(true)
+    setMetaMsg('')
+    const r = await fetch('/api/marketing/leads/meta-audience').catch(() => null)
+    const d = r ? await r.json().catch(() => ({ error: t('errServer') })) : { error: t('errServer') }
+    if (r?.ok) setMetaAudiences(d.audiences ?? [])
+    else setMetaMsg(d.error ?? t('errServer'))
+  }
+  async function syncMeta() {
+    setMetaBusy(true)
+    setMetaMsg('')
+    try {
+      const r = await fetch('/api/marketing/leads/meta-audience', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids: shown.map(o => o.id), audienceId: metaTarget || undefined, name: metaName }),
+      })
+      const d = await r.json().catch(() => ({ error: t('errServer') }))
+      setMetaMsg(r.ok ? t('metaDone', { sent: d.sent, received: d.received }) : (d.error ?? t('errServer')))
+    } finally {
+      setMetaBusy(false)
+    }
+  }
+
   const running = job && (job.status === 'running' || job.status === 'processing')
 
   return (
@@ -238,6 +268,10 @@ export default function LeadsPage() {
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold hover:bg-gray-50 disabled:opacity-50">
               <Download className="h-3.5 w-3.5" />{t('exportMeta')}
             </button>
+            <button onClick={openMeta} disabled={shown.length === 0}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold disabled:opacity-50">
+              {t('metaSync')}
+            </button>
             <button onClick={() => exportAudience('google')} disabled={shown.length === 0} title={t('audienceHint')}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold hover:bg-gray-50 disabled:opacity-50">
               <Download className="h-3.5 w-3.5" />{t('exportGoogle')}
@@ -246,6 +280,27 @@ export default function LeadsPage() {
               <PhoneCall className="h-3.5 w-3.5" />{t('openCall')}
             </a>
           </div>
+          {metaOpen && (
+            <div className="rounded-xl border border-blue-200 bg-blue-50 p-3 space-y-2 text-xs">
+              <p className="font-semibold text-blue-800">{t('metaTitle', { n: shown.length })}</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <select value={metaTarget} onChange={e => setMetaTarget(e.target.value)} className="px-2 py-1.5 rounded-lg border bg-white">
+                  <option value="">{t('metaNew')}</option>
+                  {metaAudiences.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                </select>
+                {!metaTarget && (
+                  <input value={metaName} onChange={e => setMetaName(e.target.value)} placeholder={t('metaNamePh')}
+                    className="px-2 py-1.5 rounded-lg border bg-white" />
+                )}
+                <button onClick={syncMeta} disabled={metaBusy} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 text-white font-semibold disabled:opacity-50">
+                  {metaBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}{t('metaUpload')}
+                </button>
+                <button onClick={() => setMetaOpen(false)} className="px-2 py-1.5 text-gray-500">{t('metaClose')}</button>
+              </div>
+              <p className="text-gray-500">{t('metaNote')}</p>
+              {metaMsg && <p className="text-blue-800">{metaMsg}</p>}
+            </div>
+          )}
           {shown.length === 0 ? (
             <p className="text-xs text-gray-400 py-6 text-center">{t('empty')}</p>
           ) : (
