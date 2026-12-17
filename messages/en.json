@@ -14351,7 +14351,7 @@
     "quotaOption": "{n} per day",
     "account": "Open with AdsPower account (optional)",
     "accountNone": "None, open in this browser",
-    "howTo": "Steps: open their page → generate and copy the message → you click Add friend / Send yourself → come back and mark progress.",
+    "howTo": "Steps: Open page → add / follow them there → come back and press “Added → Message” (drafts, copies and opens the chat) → you press Send.",
     "rule": "You always click Add friend and Send yourself; the system never adds friends or sends messages automatically. Keep it to a few personal, one-to-one messages per day to avoid platform restrictions.",
     "statToday": "Done today",
     "statAdded": "Total added",
@@ -14380,6 +14380,9 @@
     },
     "generating": "Generating…",
     "generated": "Done. Edit if needed, then Copy message",
-    "statusManual": "Progress (Added, Accepted…) is marked by you; the system cannot detect whether they accepted."
+    "statusManual": "Progress (Added, Accepted…) is marked by you; the system cannot detect whether they accepted.",
+    "sendFlow": "Added → Message",
+    "sendPrefilled": "Chat opened with the message filled in. Review and press Send yourself",
+    "sendPaste": "Message copied and their page opened: open the chat, paste (Ctrl+V) and press Send yourself"
   }
 }

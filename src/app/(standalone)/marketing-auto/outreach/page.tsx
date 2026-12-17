@@ -3,7 +3,7 @@
 // 社群開發每日目標清單：每天從名單挑幾家有 LINE／FB／IG 的店家，由使用者自己開啟、加好友、傳訊，系統只帶入文案與記錄進度
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
-import { ArrowLeft, Copy, ExternalLink, Loader2, Monitor, Sparkles, Target } from 'lucide-react'
+import { ArrowLeft, Copy, ExternalLink, Loader2, Monitor, Send, Sparkles, Target } from 'lucide-react'
 import { OUTREACH_QUOTA_OPTIONS, OUTREACH_DEFAULT_QUOTA, type OutreachStatus } from '@/lib/marketing/outreach-shared'
 
 type Item = {
@@ -16,6 +16,31 @@ type Account = { id: string; platform: string; account_name: string; adspower_pr
 const STEP_STATUSES: OutreachStatus[] = ['added', 'accepted', 'messaged', 'replied', 'skipped']
 const CHANNEL_STYLE: Record<string, string> = {
   line: 'bg-green-100 text-green-700', facebook: 'bg-blue-100 text-blue-700', instagram: 'bg-pink-100 text-pink-700',
+}
+
+const IS_MOBILE = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+const FB_RESERVED = new Set(['pages', 'groups', 'people', 'profile.php', 'p', 'events', 'watch', 'share', 'story.php', 'permalink.php'])
+
+/**
+ * 對方聊天視窗網址：
+ * - Facebook 粉專 → m.me/<粉專名稱>?text=（Meta 官方文件：m.me 連結可用 text 參數帶入訊息）
+ * - LINE 官方帳號 → line.me/R/oaMessage/<ID>/?<訊息>（LINE 官方文件：只支援手機版 LINE，電腦版不支援）
+ * - 其他（IG、個人帳號、短網址）→ 開原頁面，訊息已複製可直接貼上
+ */
+function chatUrl(channel: string, url: string, text: string): { url: string; prefilled: boolean } {
+  try {
+    const u = new URL(url)
+    if (channel === 'facebook') {
+      const seg = u.pathname.split('/').filter(Boolean)[0]
+      if (seg && !FB_RESERVED.has(seg.toLowerCase())) return { url: `https://m.me/${encodeURIComponent(seg)}?text=${encodeURIComponent(text)}`, prefilled: true }
+    }
+    if (channel === 'line' && IS_MOBILE) {
+      const m = u.pathname.match(/\/(?:R\/)?ti\/p\/([^/?#]+)/)
+      const id = m ? decodeURIComponent(m[1]) : ''
+      if (id.startsWith('@')) return { url: `https://line.me/R/oaMessage/${encodeURIComponent(id)}/?${encodeURIComponent(text)}`, prefilled: true }
+    }
+  } catch { /* 網址格式不正確時開原網址 */ }
+  return { url, prefilled: false }
 }
 
 function localDate() {
@@ -79,12 +104,12 @@ export default function OutreachPage() {
     if (body.status) load(quota, true)
   }
 
-  async function genMessage(it: Item) {
+  async function genMessage(it: Item): Promise<string | null> {
     if (!offer.trim()) {
       setNotice(n => ({ ...n, [it.id]: { text: t('offerRequired'), error: true } }))
       offerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
       offerRef.current?.focus()
-      return
+      return null
     }
     setBusyId(it.id)
     setNotice(n => ({ ...n, [it.id]: { text: t('generating') } }))
@@ -97,11 +122,30 @@ export default function OutreachPage() {
       if (!r.ok) throw new Error(d.error || t('errServer'))
       setItems(prev => prev.map(i => (i.id === it.id ? { ...i, message: d.message } : i)))
       setNotice(n => ({ ...n, [it.id]: { text: t('generated') } }))
+      return d.message as string
     } catch (e) {
       setNotice(n => ({ ...n, [it.id]: { text: e instanceof Error ? e.message : String(e), error: true } }))
+      return null
     } finally {
       setBusyId(null)
     }
+  }
+
+  // 加好友後一鍵：產生訊息（沒有才產生）→ 複製 → 開啟對方聊天視窗（能帶入文字的平台會直接帶入）→ 標記已傳訊。送出仍由使用者自己按
+  async function sendFlow(it: Item) {
+    if (!offer.trim() && !it.message) { await genMessage(it); return }
+    // 先同步開新視窗，避免等 AI 產生後被瀏覽器擋彈出視窗
+    const win = window.open('about:blank', '_blank')
+    if (win) win.opener = null
+    const message = it.message?.trim() || await genMessage(it)
+    if (!message) { win?.close(); return }
+    let copied = true
+    try { await navigator.clipboard.writeText(message) } catch { copied = false }
+    const target = chatUrl(it.channel, it.url, message)
+    if (win) win.location.href = target.url
+    else window.open(target.url, '_blank')
+    setNotice(n => ({ ...n, [it.id]: { text: target.prefilled ? t('sendPrefilled') : copied ? t('sendPaste') : t('copyFailed'), error: !target.prefilled && !copied } }))
+    patch(it.id, { status: 'messaged' })
   }
 
   async function copyMessage(it: Item) {
@@ -223,6 +267,10 @@ export default function OutreachPage() {
                   <button onClick={() => openLink(it)}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold hover:bg-gray-50">
                     <ExternalLink className="h-3.5 w-3.5" />{t('open')}
+                  </button>
+                  <button onClick={() => sendFlow(it)} disabled={busyId === it.id}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold disabled:opacity-50">
+                    <Send className="h-3.5 w-3.5" />{t('sendFlow')}
                   </button>
                   {accountId && (
                     <button onClick={() => openInAdsPower(it)} disabled={busyId === it.id}
