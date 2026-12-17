@@ -14344,8 +14344,8 @@
   "Outreach": {
     "title": "Social outreach: daily target list",
     "desc": "Each day pick a few businesses with LINE / Facebook / Instagram from your lead list. You add and message them yourself; the system drafts the message and tracks progress",
-    "offer": "Product or service you are introducing",
-    "offerPh": "e.g. Online booking and auto-reply system for guesthouses, 14-day free trial",
+    "offer": "Key point / offer to push this time (optional)",
+    "offerPh": "e.g. First 30 days free, no contract; or a free check of where your bookings leak",
     "offerRequired": "Please describe your product or service first",
     "quota": "Daily target",
     "quotaOption": "{n} per day",
@@ -14379,10 +14379,16 @@
       "skipped": "Skip"
     },
     "generating": "Generating…",
-    "generated": "Done. Edit if needed, then Copy message",
+    "generated": "3 versions generated. Pick one and edit if needed",
     "statusManual": "Progress (Added, Accepted…) is marked by you; the system cannot detect whether they accepted.",
     "sendFlow": "Added → Message",
     "sendPrefilled": "Chat opened with the message filled in. Review and press Send yourself",
-    "sendPaste": "Message copied and their page opened: open the chat, paste (Ctrl+V) and press Send yourself"
+    "sendPaste": "Message copied and their page opened: open the chat, paste (Ctrl+V) and press Send yourself",
+    "companyHint": "AI uses your Company data (company, products, selling points, audience). The more concrete results and offers it has, the stronger the message.",
+    "companyLink": "Edit company data",
+    "pickVariant": "Pick a version:",
+    "variant1": "Pain point",
+    "variant2": "Benefit",
+    "variant3": "Curiosity"
   }
 }

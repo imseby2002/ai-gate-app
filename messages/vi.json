@@ -14344,8 +14344,8 @@
   "Outreach": {
     "title": "Phát triển mạng xã hội: danh sách mục tiêu mỗi ngày",
     "desc": "Mỗi ngày chọn vài cửa hàng có LINE / Facebook / Instagram từ danh sách. Bạn tự kết bạn và nhắn tin; hệ thống soạn tin nhắn và theo dõi tiến độ",
-    "offer": "Sản phẩm hoặc dịch vụ bạn giới thiệu",
-    "offerPh": "VD: Hệ thống đặt phòng trực tuyến và trả lời tự động cho homestay, dùng thử miễn phí 14 ngày",
+    "offer": "Điểm chính / ưu đãi lần này (tùy chọn)",
+    "offerPh": "VD: Miễn phí 30 ngày đầu, không ràng buộc; hoặc kiểm tra miễn phí quy trình đặt phòng",
     "offerRequired": "Vui lòng nhập sản phẩm hoặc dịch vụ trước",
     "quota": "Mục tiêu mỗi ngày",
     "quotaOption": "{n} cửa hàng/ngày",
@@ -14379,10 +14379,16 @@
       "skipped": "Bỏ qua"
     },
     "generating": "Đang tạo…",
-    "generated": "Đã tạo, có thể sửa rồi bấm Sao chép",
+    "generated": "Đã tạo 3 phiên bản, chọn một rồi có thể sửa",
     "statusManual": "Tiến độ bên dưới (Đã kết bạn, Đã chấp nhận…) do bạn tự đánh dấu; hệ thống không tự biết đối phương đã chấp nhận hay chưa.",
     "sendFlow": "Đã kết bạn → Nhắn tin",
     "sendPrefilled": "Đã mở khung chat và điền sẵn tin nhắn, hãy kiểm tra rồi tự bấm Gửi",
-    "sendPaste": "Đã sao chép tin nhắn và mở trang của họ: vào khung chat, dán (Ctrl+V) rồi tự bấm Gửi"
+    "sendPaste": "Đã sao chép tin nhắn và mở trang của họ: vào khung chat, dán (Ctrl+V) rồi tự bấm Gửi",
+    "companyHint": "AI dùng Dữ liệu công ty (công ty, sản phẩm, điểm mạnh, khách hàng mục tiêu). Càng có kết quả cụ thể và ưu đãi, tin nhắn càng hấp dẫn.",
+    "companyLink": "Sửa dữ liệu công ty",
+    "pickVariant": "Chọn phiên bản:",
+    "variant1": "Nỗi đau",
+    "variant2": "Lợi ích",
+    "variant3": "Tò mò"
   }
 }
