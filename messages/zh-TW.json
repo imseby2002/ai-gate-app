@@ -4534,7 +4534,8 @@
       "leads": "名單蒐集",
       "automation": "行銷流水線",
       "linked": "串接中",
-      "companySettings": "公司資料設定"
+      "companySettings": "公司資料設定",
+      "outreach": "社群開發清單"
     },
     "x": {
       "free": "免費",
@@ -14335,6 +14336,45 @@
     "colCount": "搜到次數",
     "empty": "還沒有名單",
     "legal": "主動發送廣告需遵守當地法規：Email 須附退訂方式，商業簡訊與電話行銷請先確認規範。",
-    "errServer": "伺服器錯誤，請稍後再試"
+    "errServer": "伺服器錯誤，請稍後再試",
+    "outreach": "社群開發清單"
+  },
+  "Outreach": {
+    "title": "社群開發：每日目標清單",
+    "desc": "每天從名單挑幾家有 LINE／Facebook／Instagram 的店家，你自己加好友、傳訊，系統帶入文案並記錄進度",
+    "offer": "你要介紹的產品或服務",
+    "offerPh": "例如：民宿專用的線上訂房與自動回覆系統，免月費試用 14 天",
+    "offerRequired": "請先填寫你要介紹的產品或服務",
+    "quota": "每日目標數",
+    "quotaOption": "每天 {n} 家",
+    "account": "用 AdsPower 帳號開啟（選填）",
+    "accountNone": "不使用，直接在目前瀏覽器開啟",
+    "howTo": "流程：開啟對方頁面 → 產生訊息並複製 → 你自己按「加好友／傳送訊息」 → 回來點選進度。",
+    "rule": "加好友與送出一律由你自己按，系統不會自動加好友或發訊息；建議每天少量、一對一、內容依店家調整，避免帳號被平台限制。",
+    "statToday": "今日已完成",
+    "statAdded": "累計已加好友",
+    "statAcceptRate": "接受率",
+    "statReplied": "有回覆",
+    "loading": "載入中…",
+    "empty": "名單中沒有尚未開發、且有 LINE／Facebook／Instagram 連結的店家。",
+    "goLeads": "前往名單蒐集",
+    "open": "開啟頁面",
+    "openAdsPower": "用 AdsPower 開啟",
+    "genMessage": "AI 產生訊息",
+    "copy": "複製訊息",
+    "copied": "已複製，請到對方頁面貼上並自己送出",
+    "copyFailed": "複製失敗，請手動選取文字複製",
+    "taskSent": "已送到桌面連接器，會在 AdsPower 瀏覽器開啟並複製訊息",
+    "poolLeft": "名單中還有 {n} 家可開發",
+    "errServer": "伺服器發生錯誤，請稍後再試",
+    "status": {
+      "todo": "待開發",
+      "opened": "已開啟",
+      "added": "已加好友",
+      "accepted": "已接受",
+      "messaged": "已傳訊",
+      "replied": "有回覆",
+      "skipped": "略過"
+    }
   }
 }

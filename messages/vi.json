@@ -4534,7 +4534,8 @@
       "leads": "Danh sách khách hàng",
       "automation": "Quy trình Marketing",
       "linked": "Đang liên kết",
-      "companySettings": "Cài đặt dữ liệu công ty"
+      "companySettings": "Cài đặt dữ liệu công ty",
+      "outreach": "Phát triển MXH"
     },
     "x": {
       "free": "Miễn phí",
@@ -14336,6 +14337,45 @@
     "colCount": "Số lần tìm thấy",
     "empty": "Chưa có danh sách",
     "legal": "Gửi quảng cáo chủ động phải tuân thủ pháp luật: email cần có cách hủy đăng ký; hãy kiểm tra quy định về SMS và gọi điện thương mại.",
-    "errServer": "Lỗi máy chủ, vui lòng thử lại sau"
+    "errServer": "Lỗi máy chủ, vui lòng thử lại sau",
+    "outreach": "Danh sách phát triển MXH"
+  },
+  "Outreach": {
+    "title": "Phát triển mạng xã hội: danh sách mục tiêu mỗi ngày",
+    "desc": "Mỗi ngày chọn vài cửa hàng có LINE / Facebook / Instagram từ danh sách. Bạn tự kết bạn và nhắn tin; hệ thống soạn tin nhắn và theo dõi tiến độ",
+    "offer": "Sản phẩm hoặc dịch vụ bạn giới thiệu",
+    "offerPh": "VD: Hệ thống đặt phòng trực tuyến và trả lời tự động cho homestay, dùng thử miễn phí 14 ngày",
+    "offerRequired": "Vui lòng nhập sản phẩm hoặc dịch vụ trước",
+    "quota": "Mục tiêu mỗi ngày",
+    "quotaOption": "{n} cửa hàng/ngày",
+    "account": "Mở bằng tài khoản AdsPower (tùy chọn)",
+    "accountNone": "Không dùng, mở trong trình duyệt này",
+    "howTo": "Quy trình: mở trang của họ → tạo và sao chép tin nhắn → bạn tự bấm Kết bạn / Gửi → quay lại đánh dấu tiến độ.",
+    "rule": "Bạn luôn tự bấm Kết bạn và Gửi; hệ thống không tự động kết bạn hay gửi tin. Nên gửi ít mỗi ngày, một-một và điều chỉnh theo từng cửa hàng để tránh bị nền tảng hạn chế.",
+    "statToday": "Hoàn thành hôm nay",
+    "statAdded": "Tổng đã kết bạn",
+    "statAcceptRate": "Tỷ lệ chấp nhận",
+    "statReplied": "Đã trả lời",
+    "loading": "Đang tải…",
+    "empty": "Không còn cửa hàng chưa liên hệ có liên kết LINE / Facebook / Instagram.",
+    "goLeads": "Đến thu thập danh sách",
+    "open": "Mở trang",
+    "openAdsPower": "Mở bằng AdsPower",
+    "genMessage": "AI soạn tin",
+    "copy": "Sao chép",
+    "copied": "Đã sao chép, hãy dán vào trang của họ và tự gửi",
+    "copyFailed": "Sao chép thất bại, vui lòng chọn và sao chép thủ công",
+    "taskSent": "Đã gửi đến trình kết nối máy tính; sẽ mở trong trình duyệt AdsPower và sao chép tin nhắn",
+    "poolLeft": "Còn {n} cửa hàng có thể liên hệ",
+    "errServer": "Lỗi máy chủ, vui lòng thử lại sau",
+    "status": {
+      "todo": "Chưa làm",
+      "opened": "Đã mở",
+      "added": "Đã kết bạn",
+      "accepted": "Đã chấp nhận",
+      "messaged": "Đã nhắn",
+      "replied": "Đã trả lời",
+      "skipped": "Bỏ qua"
+    }
   }
 }
