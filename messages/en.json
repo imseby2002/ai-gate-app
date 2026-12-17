@@ -3364,7 +3364,8 @@
       "testNeedScript": "Please fill in a voice script in Step 4 first",
       "testOk": "Calling (provider: {provider}), please answer",
       "testFail": "Call failed: {error}"
-    }
+    },
+    "tabOutreach": "Social outreach"
   },
   "MA": {
     "status": {

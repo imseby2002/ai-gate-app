@@ -1330,6 +1330,10 @@ export default function ProspectCallPage() {
               {label}
             </button>
           ))}
+          <a href="/marketing-auto/outreach"
+            className="px-5 py-2.5 text-sm font-medium border-b-2 -mb-px border-transparent text-emerald-600 hover:text-emerald-700">
+            🤝 {t('tabOutreach')}
+          </a>
         </div>
 
         {/* ── Schedule Tab ── */}

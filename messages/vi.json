@@ -3364,7 +3364,8 @@
       "testNeedScript": "Vui lòng nhập kịch bản thoại ở Step 4 trước",
       "testOk": "Đang gọi (kênh: {provider}), vui lòng nghe máy",
       "testFail": "Gọi thất bại: {error}"
-    }
+    },
+    "tabOutreach": "Phát triển MXH"
   },
   "MA": {
     "status": {
