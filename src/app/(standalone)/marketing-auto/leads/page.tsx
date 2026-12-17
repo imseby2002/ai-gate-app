@@ -186,6 +186,10 @@ export default function LeadsPage() {
             <h1 className="font-bold text-lg text-gray-900">{t('title')}</h1>
             <p className="text-xs text-gray-500">{t('desc')}</p>
           </div>
+          <a href="/marketing-auto/outreach"
+            className="ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-200 text-emerald-700 text-xs font-semibold hover:bg-emerald-50">
+            {t('outreach')}
+          </a>
         </div>
 
         <div className="bg-white rounded-2xl border p-5 space-y-4">

@@ -4534,7 +4534,8 @@
       "leads": "Lead list",
       "automation": "Marketing Pipeline",
       "linked": "Linked",
-      "companySettings": "Company Data Settings"
+      "companySettings": "Company Data Settings",
+      "outreach": "Social outreach"
     },
     "x": {
       "free": "Free",
@@ -14336,6 +14337,45 @@
     "colCount": "Times found",
     "empty": "No leads yet",
     "legal": "Unsolicited advertising must follow local law: include an unsubscribe option in emails, and check the rules for commercial SMS and calls.",
-    "errServer": "Server error, please try again later"
+    "errServer": "Server error, please try again later",
+    "outreach": "Social outreach list"
+  },
+  "Outreach": {
+    "title": "Social outreach: daily target list",
+    "desc": "Each day pick a few businesses with LINE / Facebook / Instagram from your lead list. You add and message them yourself; the system drafts the message and tracks progress",
+    "offer": "Product or service you are introducing",
+    "offerPh": "e.g. Online booking and auto-reply system for guesthouses, 14-day free trial",
+    "offerRequired": "Please describe your product or service first",
+    "quota": "Daily target",
+    "quotaOption": "{n} per day",
+    "account": "Open with AdsPower account (optional)",
+    "accountNone": "None, open in this browser",
+    "howTo": "Steps: open their page → generate and copy the message → you click Add friend / Send yourself → come back and mark progress.",
+    "rule": "You always click Add friend and Send yourself; the system never adds friends or sends messages automatically. Keep it to a few personal, one-to-one messages per day to avoid platform restrictions.",
+    "statToday": "Done today",
+    "statAdded": "Total added",
+    "statAcceptRate": "Accept rate",
+    "statReplied": "Replied",
+    "loading": "Loading…",
+    "empty": "No unworked leads with LINE / Facebook / Instagram links in your list.",
+    "goLeads": "Go to lead collection",
+    "open": "Open page",
+    "openAdsPower": "Open in AdsPower",
+    "genMessage": "AI draft message",
+    "copy": "Copy message",
+    "copied": "Copied. Paste it on their page and send it yourself",
+    "copyFailed": "Copy failed, please select and copy manually",
+    "taskSent": "Sent to the desktop connector; it will open in the AdsPower browser and copy the message",
+    "poolLeft": "{n} more leads available",
+    "errServer": "Server error, please try again later",
+    "status": {
+      "todo": "To do",
+      "opened": "Opened",
+      "added": "Added",
+      "accepted": "Accepted",
+      "messaged": "Messaged",
+      "replied": "Replied",
+      "skipped": "Skip"
+    }
   }
 }
