@@ -14377,6 +14377,9 @@
       "messaged": "Messaged",
       "replied": "Replied",
       "skipped": "Skip"
-    }
+    },
+    "generating": "Generating…",
+    "generated": "Done. Edit if needed, then Copy message",
+    "statusManual": "Progress (Added, Accepted…) is marked by you; the system cannot detect whether they accepted."
   }
 }

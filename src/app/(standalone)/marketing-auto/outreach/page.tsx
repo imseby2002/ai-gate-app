@@ -1,7 +1,7 @@
 'use client'
 
 // 社群開發每日目標清單：每天從名單挑幾家有 LINE／FB／IG 的店家，由使用者自己開啟、加好友、傳訊，系統只帶入文案與記錄進度
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { ArrowLeft, Copy, ExternalLink, Loader2, Monitor, Sparkles, Target } from 'lucide-react'
 import { OUTREACH_QUOTA_OPTIONS, OUTREACH_DEFAULT_QUOTA, type OutreachStatus } from '@/lib/marketing/outreach-shared'
@@ -40,7 +40,8 @@ export default function OutreachPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [busyId, setBusyId] = useState<string | null>(null)
-  const [notice, setNotice] = useState<Record<string, string>>({})
+  const [notice, setNotice] = useState<Record<string, { text: string; error?: boolean }>>({})
+  const offerRef = useRef<HTMLTextAreaElement>(null)
   const [accounts, setAccounts] = useState<Account[]>([])
   const [accountId, setAccountId] = useState('')
 
@@ -54,8 +55,8 @@ export default function OutreachPage() {
     }).catch(() => {})
   }, [])
 
-  const load = useCallback(async (q: number) => {
-    setLoading(true)
+  const load = useCallback(async (q: number, silent = false) => {
+    if (!silent) setLoading(true)
     setError('')
     const r = await fetch(`/api/marketing/leads/outreach?date=${localDate()}&quota=${q}`).catch(() => null)
     const d = r ? await r.json().catch(() => ({ error: t('errServer') })) : { error: t('errServer') }
@@ -74,12 +75,19 @@ export default function OutreachPage() {
     await fetch('/api/marketing/leads/outreach', {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, ...body }),
     }).catch(() => null)
+    // 更新累計統計
+    if (body.status) load(quota, true)
   }
 
   async function genMessage(it: Item) {
-    if (!offer.trim()) { setError(t('offerRequired')); return }
+    if (!offer.trim()) {
+      setNotice(n => ({ ...n, [it.id]: { text: t('offerRequired'), error: true } }))
+      offerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      offerRef.current?.focus()
+      return
+    }
     setBusyId(it.id)
-    setError('')
+    setNotice(n => ({ ...n, [it.id]: { text: t('generating') } }))
     try {
       const r = await fetch('/api/marketing/leads/outreach/message', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -88,8 +96,9 @@ export default function OutreachPage() {
       const d = await r.json().catch(() => ({ error: t('errServer') }))
       if (!r.ok) throw new Error(d.error || t('errServer'))
       setItems(prev => prev.map(i => (i.id === it.id ? { ...i, message: d.message } : i)))
+      setNotice(n => ({ ...n, [it.id]: { text: t('generated') } }))
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setNotice(n => ({ ...n, [it.id]: { text: e instanceof Error ? e.message : String(e), error: true } }))
     } finally {
       setBusyId(null)
     }
@@ -99,9 +108,9 @@ export default function OutreachPage() {
     if (!it.message) return
     try {
       await navigator.clipboard.writeText(it.message)
-      setNotice(n => ({ ...n, [it.id]: t('copied') }))
+      setNotice(n => ({ ...n, [it.id]: { text: t('copied') } }))
     } catch {
-      setNotice(n => ({ ...n, [it.id]: t('copyFailed') }))
+      setNotice(n => ({ ...n, [it.id]: { text: t('copyFailed'), error: true } }))
     }
   }
 
@@ -121,7 +130,7 @@ export default function OutreachPage() {
         }),
       })
       const d = await r.json().catch(() => ({ error: t('errServer') }))
-      setNotice(n => ({ ...n, [it.id]: r.ok ? t('taskSent') : (d.error ?? t('errServer')) }))
+      setNotice(n => ({ ...n, [it.id]: r.ok ? { text: t('taskSent') } : { text: d.error ?? t('errServer'), error: true } }))
       if (r.ok && it.status === 'todo') patch(it.id, { status: 'opened' })
     } finally {
       setBusyId(null)
@@ -145,7 +154,7 @@ export default function OutreachPage() {
         <div className="bg-white rounded-2xl border p-5 space-y-4">
           <label className="block text-xs font-semibold text-gray-700">
             {t('offer')}
-            <textarea rows={2} value={offer} placeholder={t('offerPh')}
+            <textarea ref={offerRef} rows={2} value={offer} placeholder={t('offerPh')}
               onChange={e => { setOffer(e.target.value); writeLs('outreach.offer', e.target.value) }}
               className="mt-1 w-full px-3 py-2 rounded-xl border text-sm outline-none focus:border-emerald-400" />
           </label>
@@ -168,6 +177,7 @@ export default function OutreachPage() {
           </div>
           <div className="text-[11px] text-gray-500 space-y-0.5">
             <p>{t('howTo')}</p>
+            <p>{t('statusManual')}</p>
             <p className="text-amber-600">{t('rule')}</p>
           </div>
         </div>
@@ -230,7 +240,7 @@ export default function OutreachPage() {
                       <Copy className="h-3.5 w-3.5" />{t('copy')}
                     </button>
                   )}
-                  {notice[it.id] && <span className="text-xs text-emerald-700 self-center">{notice[it.id]}</span>}
+                  {notice[it.id] && <span className={`text-xs self-center ${notice[it.id].error ? 'text-red-600' : 'text-emerald-700'}`}>{notice[it.id].text}</span>}
                 </div>
 
                 {it.message != null && (
