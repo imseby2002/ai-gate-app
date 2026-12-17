@@ -14351,7 +14351,7 @@
     "quotaOption": "{n} cửa hàng/ngày",
     "account": "Mở bằng tài khoản AdsPower (tùy chọn)",
     "accountNone": "Không dùng, mở trong trình duyệt này",
-    "howTo": "Quy trình: mở trang của họ → tạo và sao chép tin nhắn → bạn tự bấm Kết bạn / Gửi → quay lại đánh dấu tiến độ.",
+    "howTo": "Quy trình: Mở trang → kết bạn / theo dõi ở trang đó → quay lại bấm “Đã kết bạn → Nhắn tin” (tự soạn, sao chép và mở khung chat) → bạn tự bấm Gửi.",
     "rule": "Bạn luôn tự bấm Kết bạn và Gửi; hệ thống không tự động kết bạn hay gửi tin. Nên gửi ít mỗi ngày, một-một và điều chỉnh theo từng cửa hàng để tránh bị nền tảng hạn chế.",
     "statToday": "Hoàn thành hôm nay",
     "statAdded": "Tổng đã kết bạn",
@@ -14380,6 +14380,9 @@
     },
     "generating": "Đang tạo…",
     "generated": "Đã tạo, có thể sửa rồi bấm Sao chép",
-    "statusManual": "Tiến độ bên dưới (Đã kết bạn, Đã chấp nhận…) do bạn tự đánh dấu; hệ thống không tự biết đối phương đã chấp nhận hay chưa."
+    "statusManual": "Tiến độ bên dưới (Đã kết bạn, Đã chấp nhận…) do bạn tự đánh dấu; hệ thống không tự biết đối phương đã chấp nhận hay chưa.",
+    "sendFlow": "Đã kết bạn → Nhắn tin",
+    "sendPrefilled": "Đã mở khung chat và điền sẵn tin nhắn, hãy kiểm tra rồi tự bấm Gửi",
+    "sendPaste": "Đã sao chép tin nhắn và mở trang của họ: vào khung chat, dán (Ctrl+V) rồi tự bấm Gửi"
   }
 }
