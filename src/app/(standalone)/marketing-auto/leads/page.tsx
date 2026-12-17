@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { ArrowLeft, Download, Loader2, PhoneCall, Search, Users } from 'lucide-react'
 import { LEAD_COUNT_OPTIONS } from '@/lib/marketing/leads-shared'
+import { googleCustomerMatchCsv, metaCustomerListCsv } from '@/lib/marketing/ad-audience-export'
 
 type LeadRequest = { query: string; state: string; found?: number; added?: number; error?: string }
 type Job = { id: string; status: string; added: number; duplicated: number; requests: LeadRequest[]; created_at: string }
@@ -130,6 +131,19 @@ export default function LeadsPage() {
     URL.revokeObjectURL(url)
   }
 
+  // 匯出廣告平台客戶名單（只含 Email／電話，不加 BOM，避免標題欄名稱被誤判）
+  function exportAudience(kind: 'google' | 'meta') {
+    const leads = shown.map(o => ({ email: o.raw?.email, emails: o.raw?.emails, phoneE164: o.phone_normalized }))
+    const { csv, count } = kind === 'google' ? googleCustomerMatchCsv(leads) : metaCustomerListCsv(leads)
+    if (count === 0) { setError(t('audienceEmpty')); return }
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${kind === 'google' ? 'google-customer-match' : 'meta-customer-list'}-${new Date().toISOString().slice(0, 10)}.csv`
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
   const running = job && (job.status === 'running' || job.status === 'processing')
 
   return (
@@ -173,6 +187,7 @@ export default function LeadsPage() {
             <p>{t('noDupNote')}</p>
             <p>{t('billingNote')}</p>
             <p className="text-amber-600">{t('legal')}</p>
+            <p>{t('audienceNote')}</p>
           </div>
           {error && <p className="text-sm text-red-600">{error}</p>}
           <button onClick={start} disabled={busy || !!running || !keywords.trim()}
@@ -218,6 +233,14 @@ export default function LeadsPage() {
             <button onClick={exportCsv} disabled={shown.length === 0}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold hover:bg-gray-50 disabled:opacity-50">
               <Download className="h-3.5 w-3.5" />{t('exportCsv')}
+            </button>
+            <button onClick={() => exportAudience('meta')} disabled={shown.length === 0} title={t('audienceHint')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold hover:bg-gray-50 disabled:opacity-50">
+              <Download className="h-3.5 w-3.5" />{t('exportMeta')}
+            </button>
+            <button onClick={() => exportAudience('google')} disabled={shown.length === 0} title={t('audienceHint')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold hover:bg-gray-50 disabled:opacity-50">
+              <Download className="h-3.5 w-3.5" />{t('exportGoogle')}
             </button>
             <a href="/prospect-call" className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold">
               <PhoneCall className="h-3.5 w-3.5" />{t('openCall')}
