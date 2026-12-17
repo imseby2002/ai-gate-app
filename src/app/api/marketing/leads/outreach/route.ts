@@ -2,7 +2,7 @@
  * 社群開發每日目標清單（只記錄進度；開啟、加好友、傳訊都由使用者自己按）
  *
  * GET   /api/marketing/leads/outreach?date=YYYY-MM-DD&quota=5
- *   回傳當天清單；不足 quota 時從名單主檔補上還沒開發過、有 LINE／FB／IG 連結的店家（評分高的優先）
+ *   回傳當天清單；不足 quota 時從名單主檔補上還沒開發過、有 LINE／FB／IG 連結（含官網是粉專）的店家（評分高的優先）
  * PATCH /api/marketing/leads/outreach { id, status?, message? }  更新進度
  */
 import { NextRequest, NextResponse } from 'next/server'
@@ -39,9 +39,8 @@ export async function GET(req: NextRequest) {
     const { data: cands, error: cErr } = await admin.from('prospect_orgs')
       .select('id, raw')
       .eq('user_id', user.id)
-      .or('raw->>line.not.is.null,raw->>facebook.not.is.null,raw->>instagram.not.is.null')
       .order('last_seen_at', { ascending: false })
-      .limit(2000)
+      .limit(5000)
     if (cErr) return NextResponse.json({ error: `讀取名單失敗：${cErr.message}` }, { status: 500 })
     const pool = (cands ?? [])
       .filter(o => !seen.has(o.id))
