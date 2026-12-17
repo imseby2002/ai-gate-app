@@ -1023,7 +1023,8 @@ export default function ProspectCallPage() {
 
   // ── Batch Zalo ZNS send（僅越南門號 +84；無須對方先加 OA 好友） ──────────────
 
-  const vnOrgs = selectedOrgs.filter(o => o.phoneNormalized?.startsWith('+84'))
+  // 只取已勾選的越南門號；直接由 orgs 計算（selectedOrgs 在後面才宣告，先用會讓整頁當掉）
+  const vnOrgs = orgs.filter(o => o.selected && o.phoneNormalized?.startsWith('+84'))
 
   const batchZalo = async () => {
     if (vnOrgs.length === 0) { setError(t('zns.noVnTitle')); return }
