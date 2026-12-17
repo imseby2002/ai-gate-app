@@ -22,6 +22,7 @@ import { subscriptionFirstModel } from '@/lib/ai/proxy-fallback'
 import { generateText } from 'ai'
 import { setUsageUser, trackCost, trackLlm, withUsage } from '@/lib/marketing/usage'
 import { OUTSCRAPER_RECORD_COST, TAVILY_ADVANCED_SEARCH_COST, precheckUsage } from '@/lib/marketing/billing'
+import { LEAD_RECORD_COST, fetchLeadResults, placeToLead, submitLeadSearch } from '@/lib/marketing/leads'
 
 export const maxDuration = 300
 
@@ -94,47 +95,67 @@ async function mapSearch(
 
   const sections: string[] = []
 
-  // Basic info + coordinates + hours via maps/search-v3
+  // Basic info + coordinates + hours：每個關鍵字同時送出 Outscraper 地圖查詢＋聯絡方式附加查詢（leads_n_contacts，
+  // 從店家官網找 Email 與 FB／IG／LINE 等社群連結）；附加查詢在時限內沒完成就退回一般地圖查詢（maps/search-v3）
+  const enrichedNames = new Map<string, ReturnType<typeof placeToLead>>()
+  const started = Date.now()
   if (subOptions.includes('info') || subOptions.includes('coordinates') || subOptions.includes('hours')) {
-    for (const kw of kwList) {
-      const query = `${kw} ${location}`.trim()
+    const lim = Math.min(limit, 100)
+    const pollUntil = started + 70_000
+    const fetchEnriched = async (query: string): Promise<typeof allPlaces | null> => {
+      if (!subOptions.includes('info')) return null
       try {
-        const url = new URL('https://api.app.outscraper.com/maps/search-v3')
-        url.searchParams.set('query', query)
-        url.searchParams.set('limit', String(Math.min(limit, 100)))
-        url.searchParams.set('async', 'false')
-        const res = await fetch(url.toString(), { headers: { 'X-API-KEY': key }, signal: AbortSignal.timeout(60_000) })
-        if (res.ok) {
-          const data = await res.json()
-          const places = (data.data ?? []).flat() as typeof allPlaces
-          trackCost(places.length * OUTSCRAPER_RECORD_COST)
-          // DEBUG: log first result's keys to identify actual field names
-          if (places.length > 0 && allPlaces.length === 0) {
-            console.log('[Outscraper debug] first place keys:', Object.keys(places[0]))
-            console.log('[Outscraper debug] phone fields:', {
-              phone: places[0].phone, phone_1: places[0].phone_1, phone_2: places[0].phone_2,
-              international_phone_format: places[0].international_phone_format,
-              phone_number: places[0].phone_number,
-              name: places[0].name,
-            })
+        const { resultsUrl } = await submitLeadSearch(query, lim, 0)
+        while (Date.now() < pollUntil) {
+          await new Promise(r => setTimeout(r, 5000))
+          const r = await fetchLeadResults(resultsUrl).catch(() => null)
+          if (r?.status === 'Success') {
+            trackCost(r.places.length * LEAD_RECORD_COST)
+            return r.places as typeof allPlaces
           }
-          for (const p of places) {
-            const key2 = `${p.name}|${p.address ?? p.full_address ?? ''}`
-            if (!seen.has(key2)) {
-              seen.add(key2)
-              allPlaces.push(p)
-            }
-          }
+          if (r?.status === 'Failure') return null
         }
+      } catch { /* 送出失敗時退回一般地圖查詢 */ }
+      return null
+    }
+    const fetchPlain = async (query: string): Promise<typeof allPlaces> => {
+      const url = new URL('https://api.app.outscraper.com/maps/search-v3')
+      url.searchParams.set('query', query)
+      url.searchParams.set('limit', String(lim))
+      url.searchParams.set('async', 'false')
+      const res = await fetch(url.toString(), { headers: { 'X-API-KEY': key }, signal: AbortSignal.timeout(60_000) })
+      if (!res.ok) throw new Error(`Outscraper ${res.status}`)
+      const data = await res.json()
+      const places = (data.data ?? []).flat() as typeof allPlaces
+      trackCost(places.length * OUTSCRAPER_RECORD_COST)
+      return places
+    }
+    const perKw = await Promise.all(kwList.map(async kw => {
+      const query = `${kw} ${location}`.trim()
+      const enriched = await fetchEnriched(query)
+      if (enriched) return { places: enriched, enriched: true }
+      try {
+        return { places: await fetchPlain(query), enriched: false }
       } catch (e) {
         sections.push(`⚠️ 地圖搜尋「${kw}」失敗：${String(e)}`)
+        return { places: [] as typeof allPlaces, enriched: false }
+      }
+    }))
+    for (const { places, enriched } of perKw) {
+      for (const p of places) {
+        const key2 = `${p.name}|${p.address ?? p.full_address ?? ''}`
+        if (!p.name || seen.has(key2)) continue
+        seen.add(key2)
+        allPlaces.push(p)
+        if (enriched) enrichedNames.set(p.name, placeToLead(p))
       }
     }
 
     // ── Per-org email discovery via Tavily ────────────────────────────────────
     const emailRegex = /[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}/g
     const orgEmailMap: Record<string, string> = {}
-    const placesToSearch = allPlaces.slice(0, Math.min(limit, 30))
+    // 附加查詢已找過 Email 的店家不再查；時間不夠就略過，避免整個來源逾時
+    const placesToSearch = Date.now() - started > 90_000 ? [] : allPlaces.filter(p => !enrichedNames.get(p.name)?.email).slice(0, Math.min(limit, 30))
     // 最多 10 家，同時查詢（原本逐家依序查，10 家就要好幾分鐘）
     await Promise.allSettled(placesToSearch.slice(0, 10).map(async p => {
       const website = p.website || p.site
@@ -156,13 +177,17 @@ async function mapSearch(
       const website = p.website || p.site
       const category = p.category || p.type
       const reviewCount = p.reviews ?? p.reviews_count
-      const email = orgEmailMap[p.name]
+      const lead = enrichedNames.get(p.name)
+      const email = lead?.email || orgEmailMap[p.name]
       const lineParts: string[] = [`🏢 ${p.name}`]
       if (subOptions.includes('info')) {
         if (address)  lineParts.push(`📍 ${address}`)
         if (phone)    lineParts.push(`📞 ${phone}`)
         if (email)    lineParts.push(`📧 ${email}`)
         if (website)  lineParts.push(`🌐 ${website}`)
+        if (lead?.facebook)  lineParts.push(`Facebook: ${lead.facebook}`)
+        if (lead?.instagram) lineParts.push(`Instagram: ${lead.instagram}`)
+        if (lead?.line)      lineParts.push(`LINE: ${lead.line}`)
         if (category) lineParts.push(`🏷️ ${category}`)
         if (p.rating != null) lineParts.push(`⭐ ${p.rating} (${reviewCount ?? 0} 則評論)`)
       }
