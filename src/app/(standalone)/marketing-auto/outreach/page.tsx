@@ -198,7 +198,7 @@ export default function OutreachPage() {
 
         <div className="bg-white rounded-2xl border p-5 space-y-4">
           <p className="text-[11px] text-gray-500">
-            {t('companyHint')} <a href="/settings#company" className="text-blue-600 underline">{t('companyLink')}</a>
+            {t('companyHint')} <a href="/mkt?tab=brand" className="text-blue-600 underline">{t('companyLink')}</a>
           </p>
           <label className="block text-xs font-semibold text-gray-700">
             {t('offer')}
