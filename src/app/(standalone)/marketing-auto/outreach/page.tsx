@@ -67,6 +67,7 @@ export default function OutreachPage() {
   const [busyId, setBusyId] = useState<string | null>(null)
   const [notice, setNotice] = useState<Record<string, { text: string; error?: boolean }>>({})
   const offerRef = useRef<HTMLTextAreaElement>(null)
+  const [variants, setVariants] = useState<Record<string, string[]>>({})
   const [accounts, setAccounts] = useState<Account[]>([])
   const [accountId, setAccountId] = useState('')
 
@@ -105,12 +106,6 @@ export default function OutreachPage() {
   }
 
   async function genMessage(it: Item): Promise<string | null> {
-    if (!offer.trim()) {
-      setNotice(n => ({ ...n, [it.id]: { text: t('offerRequired'), error: true } }))
-      offerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-      offerRef.current?.focus()
-      return null
-    }
     setBusyId(it.id)
     setNotice(n => ({ ...n, [it.id]: { text: t('generating') } }))
     try {
@@ -119,8 +114,15 @@ export default function OutreachPage() {
         body: JSON.stringify({ id: it.id, offer, language: locale }),
       })
       const d = await r.json().catch(() => ({ error: t('errServer') }))
-      if (!r.ok) throw new Error(d.error || t('errServer'))
+      if (!r.ok) {
+        if (d.needsCompany) {
+          offerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          offerRef.current?.focus()
+        }
+        throw new Error(d.error || t('errServer'))
+      }
       setItems(prev => prev.map(i => (i.id === it.id ? { ...i, message: d.message } : i)))
+      setVariants(v => ({ ...v, [it.id]: Array.isArray(d.variants) ? d.variants : [d.message] }))
       setNotice(n => ({ ...n, [it.id]: { text: t('generated') } }))
       return d.message as string
     } catch (e) {
@@ -133,7 +135,6 @@ export default function OutreachPage() {
 
   // 加好友後一鍵：產生訊息（沒有才產生）→ 複製 → 開啟對方聊天視窗（能帶入文字的平台會直接帶入）→ 標記已傳訊。送出仍由使用者自己按
   async function sendFlow(it: Item) {
-    if (!offer.trim() && !it.message) { await genMessage(it); return }
     // 先同步開新視窗，避免等 AI 產生後被瀏覽器擋彈出視窗
     const win = window.open('about:blank', '_blank')
     if (win) win.opener = null
@@ -196,6 +197,9 @@ export default function OutreachPage() {
         </div>
 
         <div className="bg-white rounded-2xl border p-5 space-y-4">
+          <p className="text-[11px] text-gray-500">
+            {t('companyHint')} <a href="/settings#company" className="text-blue-600 underline">{t('companyLink')}</a>
+          </p>
           <label className="block text-xs font-semibold text-gray-700">
             {t('offer')}
             <textarea ref={offerRef} rows={2} value={offer} placeholder={t('offerPh')}
@@ -291,6 +295,17 @@ export default function OutreachPage() {
                   {notice[it.id] && <span className={`text-xs self-center ${notice[it.id].error ? 'text-red-600' : 'text-emerald-700'}`}>{notice[it.id].text}</span>}
                 </div>
 
+                {(variants[it.id]?.length ?? 0) > 1 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] text-gray-500">{t('pickVariant')}</span>
+                    {variants[it.id].map((v, i) => (
+                      <button key={i} onClick={() => patch(it.id, { message: v })}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border ${it.message === v ? 'bg-emerald-600 text-white border-emerald-600' : 'text-gray-600 hover:bg-gray-50'}`}>
+                        {t(`variant${i + 1}`)}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 {it.message != null && (
                   <textarea rows={3} defaultValue={it.message ?? ''} key={it.message ?? ''}
                     onBlur={e => { if (e.target.value !== it.message) patch(it.id, { message: e.target.value }) }}
