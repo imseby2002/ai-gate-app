@@ -68,6 +68,7 @@ export default function OutreachPage() {
   const [notice, setNotice] = useState<Record<string, { text: string; error?: boolean }>>({})
   const offerRef = useRef<HTMLTextAreaElement>(null)
   const [variants, setVariants] = useState<Record<string, string[]>>({})
+  const [picked, setPicked] = useState<Record<string, string[]>>({})
   const [accounts, setAccounts] = useState<Account[]>([])
   const [accountId, setAccountId] = useState('')
 
@@ -123,6 +124,7 @@ export default function OutreachPage() {
       }
       setItems(prev => prev.map(i => (i.id === it.id ? { ...i, message: d.message } : i)))
       setVariants(v => ({ ...v, [it.id]: Array.isArray(d.variants) ? d.variants : [d.message] }))
+      setPicked(v => ({ ...v, [it.id]: Array.isArray(d.picked) ? d.picked : [] }))
       setNotice(n => ({ ...n, [it.id]: { text: t('generated') } }))
       return d.message as string
     } catch (e) {
@@ -295,6 +297,9 @@ export default function OutreachPage() {
                   {notice[it.id] && <span className={`text-xs self-center ${notice[it.id].error ? 'text-red-600' : 'text-emerald-700'}`}>{notice[it.id].text}</span>}
                 </div>
 
+                {(picked[it.id]?.length ?? 0) > 0 && (
+                  <p className="text-[11px] text-gray-500">{t('pickedProducts', { names: picked[it.id].join('、') })}</p>
+                )}
                 {(variants[it.id]?.length ?? 0) > 1 && (
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="text-[11px] text-gray-500">{t('pickVariant')}</span>

@@ -1,6 +1,6 @@
 /**
  * POST /api/marketing/leads/outreach/message { id, offer?, language }
- * 依「公司資料」（品牌、產品、賣點、客群）＋本次推廣重點（選填）＋店家資料，產生 3 種角度的開場訊息
+ * 依「公司資料」（品牌、產品、賣點、客群）＋本次推廣重點（選填）＋店家資料，先依對方產業挑 1～2 項相關產品，再產生 3 種角度的開場訊息
  * （痛點／優惠／好奇），由使用者挑一則自己貼上送出；依實際用量扣點
  */
 import { NextRequest, NextResponse } from 'next/server'
@@ -22,15 +22,23 @@ function extractVariants(text: string): string[] {
   return out.slice(0, 3)
 }
 
-async function companyContext(): Promise<string> {
+/** 取出 ===PICK=== 行：AI 依對方產業挑選的產品名稱（只保留確實在產品清單內的） */
+function extractPicked(text: string, names: string[]): string[] {
+  const m = text.match(/===PICK===\s*([\s\S]*?)\s*(?====V\d===|===END===)/)
+  if (!m) return []
+  return names.filter(n => m[1].includes(n)).slice(0, 2)
+}
+
+async function companyContext(): Promise<{ text: string; productNames: string[] }> {
   try {
     const c = await currentDataOwner()
-    if (!c) return ''
+    if (!c) return { text: '', productNames: [] }
     const p = await loadCompanyProfile(c.admin, c.ownerId)
-    const products = (p.productList ?? []).slice(0, 5)
-      .map(x => `- ${x.name}${x.price ? `（${x.price}）` : ''}${x.slogan ? `：${x.slogan}` : ''}${x.description ? `｜${x.description.slice(0, 150)}` : ''}`)
+    const list = (p.productList ?? []).slice(0, 15)
+    const products = list
+      .map(x => `- ${x.name}${x.price ? `（${x.price}）` : ''}${x.slogan ? `：${x.slogan}` : ''}${x.description ? `｜${x.description.slice(0, 220)}` : ''}`)
       .join('\n')
-    return [
+    const text = [
       p.companyName && `公司名稱：${p.companyName}`,
       p.industry && `產業：${p.industry}`,
       p.products && `主要產品／服務：${p.products}`,
@@ -40,8 +48,9 @@ async function companyContext(): Promise<string> {
       p.description && `品牌故事：${p.description.slice(0, 400)}`,
       p.brandTone && `品牌語氣：${p.brandTone}`,
     ].filter(Boolean).join('\n')
+    return { text, productNames: list.map(x => x.name).filter(Boolean) }
   } catch {
-    return ''
+    return { text: '', productNames: [] }
   }
 }
 
@@ -63,7 +72,7 @@ export async function POST(req: NextRequest) {
     .eq('id', body.id ?? '').eq('user_id', user.id).maybeSingle()
   if (!item) return NextResponse.json({ error: '找不到此項目' }, { status: 404 })
 
-  const company = await companyContext()
+  const { text: company, productNames } = await companyContext()
   if (!company && !offer) {
     return NextResponse.json({ error: '尚未設定公司資料，請到「公司資料」填寫產品與賣點，或在上方填寫本次推廣重點', needsCompany: true }, { status: 400 })
   }
@@ -91,6 +100,10 @@ ${org?.raw?.rating ? `Google 評分：${org.raw.rating}${reviews ? `（${reviews
 ${company || '（未設定）'}
 ${offer ? `\n【這次要主推的重點／優惠】\n${offer}` : ''}
 
+【第一步：依對方產業挑產品】
+${productNames.length > 1 ? `先判斷「${org?.raw?.rawCategory || org?.ai_category || '這家店'}」這類店家日常營運最常遇到的問題，再從我們的產品清單中挑出最能解決它的 1～2 項（名稱必須與清單完全相同）。三則訊息只能講這 1～2 項，其他產品、公司全部模組一律不提。${offer ? '若上面有「這次要主推的重點」，以它為優先。' : ''}` : '只講與對方店家最相關的一個好處。'}
+痛點必須是這個產業真實常見的營運情境（例如旅宿業：多平台房況手動改、怕超賣、深夜詢問沒人回），用老闆的日常語言描述，不要用我們的功能名稱。
+
 【三則的角度】
 V1 痛點型：點出這類店家最常見、最花錢或最累的一個具體問題，再說我們怎麼解決
 V2 好處型：直接給一個看得見的好處或零風險誘因（免費試用、免費健檢、先看示範等；只能用上面資料提到的優惠，沒有就用「先免費看示範」）
@@ -105,6 +118,8 @@ V3 好奇型：用一個關於對方店的觀察（評分、類別、地區）�
 - 不加連結、hashtag、emoji 最多 1 個，不留 [ ] 這類待填空格
 
 只輸出下面格式：
+===PICK===
+（挑選的產品名稱，用「、」分隔）
 ===V1===
 （訊息）
 ===V2===
@@ -118,8 +133,9 @@ V3 好奇型：用一個關於對方店的觀察（評分、類別、地區）�
     await chargeUsage(user.id, r.costUsd, '社群開發：AI 開場訊息')
     const variants = extractVariants(r.text)
     if (variants.length === 0) throw new Error('AI 回覆內容不完整，請再按一次')
+    const picked = extractPicked(r.text, productNames)
     await admin.from('lead_outreach').update({ message: variants[0], updated_at: new Date().toISOString() }).eq('id', item.id)
-    return NextResponse.json({ message: variants[0], variants, usedCompany: !!company })
+    return NextResponse.json({ message: variants[0], variants, picked, usedCompany: !!company })
   } catch (e) {
     return NextResponse.json({ error: `產生訊息失敗：${e instanceof Error ? e.message : String(e)}` }, { status: 500 })
   }
