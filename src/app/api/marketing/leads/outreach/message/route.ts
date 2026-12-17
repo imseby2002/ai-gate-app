@@ -8,7 +8,14 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { generateSimple } from '@/lib/ai/proxy-fallback'
 import { chargeUsage, precheckUsage } from '@/lib/marketing/billing'
 
-export const maxDuration = 60
+export const maxDuration = 120
+
+/** 取出 ===MSG=== 與 ===END=== 之間的訊息本文；排除模型的工具／系統字樣 */
+function extractMessage(text: string): string {
+  const m = text.match(/===MSG===\s*([\s\S]*?)\s*===END===/)
+  const body = (m?.[1] ?? '').trim()
+  return /NO[-_ ]?TOOL|<\/?tool|```/i.test(body) ? '' : body
+}
 
 const LANG_NAME: Record<string, string> = { 'zh-TW': '繁體中文', en: 'English', vi: 'Tiếng Việt' }
 const CHANNEL_NAME: Record<string, string> = { line: 'LINE', facebook: 'Facebook Messenger', instagram: 'Instagram 私訊' }
@@ -35,22 +42,35 @@ export async function POST(req: NextRequest) {
   const org = (Array.isArray(item.org) ? item.org[0] : item.org) as { name?: string; address?: string; ai_category?: string; raw?: { rawCategory?: string; rating?: number } } | null
   try {
     const r = await generateSimple('content', {
-      system: `你是業務開發助理。請用${lang}寫一則透過 ${CHANNEL_NAME[item.channel] ?? item.channel} 傳給店家的第一則訊息：
-- 3～5 句、口語、有禮貌，像真人一對一寫的，不要群發廣告腔
-- 先提到對方店名或特色，再用一句話說明我們能幫上什麼，最後用一個簡單問題邀請回覆
-- 不誇大、不保證效果、不加連結、不加 hashtag
-- 只輸出訊息本文`,
-      prompt: `店家：${org?.name ?? ''}
+      system: `你是業務開發助理，只負責寫一則訊息，不使用任何工具、不提問、不解釋。`,
+      prompt: `請用${lang}寫一則透過 ${CHANNEL_NAME[item.channel] ?? item.channel} 傳給這家店的第一則訊息。
+
+【店家】
+名稱：${org?.name ?? ''}
 類別：${org?.raw?.rawCategory || org?.ai_category || ''}
 地址：${org?.address ?? ''}
 ${org?.raw?.rating ? `Google 評分：${org.raw.rating}` : ''}
 
-我們的產品／服務：${offer}`,
-      maxOutputTokens: 600,
-      temperature: 0.8,
-    }, { feature: 'marketing', timeoutMs: 45000 })
+【我們的產品／服務】
+${offer}
+
+【寫法】
+- 3～5 句、口語、有禮貌，像真人一對一寫的，不要群發廣告腔
+- 開頭先打招呼並提到對方店名或特色
+- 用一句話說明我們能幫上對方什麼（依上面的產品／服務）
+- 結尾用一個簡單問題邀請回覆
+- 不誇大、不保證效果、不加連結、不加 hashtag、不要署名欄位或 [ ] 這類待填空格
+
+只輸出下面格式，訊息本文放在兩個標記之間：
+===MSG===
+（訊息本文）
+===END===`,
+      maxOutputTokens: 800,
+      temperature: 0.7,
+    }, { feature: 'marketing', timeoutMs: 45000, validate: t => extractMessage(t).length >= 30 })
     await chargeUsage(user.id, r.costUsd, '社群開發：AI 開場訊息')
-    const message = r.text.trim()
+    const message = extractMessage(r.text)
+    if (message.length < 30) throw new Error('AI 回覆內容不完整，請再按一次')
     await admin.from('lead_outreach').update({ message, updated_at: new Date().toISOString() }).eq('id', item.id)
     return NextResponse.json({ message })
   } catch (e) {
