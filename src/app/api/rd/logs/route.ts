@@ -1,7 +1,7 @@
 import { getUnitContext } from '@/lib/auth/unit-access'
 import { NextRequest, NextResponse } from 'next/server'
 import { summarizeChat } from '@/lib/rd/summarize'
-import { cleanAttachments, signAttachments, removeAttachments, type LogAttachment } from '@/lib/logs/attachments'
+import { cleanAttachments, signAttachments, removeAttachments, stampAttachments, type LogAttachment } from '@/lib/logs/attachments'
 
 export const maxDuration = 60
 
@@ -17,6 +17,9 @@ export interface RdLogItem {
   userId?: string | null
   editable: boolean
   attachments?: LogAttachment[]
+  ai_analysis?: string | null
+  ai_analyzed_at?: string | null
+  ai_analyzed_by?: string | null
   created_at: string
   updated_at?: string
 }
@@ -35,7 +38,7 @@ export async function GET(req: NextRequest) {
   const since = new Date(Date.now() - days * 86400_000).toISOString()
 
   const [logsRes, recipesRes, expRes, sensRes, knowRes] = await Promise.all([
-    db.from('rd_logs').select('id, chat_id, user_id, user_name, title, summary, attachments, created_at, updated_at')
+    db.from('rd_logs').select('id, chat_id, user_id, user_name, title, summary, attachments, ai_analysis, ai_analyzed_at, ai_analyzed_by, created_at, updated_at')
       .eq('owner_id', ctx.ownerId).gte('updated_at', since).order('updated_at', { ascending: false }).limit(300),
     db.from('rd_recipes').select('id, name, category, cup_size, source, created_at, updated_at')
       .eq('owner_id', ctx.ownerId).gte('updated_at', since).order('updated_at', { ascending: false }).limit(200),
@@ -60,6 +63,7 @@ export async function GET(req: NextRequest) {
       userId: l.user_id,
       editable: !isChat && (ctx.isAdmin || !l.user_id || l.user_id === ctx.userId),
       attachments: cleanAttachments(l.attachments, ''),
+      ai_analysis: l.ai_analysis, ai_analyzed_at: l.ai_analyzed_at, ai_analyzed_by: l.ai_analyzed_by,
       created_at: isChat ? l.updated_at : l.created_at,
       updated_at: l.updated_at,
     })
@@ -123,10 +127,11 @@ export async function POST(req: NextRequest) {
     const title = s(b.title), summary = s(b.summary)
     if (!title && !summary) return NextResponse.json({ error: '標題或內容必填' }, { status: 400 })
     const now = new Date().toISOString()
+    const me = await nameOf(ctx, ctx.userId)
     const { data, error } = await ctx.admin.from('rd_logs').insert({
-      owner_id: ctx.ownerId, chat_id: null, user_id: ctx.userId, user_name: await nameOf(ctx, ctx.userId),
+      owner_id: ctx.ownerId, chat_id: null, user_id: ctx.userId, user_name: me,
       title: title || '研發日誌', summary: summary || title,
-      attachments: cleanAttachments(b.attachments, `rd/${ctx.ownerId}/`),
+      attachments: stampAttachments(cleanAttachments(b.attachments, `rd/${ctx.ownerId}/`), [], { id: ctx.userId, name: me }),
       created_at: now, updated_at: now,
     }).select('id').single()
     if (error) return NextResponse.json({ error: error.message }, { status: 500 })
@@ -162,7 +167,7 @@ export async function PATCH(req: NextRequest) {
   const title = s(b.title), summary = s(b.summary)
   if (!title && !summary) return NextResponse.json({ error: '標題或內容必填' }, { status: 400 })
   const prev = cleanAttachments(log.attachments, '')
-  const next = cleanAttachments(b.attachments, `rd/${ctx.ownerId}/`)
+  const next = stampAttachments(cleanAttachments(b.attachments, `rd/${ctx.ownerId}/`), prev, { id: ctx.userId, name: await nameOf(ctx, ctx.userId) })
   const { error } = await ctx.admin.from('rd_logs').update({
     title: title || '研發日誌', summary: summary || title, attachments: next, updated_at: new Date().toISOString(),
   }).eq('id', log.id)

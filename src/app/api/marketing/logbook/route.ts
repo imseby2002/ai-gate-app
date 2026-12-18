@@ -5,7 +5,7 @@ import { getSkill } from '@/lib/skills/registry'
 import { marketingCompany } from '@/lib/marketing/company'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { chainText } from '@/lib/ai/proxy-fallback'
-import { cleanAttachments, signAttachments, removeAttachments, type LogAttachment } from '@/lib/logs/attachments'
+import { cleanAttachments, signAttachments, removeAttachments, stampAttachments, type LogAttachment } from '@/lib/logs/attachments'
 
 type Admin = ReturnType<typeof createAdminClient>
 
@@ -43,6 +43,9 @@ export interface MarketingLogEntry {
   credits?: number
   attachments?: LogAttachment[]
   editable?: boolean
+  ai_analysis?: string | null
+  ai_analyzed_at?: string | null
+  ai_analyzed_by?: string | null
   created_at: string
 }
 
@@ -119,7 +122,7 @@ export async function GET(req: NextRequest) {
       .limit(50),
     // H. 既有日誌表記錄（含手動與 AI 報告，容錯若尚未 migrate）
     c.admin.from('mkt_logs')
-      .select('id, owner_id, user_id, user_name, type, category, title, summary, details, credits, attachments, created_at')
+      .select('id, owner_id, user_id, user_name, type, category, title, summary, details, credits, attachments, ai_analysis, ai_analyzed_at, ai_analyzed_by, created_at')
       .eq('owner_id', c.ownerId)
       .gte('created_at', since)
       .order('created_at', { ascending: false })
@@ -272,6 +275,7 @@ export async function GET(req: NextRequest) {
       credits: Number(log.credits) || 0,
       attachments: cleanAttachments(log.attachments, ''),
       editable: log.type === 'manual',
+      ai_analysis: log.ai_analysis, ai_analyzed_at: log.ai_analyzed_at, ai_analyzed_by: log.ai_analyzed_by,
       created_at: log.created_at,
     })
   }
@@ -350,7 +354,7 @@ export async function POST(req: NextRequest) {
       title: title || '日常工作日誌',
       summary,
       details: b.details || {},
-      attachments: cleanAttachments(b.attachments, `marketing/${c.ownerId}/`),
+      attachments: stampAttachments(cleanAttachments(b.attachments, `marketing/${c.ownerId}/`), [], { id: c.userId, name: currentUserName }),
       created_at: now,
       updated_at: now,
     }).select().maybeSingle()
@@ -507,7 +511,8 @@ export async function PATCH(req: NextRequest) {
   if (!title && !summary) return NextResponse.json({ error: '標題或內容必填' }, { status: 400 })
   const { data: prev } = await c.admin.from('mkt_logs').select('id, type, attachments').eq('id', id).eq('owner_id', c.ownerId).maybeSingle()
   if (!prev || prev.type !== 'manual') return NextResponse.json({ error: '只能修改手動日誌' }, { status: 403 })
-  const next = cleanAttachments(b.attachments, `marketing/${c.ownerId}/`)
+  const me = (await staffNames(c.admin, [c.userId]))[c.userId] || '行銷同仁'
+  const next = stampAttachments(cleanAttachments(b.attachments, `marketing/${c.ownerId}/`), cleanAttachments(prev.attachments, ''), { id: c.userId, name: me })
   const patch: Record<string, unknown> = { title: title || '日常工作日誌', summary, attachments: next, updated_at: new Date().toISOString() }
   if (b.category) patch.category = String(b.category)
   const { error } = await c.admin.from('mkt_logs').update(patch).eq('id', id)
