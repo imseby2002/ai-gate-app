@@ -10,6 +10,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { InstallAppButton } from '@/components/install-app-button'
+import { uploadAuditRecording } from '@/lib/audit/upload-recording'
 
 type Res = { label: string; width: number; height: number; bitrate: number }
 
@@ -102,18 +103,8 @@ export default function AuditRecorderPage() {
     setUploadMsg('上傳到系統中…')
     try {
       const thumb = kind === 'video' ? await makeThumbFromVideo(blob) : await makeThumbFromImage(blob)
-      const fd = new FormData()
-      fd.append('file', blob, filename)
-      fd.append('kind', kind)
-      fd.append('store', store || 'unknown')
-      if (thumb) fd.append('thumb', thumb, 'thumb.jpg')
-      const res = await fetch('/api/audit/recordings', { method: 'POST', body: fd })
-      const data = await res.json().catch(() => ({}))
-      if (res.ok && data.ok) {
-        setUploadMsg(`已上傳系統：${filename}`)
-      } else {
-        setUploadMsg(`上傳失敗：${data.error ?? res.status}${tail}`)
-      }
+      await uploadAuditRecording({ file: blob, filename, kind, store: store || 'unknown', thumb })
+      setUploadMsg(`已上傳系統：${filename}`)
     } catch (e: any) {
       setUploadMsg(`上傳失敗：${e?.message ?? '網路錯誤'}${tail}`)
     } finally {

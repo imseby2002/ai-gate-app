@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { InstallAppButton } from '@/components/install-app-button'
+import { uploadAuditRecording } from '@/lib/audit/upload-recording'
 
 type InspCategory =
   | 'hygiene'        // 1. 門市環境+衛生+擺設+隨手習慣
@@ -135,16 +136,9 @@ export default function AuditInspectionPage() {
     setAnalyzingPath('')
   }
 
-  // 真正把檔案存到伺服器（Supabase Storage，稍後由排程搬到 Google Drive）
+  // 真正把檔案存到伺服器：直接傳到 Supabase Storage（繞過 Vercel 4.5MB API 上限），再由排程搬到 Google Drive
   const uploadRecording = async (file: File, kind: 'video' | 'photo') => {
-    const fd = new FormData()
-    fd.append('file', file)
-    fd.append('kind', kind)
-    fd.append('store', store)
-    const res = await fetch('/api/audit/recordings', { method: 'POST', body: fd })
-    const d = await res.json().catch(() => ({}))
-    if (!res.ok) throw new Error(d.error || t('uploadFailed'))
-    return d
+    return uploadAuditRecording({ file, filename: file.name, kind, store })
   }
 
   const handlePhotoSelect = (e: ChangeEvent<HTMLInputElement>) => {
