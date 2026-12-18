@@ -369,7 +369,10 @@
       "skipSignup": "免註冊",
       "skipSignupTip": "新增時直接用初始密碼建立帳號",
       "provisionPicked": "為勾選者建立帳號（{n}）",
-      "provisionConfirm": "用員工初始密碼為 {n} 個 Email 直接建立帳號（免註冊）？"
+      "provisionConfirm": "用員工初始密碼為 {n} 個 Email 直接建立帳號（免註冊）？",
+      "resetPw": "重設密碼為初始密碼",
+      "resetPwConfirm": "將 {email} 的登入密碼重設為公司初始密碼？（適用於離職換人接手帳號）",
+      "resetPwDone": "密碼已重設為公司初始密碼"
     }
   },
   "Chat": {

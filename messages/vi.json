@@ -369,7 +369,10 @@
       "skipSignup": "Không cần đăng ký",
       "skipSignupTip": "Tạo tài khoản bằng mật khẩu ban đầu khi thêm",
       "provisionPicked": "Tạo tài khoản cho người đã chọn ({n})",
-      "provisionConfirm": "Tạo tài khoản cho {n} email bằng mật khẩu ban đầu (không cần đăng ký)?"
+      "provisionConfirm": "Tạo tài khoản cho {n} email bằng mật khẩu ban đầu (không cần đăng ký)?",
+      "resetPw": "Đặt lại mật khẩu về mật khẩu ban đầu",
+      "resetPwConfirm": "Đặt lại mật khẩu đăng nhập của {email} về mật khẩu ban đầu của công ty? (dùng khi nhân viên cũ nghỉ việc, người mới tiếp nhận tài khoản)",
+      "resetPwDone": "Đã đặt lại mật khẩu về mật khẩu ban đầu của công ty"
     }
   },
   "Chat": {
