@@ -29,6 +29,7 @@ export default function AuditInspectionPage() {
   const t = useTranslations('AuditInspection')
   const CATEGORIES = CATEGORY_KEYS.map(key => ({ key, title: t(`cat_${key}_title`), desc: t(`cat_${key}_desc`), badge: t(`cat_${key}_badge`) }))
   const [stores, setStores] = useState<string[]>([])
+  const [storeList, setStoreList] = useState<{ code: string; name: string }[]>([])
   const [store, setStore] = useState('')
   const [selectedCat, setSelectedCat] = useState<InspCategory>('hygiene')
   const [auditorName, setAuditorName] = useState('')
@@ -81,7 +82,8 @@ export default function AuditInspectionPage() {
     fetch('/api/inv/stores').then(r => r.ok ? r.json() : null).then(d => {
       if (d?.stores?.length) {
         setStores(d.stores)
-        setStore(d.stores[0])
+        setStoreList(Array.isArray(d.store_list) ? d.store_list : d.stores.map((c: string) => ({ code: c, name: c })))
+        setStore(d.active_store && d.stores.includes(d.active_store) ? d.active_store : d.stores[0])
       }
     }).catch(() => {})
   }, [])
@@ -267,16 +269,16 @@ export default function AuditInspectionPage() {
           <div className="flex items-center gap-1.5 border rounded-lg px-2 py-1 bg-background text-xs">
             <Store className="h-3.5 w-3.5 text-muted-foreground" />
             <span className="text-muted-foreground">{t('storeLabel')}</span>
-            <input
-              list="insp-stores"
+            <select
               value={store}
               onChange={e => setStore(e.target.value)}
-              className="w-24 font-bold bg-transparent outline-none"
-              placeholder="YL"
-            />
-            <datalist id="insp-stores">
-              {stores.map(s => <option key={s} value={s} />)}
-            </datalist>
+              className="min-w-[7rem] max-w-[14rem] font-bold bg-transparent outline-none cursor-pointer"
+            >
+              {!stores.includes(store) && store && <option value={store}>{store}</option>}
+              {(storeList.length ? storeList : stores.map(c => ({ code: c, name: c }))).map(s => (
+                <option key={s.code} value={s.code}>{s.name && s.name !== s.code ? `${s.code}（${s.name}）` : s.code}</option>
+              ))}
+            </select>
           </div>
 
           <InstallAppButton />
