@@ -348,20 +348,8 @@ export async function POST(req: NextRequest) {
     }).select().maybeSingle()
 
     if (error) {
-      // 容錯若 mkt_logs 尚未在資料庫建立
-      return NextResponse.json({
-        ok: true,
-        item: {
-          id: 'temp_' + Date.now(),
-          type: 'manual',
-          category,
-          title: title || '日常工作日誌',
-          summary,
-          staff: currentUserName,
-          created_at: now,
-        },
-        notice: '日誌已記錄',
-      })
+      console.error('[marketing/logbook] insert failed:', error)
+      return NextResponse.json({ error: `日誌儲存失敗：${error.message}` }, { status: 500 })
     }
     return NextResponse.json({ ok: true, item: data })
   }
