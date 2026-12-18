@@ -7,6 +7,12 @@ async function getRdUser() {
   return { user: { id: ctx.ownerId }, supabase: ctx.admin , status: ctx.status }
 }
 
+// 日期無效時用現在時間，避免 toISOString 拋錯
+function validDate(v: unknown): string {
+  const d = v ? new Date(String(v)) : null
+  return d && !isNaN(d.getTime()) ? d.toISOString() : new Date().toISOString()
+}
+
 export async function POST(req: NextRequest) {
   const { user, supabase , status } = await getRdUser()
   if (!user) return NextResponse.json({ error: status === 401 ? 'Unauthorized' : 'Forbidden' }, { status })
@@ -34,8 +40,8 @@ export async function POST(req: NextRequest) {
       owner_id: user.id,
       title: title || '研發記錄',
       summary: summary || title,
-      chat_id: '',
-      updated_at: r.date ? new Date(String(r.date)).toISOString() : new Date().toISOString(),
+      chat_id: null,
+      updated_at: validDate(r.date),
     })
   }
 
