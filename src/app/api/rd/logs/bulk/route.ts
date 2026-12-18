@@ -4,7 +4,7 @@ import { getUnitContext } from '@/lib/auth/unit-access'
 async function getRdUser() {
   const ctx = await getUnitContext('rd')
   if (!ctx.ok) return { user: null, supabase: ctx.admin , status: ctx.status }
-  return { user: { id: ctx.ownerId }, supabase: ctx.admin , status: ctx.status }
+  return { user: { id: ctx.ownerId, me: ctx.userId }, supabase: ctx.admin , status: ctx.status }
 }
 
 // 日期無效時用現在時間，避免 toISOString 拋錯
@@ -21,6 +21,9 @@ export async function POST(req: NextRequest) {
   if (!Array.isArray(rows) || rows.length === 0) {
     return NextResponse.json({ error: '沒有可匯入的資料' }, { status: 400 })
   }
+
+  const { data: prof } = await supabase.from('profiles').select('full_name, email').eq('id', user.me).maybeSingle()
+  const userName = String(prof?.full_name || prof?.email || '').trim() || '研發同仁'
 
   const errors: { line: number; reason: string }[] = []
   const toInsert: Record<string, unknown>[] = []
@@ -41,6 +44,8 @@ export async function POST(req: NextRequest) {
       title: title || '研發記錄',
       summary: summary || title,
       chat_id: null,
+      user_id: user.me,
+      user_name: userName,
       updated_at: validDate(r.date),
     })
   }

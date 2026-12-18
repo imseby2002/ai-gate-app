@@ -5,8 +5,9 @@ import {
   NotebookPen, Sparkles, Loader2, CheckCircle2, XCircle,
   MessageSquare, Calendar, Plus, Search, Trash2, Copy, Check,
   ExternalLink, Layers, ArrowUpRight, Megaphone, Send, ShieldCheck,
-  Palette, Bot, User, Filter, RefreshCw
+  Palette, Bot, User, Filter, RefreshCw, Pencil
 } from 'lucide-react'
+import { AttachmentPicker, AttachmentList, type LogAttachment } from '@/components/logs/LogAttachments'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 
@@ -21,6 +22,8 @@ interface LogItem {
   userId?: string
   status?: string
   credits?: number
+  attachments?: LogAttachment[]
+  editable?: boolean
   created_at: string
 }
 
@@ -79,6 +82,8 @@ export default function MarketingLogbookPage() {
   const [newTitle, setNewTitle] = useState('')
   const [newSummary, setNewSummary] = useState('')
   const [newCategory, setNewCategory] = useState('manual')
+  const [newFiles, setNewFiles] = useState<LogAttachment[]>([])
+  const [editingId, setEditingId] = useState('')
   const [creating, setCreating] = useState(false)
 
   // 複製回饋
@@ -129,26 +134,45 @@ export default function MarketingLogbookPage() {
     setCreating(true)
     try {
       const res = await fetch('/api/marketing/logbook', {
-        method: 'POST',
+        method: editingId ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          action: 'create_manual',
+          ...(editingId ? { id: editingId } : { action: 'create_manual' }),
           title: newTitle.trim(),
           summary: newSummary.trim(),
           category: newCategory,
+          attachments: newFiles.map(a => ({ path: a.path, name: a.name, type: a.type, size: a.size })),
         })
       })
       if (res.ok) {
-        setNewTitle('')
-        setNewSummary('')
-        setShowNew(false)
+        closeForm()
         load()
       } else {
-        alert(t('addFailed'))
+        const j = await res.json().catch(() => ({}))
+        alert(j.error || t('addFailed'))
       }
     } finally {
       setCreating(false)
     }
+  }
+
+  function closeForm() {
+    setNewTitle('')
+    setNewSummary('')
+    setNewCategory('manual')
+    setNewFiles([])
+    setEditingId('')
+    setShowNew(false)
+  }
+
+  function startEdit(item: LogItem) {
+    setEditingId(item.id)
+    setNewTitle(item.title)
+    setNewSummary(item.summary)
+    setNewCategory(item.category)
+    setNewFiles(item.attachments ?? [])
+    setShowNew(true)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
   // 複製文字
@@ -233,7 +257,7 @@ export default function MarketingLogbookPage() {
           </select>
 
           <button
-            onClick={() => setShowNew(v => !v)}
+            onClick={() => { if (showNew) closeForm(); else setShowNew(true) }}
             className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 text-xs sm:text-sm font-medium hover:bg-indigo-100 transition-colors"
           >
             <Plus className="h-4 w-4" />
@@ -257,11 +281,11 @@ export default function MarketingLogbookPage() {
           <div className="flex items-center justify-between">
             <h3 className="font-semibold text-sm text-indigo-950 flex items-center gap-2">
               <NotebookPen className="h-4 w-4 text-indigo-600" />
-              {t('newTitle')}
+              {editingId ? '修改日誌' : t('newTitle')}
             </h3>
             <button
               type="button"
-              onClick={() => setShowNew(false)}
+              onClick={closeForm}
               className="text-gray-400 hover:text-gray-600 text-xs"
             >
               {t('cancel')}
@@ -305,10 +329,12 @@ export default function MarketingLogbookPage() {
             required
           />
 
+          <AttachmentPicker scope="marketing" value={newFiles} onChange={setNewFiles} />
+
           <div className="flex justify-end gap-2">
             <button
               type="button"
-              onClick={() => setShowNew(false)}
+              onClick={closeForm}
               className="px-3 py-1.5 rounded-lg text-xs font-medium text-gray-600 hover:bg-gray-100"
             >
               {t('cancel')}
@@ -519,6 +545,15 @@ export default function MarketingLogbookPage() {
                           {item.staff}
                         </span>
                         <span className="text-xs text-gray-400">{dateStr}</span>
+                        {item.editable && (
+                          <button
+                            onClick={() => startEdit(item)}
+                            title="修改"
+                            className="opacity-0 group-hover:opacity-100 text-gray-400 hover:text-indigo-600 transition-opacity p-0.5"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                         {isManual && (
                           <button
                             onClick={() => handleDelete(item.id)}
@@ -534,6 +569,7 @@ export default function MarketingLogbookPage() {
                     <div className="mt-2 text-xs sm:text-sm text-gray-600 whitespace-pre-wrap leading-relaxed">
                       {item.summary || '—'}
                     </div>
+                    <AttachmentList items={item.attachments} />
 
                     <div className="mt-3 flex items-center justify-between text-[11px] text-gray-400 pt-2 border-t border-gray-50">
                       <div className="flex items-center gap-3">
