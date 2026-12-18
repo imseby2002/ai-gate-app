@@ -6350,7 +6350,16 @@
     "findingsLabel": "Key on-site observations:",
     "analysisLabel": "Expert workflow & compliance analysis:",
     "recommendationsLabel": "Concrete actionable improvements:",
-    "bringToDiscussAi": "Bring this diagnosis into \"Audit Discussion AI\" for deeper discussion"
+    "bringToDiscussAi": "Bring this diagnosis into \"Audit Discussion AI\" for deeper discussion",
+    "uploadFailed": "Upload failed",
+    "uploadingVideo": "Uploading",
+    "videoUploadFailed": "Video upload failed, please retry",
+    "uploadingPhoto": "Saving",
+    "photoUploadFailed": "Photo save failed",
+    "historyTitle": "Uploaded files",
+    "historyEmpty": "No uploads yet",
+    "historyRefresh": "Refresh",
+    "historyView": "View"
   },
   "StoreReports": {
     "adminOnly": "Only store units can use store reports",

@@ -6350,7 +6350,16 @@
     "findingsLabel": "現場關鍵觀察點：",
     "analysisLabel": "專家動線與合規分析：",
     "recommendationsLabel": "具體落地改善行動：",
-    "bringToDiscussAi": "將此診斷結果帶入「稽核討論AI」深入探討"
+    "bringToDiscussAi": "將此診斷結果帶入「稽核討論AI」深入探討",
+    "uploadFailed": "上傳失敗",
+    "uploadingVideo": "上傳中",
+    "videoUploadFailed": "影片上傳失敗，請重試",
+    "uploadingPhoto": "存檔中",
+    "photoUploadFailed": "照片存檔失敗",
+    "historyTitle": "已上傳紀錄",
+    "historyEmpty": "尚無上傳紀錄",
+    "historyRefresh": "重新整理",
+    "historyView": "查看"
   },
   "StoreReports": {
     "adminOnly": "僅門市單位可使用門市報表",
