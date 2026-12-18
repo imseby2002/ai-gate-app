@@ -6350,7 +6350,16 @@
     "findingsLabel": "Điểm quan sát chính tại hiện trường:",
     "analysisLabel": "Phân tích luồng di chuyển & tuân thủ của chuyên gia:",
     "recommendationsLabel": "Hành động cải thiện cụ thể:",
-    "bringToDiscussAi": "Đưa kết quả chẩn đoán này vào \"AI thảo luận kiểm toán\" để thảo luận sâu hơn"
+    "bringToDiscussAi": "Đưa kết quả chẩn đoán này vào \"AI thảo luận kiểm toán\" để thảo luận sâu hơn",
+    "uploadFailed": "Tải lên thất bại",
+    "uploadingVideo": "Đang tải lên",
+    "videoUploadFailed": "Tải video thất bại, vui lòng thử lại",
+    "uploadingPhoto": "Đang lưu",
+    "photoUploadFailed": "Lưu ảnh thất bại",
+    "historyTitle": "Tệp đã tải lên",
+    "historyEmpty": "Chưa có tệp nào",
+    "historyRefresh": "Làm mới",
+    "historyView": "Xem"
   },
   "StoreReports": {
     "adminOnly": "Chỉ đơn vị cửa hàng được sử dụng báo cáo cửa hàng",

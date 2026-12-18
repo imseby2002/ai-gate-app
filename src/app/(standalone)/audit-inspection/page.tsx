@@ -7,7 +7,8 @@ import {
   ClipboardCheck, Camera, Sparkles, AlertCircle, AlertTriangle,
   CheckCircle2, Store, Calendar, ArrowRight, MessageSquare,
   ScrollText, Cpu, Smartphone, QrCode, ShieldAlert, Thermometer,
-  Percent, Clock, RefreshCw, Upload, Trash2, ShieldCheck, Flame, Video
+  Percent, Clock, RefreshCw, Upload, Trash2, ShieldCheck, Flame, Video,
+  FolderOpen, ExternalLink, Image as ImageIcon, Loader2
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -33,14 +34,21 @@ export default function AuditInspectionPage() {
   const [auditorName, setAuditorName] = useState('')
 
   // 進店全程錄影（獨立於模組，不分環境或品質）
-  const [entryVideo, setEntryVideo] = useState<string>('')
   const [entryVideoName, setEntryVideoName] = useState('')
+  const [uploadingVideo, setUploadingVideo] = useState(false)
 
   // 當前類別狀態
   const [photo, setPhoto] = useState<string>('')
+  const [uploadingPhoto, setUploadingPhoto] = useState(false)
+  const [photoUploadFailed, setPhotoUploadFailed] = useState(false)
   const [handwrittenNotes, setHandwrittenNotes] = useState('')
   const [analyzing, setAnalyzing] = useState(false)
   const [analysisResult, setAnalysisResult] = useState<any>(null)
+
+  // 已上傳紀錄（錄影／照片，存於 Supabase Storage，稍後由排程搬到 Google Drive）
+  interface UploadedFile { name: string; path: string; url: string; thumbUrl: string; kind?: string; created_at?: string }
+  const [history, setHistory] = useState<UploadedFile[]>([])
+  const [historyLoading, setHistoryLoading] = useState(false)
 
   // 3. 食品品質專用客觀欄位
   const [foodTemp, setFoodTemp] = useState('65')
@@ -75,6 +83,33 @@ export default function AuditInspectionPage() {
     }).catch(() => {})
   }, [])
 
+  const loadHistory = async () => {
+    if (!store) return
+    setHistoryLoading(true)
+    try {
+      const res = await fetch(`/api/audit/recordings?store=${encodeURIComponent(store)}`)
+      const d = await res.json().catch(() => ({}))
+      setHistory(res.ok ? (d.files ?? []) : [])
+    } catch {
+      setHistory([])
+    }
+    setHistoryLoading(false)
+  }
+
+  useEffect(() => { loadHistory() }, [store])
+
+  // 真正把檔案存到伺服器（Supabase Storage，稍後由排程搬到 Google Drive）
+  const uploadRecording = async (file: File, kind: 'video' | 'photo') => {
+    const fd = new FormData()
+    fd.append('file', file)
+    fd.append('kind', kind)
+    fd.append('store', store)
+    const res = await fetch('/api/audit/recordings', { method: 'POST', body: fd })
+    const d = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(d.error || t('uploadFailed'))
+    return d
+  }
+
   const handlePhotoSelect = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
@@ -85,18 +120,30 @@ export default function AuditInspectionPage() {
     }
     reader.readAsDataURL(file)
     e.target.value = ''
+
+    setPhotoUploadFailed(false)
+    setUploadingPhoto(true)
+    uploadRecording(file, 'photo')
+      .then(() => loadHistory())
+      .catch(() => setPhotoUploadFailed(true))
+      .finally(() => setUploadingPhoto(false))
   }
 
-  const handleVideoSelect = (e: ChangeEvent<HTMLInputElement>) => {
+  const handleVideoSelect = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
-    if (!file) return
-    const reader = new FileReader()
-    reader.onload = () => {
-      setEntryVideo(reader.result as string)
-      setEntryVideoName(file.name)
-    }
-    reader.readAsDataURL(file)
     e.target.value = ''
+    if (!file) return
+
+    setEntryVideoName(file.name)
+    setUploadingVideo(true)
+    try {
+      await uploadRecording(file, 'video')
+      await loadHistory()
+    } catch (err: any) {
+      alert(err.message || t('videoUploadFailed'))
+      setEntryVideoName('')
+    }
+    setUploadingVideo(false)
   }
 
   // 呼叫多模態 AI 分析（照片 + 手寫 + 分類）
@@ -225,7 +272,14 @@ export default function AuditInspectionPage() {
         hidden
         onChange={handleVideoSelect}
       />
-      {entryVideo ? (
+      {uploadingVideo ? (
+        <div className="flex items-center gap-2 rounded-lg border border-sky-300 bg-sky-50/60 dark:bg-sky-950/20 px-3 py-2.5 text-sm">
+          <Loader2 className="h-4 w-4 text-sky-600 shrink-0 animate-spin" />
+          <span className="text-sky-700 dark:text-sky-300 font-medium truncate flex-1">
+            {t('uploadingVideo')}：{entryVideoName}
+          </span>
+        </div>
+      ) : entryVideoName ? (
         <div className="flex items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50/60 dark:bg-emerald-950/20 px-3 py-2.5 text-sm">
           <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
           <span className="text-emerald-700 dark:text-emerald-300 font-medium truncate flex-1">
@@ -233,7 +287,7 @@ export default function AuditInspectionPage() {
           </span>
           <button onClick={() => videoInputRef.current?.click()} className="text-sky-600 hover:underline shrink-0">重選</button>
           <button
-            onClick={() => { setEntryVideo(''); setEntryVideoName('') }}
+            onClick={() => setEntryVideoName('')}
             className="p-1 text-red-600 hover:bg-red-100 dark:hover:bg-red-950/40 rounded shrink-0"
           >
             <Trash2 className="h-3.5 w-3.5" />
@@ -250,6 +304,36 @@ export default function AuditInspectionPage() {
           <Upload className="h-3.5 w-3.5 text-sky-600 shrink-0" />
         </button>
       )}
+
+      {/* 已上傳紀錄（錄影／照片，存於 Supabase Storage） */}
+      <div className="rounded-lg border px-3 py-2.5 text-sm">
+        <div className="flex items-center gap-2">
+          <FolderOpen className="h-4 w-4 text-muted-foreground shrink-0" />
+          <span className="font-medium text-foreground">{t('historyTitle')}</span>
+          <button onClick={loadHistory} className="ml-auto text-xs text-sky-600 hover:underline flex items-center gap-1">
+            {historyLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
+            {t('historyRefresh')}
+          </button>
+        </div>
+        {history.length === 0 ? (
+          <p className="text-xs text-muted-foreground mt-1.5">{t('historyEmpty')}</p>
+        ) : (
+          <div className="mt-2 flex flex-col gap-1.5 max-h-48 overflow-y-auto">
+            {history.map(f => (
+              <div key={f.path} className="flex items-center gap-2 text-xs">
+                {f.kind === 'photo' ? <ImageIcon className="h-3.5 w-3.5 text-muted-foreground shrink-0" /> : <Video className="h-3.5 w-3.5 text-muted-foreground shrink-0" />}
+                <span className="truncate flex-1 text-foreground">{f.name}</span>
+                <span className="text-muted-foreground shrink-0">{f.created_at ? new Date(f.created_at).toLocaleString() : ''}</span>
+                {f.url && (
+                  <a href={f.url} target="_blank" rel="noreferrer" className="text-sky-600 hover:underline flex items-center gap-0.5 shrink-0">
+                    <ExternalLink className="h-3 w-3" />{t('historyView')}
+                  </a>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
 
       {/* 六大巡檢模組按鈕群 */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
@@ -303,6 +387,8 @@ export default function AuditInspectionPage() {
               <span className="text-xs font-semibold text-foreground flex items-center gap-1.5">
                 <Camera className="h-3.5 w-3.5 text-muted-foreground" />
                 {t('inspectionPhotoLabel')}
+                {uploadingPhoto && <span className="text-sky-600 font-normal flex items-center gap-1"><Loader2 className="h-3 w-3 animate-spin" />{t('uploadingPhoto')}</span>}
+                {photoUploadFailed && <span className="text-red-600 font-normal">{t('photoUploadFailed')}</span>}
               </span>
 
               <input
