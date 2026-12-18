@@ -5,6 +5,7 @@ import { getSkill } from '@/lib/skills/registry'
 import { marketingCompany } from '@/lib/marketing/company'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { chainText } from '@/lib/ai/proxy-fallback'
+import { cleanAttachments, signAttachments, removeAttachments, type LogAttachment } from '@/lib/logs/attachments'
 
 type Admin = ReturnType<typeof createAdminClient>
 
@@ -40,6 +41,8 @@ export interface MarketingLogEntry {
   userId?: string
   status?: string
   credits?: number
+  attachments?: LogAttachment[]
+  editable?: boolean
   created_at: string
 }
 
@@ -116,7 +119,7 @@ export async function GET(req: NextRequest) {
       .limit(50),
     // H. 既有日誌表記錄（含手動與 AI 報告，容錯若尚未 migrate）
     c.admin.from('mkt_logs')
-      .select('id, owner_id, user_id, user_name, type, category, title, summary, details, credits, created_at')
+      .select('id, owner_id, user_id, user_name, type, category, title, summary, details, credits, attachments, created_at')
       .eq('owner_id', c.ownerId)
       .gte('created_at', since)
       .order('created_at', { ascending: false })
@@ -267,9 +270,13 @@ export async function GET(req: NextRequest) {
       userId: log.user_id,
       status: 'recorded',
       credits: Number(log.credits) || 0,
+      attachments: cleanAttachments(log.attachments, ''),
+      editable: log.type === 'manual',
       created_at: log.created_at,
     })
   }
+
+  await signAttachments(c.admin, items.map(i => i.attachments ?? []))
 
   // 依照時間倒序排列
   items.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
@@ -343,6 +350,7 @@ export async function POST(req: NextRequest) {
       title: title || '日常工作日誌',
       summary,
       details: b.details || {},
+      attachments: cleanAttachments(b.attachments, `marketing/${c.ownerId}/`),
       created_at: now,
       updated_at: now,
     }).select().maybeSingle()
@@ -480,7 +488,31 @@ export async function DELETE(req: NextRequest) {
   const id = String(b.id ?? '').trim()
   if (!id) return NextResponse.json({ error: 'id required' }, { status: 400 })
 
+  const { data: prev } = await c.admin.from('mkt_logs').select('attachments').eq('id', id).eq('owner_id', c.ownerId).maybeSingle()
   const { error } = await c.admin.from('mkt_logs').delete().eq('id', id).eq('owner_id', c.ownerId)
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+  await removeAttachments(c.admin, cleanAttachments(prev?.attachments, '').map(a => a.path))
+  return NextResponse.json({ ok: true })
+}
+
+// PATCH /api/marketing/logbook { id, title, summary, category?, attachments } 修改手動日誌
+export async function PATCH(req: NextRequest) {
+  const c = await marketingCompany()
+  if (!c) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+  const b = await req.json().catch(() => ({}))
+  const id = String(b.id ?? '').trim()
+  const title = String(b.title ?? '').trim()
+  const summary = String(b.summary ?? '').trim()
+  if (!id) return NextResponse.json({ error: 'id required' }, { status: 400 })
+  if (!title && !summary) return NextResponse.json({ error: '標題或內容必填' }, { status: 400 })
+  const { data: prev } = await c.admin.from('mkt_logs').select('id, type, attachments').eq('id', id).eq('owner_id', c.ownerId).maybeSingle()
+  if (!prev || prev.type !== 'manual') return NextResponse.json({ error: '只能修改手動日誌' }, { status: 403 })
+  const next = cleanAttachments(b.attachments, `marketing/${c.ownerId}/`)
+  const patch: Record<string, unknown> = { title: title || '日常工作日誌', summary, attachments: next, updated_at: new Date().toISOString() }
+  if (b.category) patch.category = String(b.category)
+  const { error } = await c.admin.from('mkt_logs').update(patch).eq('id', id)
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+  const old = cleanAttachments(prev.attachments, '')
+  await removeAttachments(c.admin, old.map(a => a.path).filter(p => !next.some(n => n.path === p)))
   return NextResponse.json({ ok: true })
 }
