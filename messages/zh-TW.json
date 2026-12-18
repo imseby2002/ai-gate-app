@@ -6359,7 +6359,16 @@
     "historyTitle": "已上傳紀錄",
     "historyEmpty": "尚無上傳紀錄",
     "historyRefresh": "重新整理",
-    "historyView": "查看"
+    "historyView": "查看",
+    "historyUploader": "上傳者",
+    "historyUnknownUploader": "未記錄",
+    "historyDelete": "刪除",
+    "historyDeleting": "刪除中…",
+    "historyDeleteConfirm": "確定刪除這筆上傳？此動作無法復原。",
+    "historyDeleteFailed": "刪除失敗",
+    "historyAnalyze": "AI 分析",
+    "historyAnalyzing": "分析中…",
+    "historyAnalyzeFailed": "AI 分析失敗"
   },
   "StoreReports": {
     "adminOnly": "僅門市單位可使用門市報表",

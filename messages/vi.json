@@ -6359,7 +6359,16 @@
     "historyTitle": "Tệp đã tải lên",
     "historyEmpty": "Chưa có tệp nào",
     "historyRefresh": "Làm mới",
-    "historyView": "Xem"
+    "historyView": "Xem",
+    "historyUploader": "Người tải lên",
+    "historyUnknownUploader": "Chưa ghi nhận",
+    "historyDelete": "Xóa",
+    "historyDeleting": "Đang xóa…",
+    "historyDeleteConfirm": "Xóa tệp này? Không thể hoàn tác.",
+    "historyDeleteFailed": "Xóa thất bại",
+    "historyAnalyze": "Phân tích AI",
+    "historyAnalyzing": "Đang phân tích…",
+    "historyAnalyzeFailed": "Phân tích AI thất bại"
   },
   "StoreReports": {
     "adminOnly": "Chỉ đơn vị cửa hàng được sử dụng báo cáo cửa hàng",
