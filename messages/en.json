@@ -369,7 +369,10 @@
       "skipSignup": "No sign-up",
       "skipSignupTip": "Create the account with the initial password when adding",
       "provisionPicked": "Create accounts for selected ({n})",
-      "provisionConfirm": "Create accounts for {n} emails with the employee initial password (no sign-up)?"
+      "provisionConfirm": "Create accounts for {n} emails with the employee initial password (no sign-up)?",
+      "resetPw": "Reset password to initial password",
+      "resetPwConfirm": "Reset the login password of {email} to the company initial password? (e.g. when a former employee's account is taken over by a new hire)",
+      "resetPwDone": "Password reset to the company initial password"
     }
   },
   "Chat": {

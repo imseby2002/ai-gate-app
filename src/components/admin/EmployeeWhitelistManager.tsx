@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import {
-  Plus, Trash2, Mail, Loader2, Building2, Edit3, Check, X, ShieldCheck, UserPlus, KeyRound, Eye, EyeOff
+  Plus, Trash2, Mail, Loader2, Building2, Edit3, Check, X, ShieldCheck, UserPlus, KeyRound, Eye, EyeOff, RotateCcw
 } from 'lucide-react'
 
 export interface WhitelistEntry {
@@ -125,6 +125,21 @@ export function EmployeeWhitelistManager({
     alert(t('provisionDone', { created: d.created?.length ?? 0, failed: d.failed?.length ?? 0 }) + (d.failed?.length ? '\n' + d.failed.map((f: { email: string; error: string }) => `${f.email}: ${f.error}`).join('\n') : ''))
     setPicked(new Set())
     loadCompanyData()
+  }
+
+  // 已註冊員工：重設密碼為公司初始密碼（例如離職換人接手帳號）
+  const [resettingEmail, setResettingEmail] = useState<string | null>(null)
+  const resetPassword = async (targetEmail: string) => {
+    if (!initPw) { setError(t('initPwNeeded')); setEditingPw(true); return }
+    if (!confirm(t('resetPwConfirm', { email: targetEmail }))) return
+    setResettingEmail(targetEmail); setError('')
+    const res = await fetch('/api/company/employee-whitelist/reset-password', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: targetEmail }),
+    })
+    const d = await res.json().catch(() => ({}))
+    setResettingEmail(null)
+    if (!res.ok) { setError(d.error === 'no_initial_password' ? t('initPwNeeded') : d.error ?? 'error'); return }
+    alert(t('resetPwDone'))
   }
 
   const apiEndpoint = isCompanyMode
@@ -537,6 +552,20 @@ export function EmployeeWhitelistManager({
                       </td>
 
                       <td className="px-5 py-3 text-right">
+                        {isCompanyMode && entry.registered && (
+                          <button
+                            onClick={() => resetPassword(entry.email)}
+                            disabled={resettingEmail === entry.email}
+                            className="text-indigo-500 hover:text-indigo-700 disabled:opacity-40 transition-colors p-1 mr-1"
+                            title={t('resetPw')}
+                          >
+                            {resettingEmail === entry.email ? (
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : (
+                              <RotateCcw className="h-4 w-4" />
+                            )}
+                          </button>
+                        )}
                         <button
                           onClick={() => handleDelete(entry.id)}
                           disabled={deletingId === entry.id}
