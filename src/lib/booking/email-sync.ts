@@ -572,28 +572,17 @@ export async function syncEmailForSetting(settingId: string): Promise<EmailSyncR
           ? extracted.matched_property_id
           : null
 
-      let resolvedPropertyId =
+      const resolvedPropertyId =
         validMatchedId
         ?? matchPropertyByName(extracted.property_name, properties)
         ?? fallbackPropertyId
 
       const checkIn = isValidYmd(extracted.check_in) ? extracted.check_in : null
 
-      // 若未直接匹配房型，嘗試從同平台同日期的房況封鎖 (blocked_dates) 中找到房源
-      if (!resolvedPropertyId && checkIn) {
-        const { data: matchedBlock } = await supabase
-          .from('blocked_dates')
-          .select('property_id')
-          .eq('user_id', setting.user_id)
-          .eq('platform', platform)
-          .eq('date', checkIn)
-          .not('property_id', 'is', null)
-          .limit(1)
-          .maybeSingle()
-        if (matchedBlock?.property_id) {
-          resolvedPropertyId = matchedBlock.property_id
-        }
-      }
+      // 注意：不可用「同平台同日期已被封鎖的房間」回推本單房型。該日期被封鎖代表是「另一筆」
+      // 訂單佔的，新單通常是不同房；一旦 AI 把日期抓錯，更會配到完全無關的房並錯鎖（實例：
+      // Trip 精簡通知信只有訂單號，日期被誤判後據此配到同日佔位的房間）。配不到房型時，一律
+      // 走下方「房型未定（property_id = null、不佔任何房）」的安全路徑，待 iCal/連接器對應或人工指派。
       const validCheckOut =
         isValidYmd(extracted.check_out) && checkIn && extracted.check_out > checkIn
           ? extracted.check_out
