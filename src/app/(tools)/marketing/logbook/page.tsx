@@ -7,7 +7,7 @@ import {
   ExternalLink, Layers, ArrowUpRight, Megaphone, Send, ShieldCheck,
   Palette, Bot, User, Filter, RefreshCw, Pencil
 } from 'lucide-react'
-import { AttachmentPicker, AttachmentList, type LogAttachment } from '@/components/logs/LogAttachments'
+import { AttachmentPicker, AttachmentList, LogAiAnalysis, type LogAttachment } from '@/components/logs/LogAttachments'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 
@@ -24,6 +24,9 @@ interface LogItem {
   credits?: number
   attachments?: LogAttachment[]
   editable?: boolean
+  ai_analysis?: string | null
+  ai_analyzed_at?: string | null
+  ai_analyzed_by?: string | null
   created_at: string
 }
 
@@ -570,6 +573,9 @@ export default function MarketingLogbookPage() {
                       {item.summary || '—'}
                     </div>
                     <AttachmentList items={item.attachments} />
+                    {item.type === 'manual' && !item.id.startsWith('temp_') && (
+                      <LogAiAnalysis scope="marketing" id={item.id} analysis={item.ai_analysis} at={item.ai_analyzed_at} by={item.ai_analyzed_by} onDone={load} />
+                    )}
 
                     <div className="mt-3 flex items-center justify-between text-[11px] text-gray-400 pt-2 border-t border-gray-50">
                       <div className="flex items-center gap-3">

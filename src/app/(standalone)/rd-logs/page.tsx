@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { ExcelImportModal } from '@/components/common/ExcelImportModal'
-import { AttachmentPicker, AttachmentList, type LogAttachment } from '@/components/logs/LogAttachments'
+import { AttachmentPicker, AttachmentList, LogAiAnalysis, type LogAttachment } from '@/components/logs/LogAttachments'
 import type { ImportColumn } from '@/lib/excel/universal-import'
 
 const RD_LOGS_IMPORT_COLUMNS: ImportColumn[] = [
@@ -29,6 +29,9 @@ interface LogItem {
   staff: string
   editable: boolean
   attachments?: LogAttachment[]
+  ai_analysis?: string | null
+  ai_analyzed_at?: string | null
+  ai_analyzed_by?: string | null
   created_at: string
   updated_at?: string
 }
@@ -268,6 +271,9 @@ export default function RdLogsPage() {
                     </div>
                     {it.summary && <div className="mt-2 text-sm text-gray-600 whitespace-pre-wrap leading-relaxed">{it.summary}</div>}
                     <AttachmentList items={it.attachments} />
+                    {it.type === 'manual' && (
+                      <LogAiAnalysis scope="rd" id={it.id} analysis={it.ai_analysis} at={it.ai_analyzed_at} by={it.ai_analyzed_by} onDone={load} />
+                    )}
                   </div>
                 )
               })}
