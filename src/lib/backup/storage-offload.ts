@@ -49,6 +49,8 @@ export async function registerOffload(row: {
   mimetype?: string | null
   thumbBucket?: string | null
   thumbPath?: string | null
+  uploadedBy?: string | null
+  uploaderName?: string | null
 }): Promise<void> {
   try {
     const admin = createAdminClient()
@@ -61,6 +63,8 @@ export async function registerOffload(row: {
       mimetype: row.mimetype ?? null,
       thumb_bucket: row.thumbBucket ?? null,
       thumb_path: row.thumbPath ?? null,
+      uploaded_by: row.uploadedBy ?? null,
+      uploader_name: row.uploaderName ?? null,
       status: 'pending',
     }, { onConflict: 'bucket,path' })
   } catch (e) {

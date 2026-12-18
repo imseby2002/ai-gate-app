@@ -46,9 +46,12 @@ export default function AuditInspectionPage() {
   const [analysisResult, setAnalysisResult] = useState<any>(null)
 
   // 已上傳紀錄（錄影／照片，存於 Supabase Storage，稍後由排程搬到 Google Drive）
-  interface UploadedFile { name: string; path: string; url: string; thumbUrl: string; kind?: string; created_at?: string }
+  interface UploadedFile { name: string; path: string; url: string; thumbUrl: string; kind?: string; created_at?: string; uploader?: string }
   const [history, setHistory] = useState<UploadedFile[]>([])
   const [historyLoading, setHistoryLoading] = useState(false)
+  const [deletingPath, setDeletingPath] = useState('')
+  const [analyzingPath, setAnalyzingPath] = useState('')
+  const [fileAnalysis, setFileAnalysis] = useState<Record<string, any>>({})
 
   // 3. 食品品質專用客觀欄位
   const [foodTemp, setFoodTemp] = useState('65')
@@ -97,6 +100,40 @@ export default function AuditInspectionPage() {
   }
 
   useEffect(() => { loadHistory() }, [store])
+
+  // 刪除一筆已上傳紀錄
+  const deleteUpload = async (f: UploadedFile) => {
+    if (!confirm(t('historyDeleteConfirm'))) return
+    setDeletingPath(f.path)
+    try {
+      const res = await fetch(`/api/audit/recordings?path=${encodeURIComponent(f.path)}`, { method: 'DELETE' })
+      const d = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(d.error || t('historyDeleteFailed'))
+      setHistory(h => h.filter(x => x.path !== f.path))
+      setFileAnalysis(m => { const n = { ...m }; delete n[f.path]; return n })
+    } catch (err: any) {
+      alert(err.message || t('historyDeleteFailed'))
+    }
+    setDeletingPath('')
+  }
+
+  // AI 分析一筆已上傳紀錄（影片分析封面影格）
+  const analyzeUpload = async (f: UploadedFile) => {
+    setAnalyzingPath(f.path)
+    try {
+      const res = await fetch('/api/audit/recordings/analyze', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: f.path }),
+      })
+      const d = await res.json().catch(() => ({}))
+      if (!res.ok || !d.result) throw new Error(d.error || t('historyAnalyzeFailed'))
+      setFileAnalysis(m => ({ ...m, [f.path]: d.result }))
+    } catch (err: any) {
+      alert(err.message || t('historyAnalyzeFailed'))
+    }
+    setAnalyzingPath('')
+  }
 
   // 真正把檔案存到伺服器（Supabase Storage，稍後由排程搬到 Google Drive）
   const uploadRecording = async (file: File, kind: 'video' | 'photo') => {
@@ -318,16 +355,64 @@ export default function AuditInspectionPage() {
         {history.length === 0 ? (
           <p className="text-xs text-muted-foreground mt-1.5">{t('historyEmpty')}</p>
         ) : (
-          <div className="mt-2 flex flex-col gap-1.5 max-h-48 overflow-y-auto">
+          <div className="mt-2 flex flex-col gap-2 max-h-72 overflow-y-auto">
             {history.map(f => (
-              <div key={f.path} className="flex items-center gap-2 text-xs">
-                {f.kind === 'photo' ? <ImageIcon className="h-3.5 w-3.5 text-muted-foreground shrink-0" /> : <Video className="h-3.5 w-3.5 text-muted-foreground shrink-0" />}
-                <span className="truncate flex-1 text-foreground">{f.name}</span>
-                <span className="text-muted-foreground shrink-0">{f.created_at ? new Date(f.created_at).toLocaleString() : ''}</span>
-                {f.url && (
-                  <a href={f.url} target="_blank" rel="noreferrer" className="text-sky-600 hover:underline flex items-center gap-0.5 shrink-0">
-                    <ExternalLink className="h-3 w-3" />{t('historyView')}
-                  </a>
+              <div key={f.path} className="border rounded-lg px-2 py-1.5 space-y-1.5">
+                <div className="flex items-center gap-2 text-xs">
+                  {f.kind === 'photo' ? <ImageIcon className="h-3.5 w-3.5 text-muted-foreground shrink-0" /> : <Video className="h-3.5 w-3.5 text-muted-foreground shrink-0" />}
+                  <span className="truncate flex-1 text-foreground">{f.name}</span>
+                  <span className="text-muted-foreground shrink-0">{f.created_at ? new Date(f.created_at).toLocaleString() : ''}</span>
+                </div>
+                <div className="flex items-center gap-2 text-[11px] flex-wrap">
+                  <span className="text-muted-foreground shrink-0">
+                    {t('historyUploader')}：<span className="text-foreground">{f.uploader || t('historyUnknownUploader')}</span>
+                  </span>
+                  <div className="flex items-center gap-2 ml-auto shrink-0">
+                    {f.url && (
+                      <a href={f.url} target="_blank" rel="noreferrer" className="text-sky-600 hover:underline flex items-center gap-0.5">
+                        <ExternalLink className="h-3 w-3" />{t('historyView')}
+                      </a>
+                    )}
+                    <button
+                      onClick={() => analyzeUpload(f)}
+                      disabled={analyzingPath === f.path}
+                      className="text-amber-600 hover:underline flex items-center gap-0.5 disabled:opacity-50"
+                    >
+                      {analyzingPath === f.path ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+                      {analyzingPath === f.path ? t('historyAnalyzing') : t('historyAnalyze')}
+                    </button>
+                    <button
+                      onClick={() => deleteUpload(f)}
+                      disabled={deletingPath === f.path}
+                      className="text-red-600 hover:underline flex items-center gap-0.5 disabled:opacity-50"
+                    >
+                      {deletingPath === f.path ? <Loader2 className="h-3 w-3 animate-spin" /> : <Trash2 className="h-3 w-3" />}
+                      {deletingPath === f.path ? t('historyDeleting') : t('historyDelete')}
+                    </button>
+                  </div>
+                </div>
+                {fileAnalysis[f.path] && (
+                  <div className="rounded-md bg-muted/40 border p-2 space-y-1 text-[11px]">
+                    {fileAnalysis[f.path].suggested_score !== undefined && (
+                      <div className="font-bold text-primary">{t('scoreLabel', { score: fileAnalysis[f.path].suggested_score })}</div>
+                    )}
+                    {fileAnalysis[f.path].penalty_flag && (
+                      <div className="text-red-700 dark:text-red-300 font-semibold">⚠ {fileAnalysis[f.path].penalty_reason || t('violationNoticeDefault')}</div>
+                    )}
+                    {fileAnalysis[f.path].findings?.length > 0 && (
+                      <ul className="list-disc list-inside text-foreground">
+                        {fileAnalysis[f.path].findings.map((x: string, i: number) => <li key={i}>{x}</li>)}
+                      </ul>
+                    )}
+                    {fileAnalysis[f.path].analysis && (
+                      <p className="text-foreground whitespace-pre-wrap">{fileAnalysis[f.path].analysis}</p>
+                    )}
+                    {fileAnalysis[f.path].recommendations?.length > 0 && (
+                      <ul className="list-disc list-inside text-amber-800 dark:text-amber-300">
+                        {fileAnalysis[f.path].recommendations.map((x: string, i: number) => <li key={i}>{x}</li>)}
+                      </ul>
+                    )}
+                  </div>
                 )}
               </div>
             ))}

@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { randomUUID } from 'crypto'
-import { getUnitContextAny } from '@/lib/auth/unit-access'
+import { getUnitContextAny, storeAllowed } from '@/lib/auth/unit-access'
 import { registerOffload } from '@/lib/backup/storage-offload'
+import { getSystemDriveToken, deleteDriveFile } from '@/lib/backup/drive-fs'
 
 const BUCKET = 'audit-recordings'
 const MAX_SIZE = 500 * 1024 * 1024 // 影片上限 500MB
@@ -52,11 +53,17 @@ export async function POST(req: NextRequest) {
     if (tErr) thumbPath = null
   }
 
+  // 上傳者（顯示「是誰上傳的」）
+  const { data: uploader } = await c.admin.from('profiles')
+    .select('full_name, email').eq('id', c.userId).maybeSingle()
+  const uploaderName = (uploader?.full_name || uploader?.email || '').toString().slice(0, 120) || null
+
   // 註冊卸載（搬到 Drive）。失敗不影響上傳回應。
   await registerOffload({
     bucket: BUCKET, path, ownerId: c.ownerId, kind,
     size: file.size, mimetype: file.type || 'application/octet-stream',
     thumbBucket: BUCKET, thumbPath,
+    uploadedBy: c.userId, uploaderName,
   })
 
   const { data: signed } = await c.admin.storage.from(BUCKET).createSignedUrl(path, 3600)
@@ -87,7 +94,7 @@ export async function GET(req: NextRequest) {
 
   // 卸載紀錄（含已搬 Drive 與待搬）
   const { data: offRows } = await c.admin.from('storage_offload')
-    .select('id, path, kind, drive_file_id, thumb_path, status, created_at')
+    .select('id, path, kind, drive_file_id, thumb_path, status, created_at, uploader_name')
     .eq('bucket', BUCKET)
     .eq('owner_id', c.ownerId)
     .like('path', `${prefix}%`)
@@ -102,7 +109,7 @@ export async function GET(req: NextRequest) {
   const signThumb = async (p?: string | null) =>
     p ? (await c.admin.storage.from(BUCKET).createSignedUrl(p, 3600)).data?.signedUrl ?? '' : ''
 
-  const files: Array<{ name: string; path: string; created_at?: string; url: string; thumbUrl: string; kind?: string; offloaded: boolean }> = []
+  const files: Array<{ name: string; path: string; created_at?: string; url: string; thumbUrl: string; kind?: string; offloaded: boolean; uploader?: string }> = []
   const seen = new Set<string>()
 
   for (const f of (stored ?? []).filter(f => f.id)) {
@@ -112,11 +119,12 @@ export async function GET(req: NextRequest) {
     const off = offByPath.get(full)
     const { data: signed } = await c.admin.storage.from(BUCKET).createSignedUrl(full, 3600)
     files.push({
-      name: f.name, path: full, created_at: f.created_at,
+      name: f.name, path: full, created_at: f.created_at ?? undefined,
       url: signed?.signedUrl ?? '',
       thumbUrl: await signThumb(off?.thumb_path),
       kind: off?.kind ?? undefined,
       offloaded: false,
+      uploader: (off?.uploader_name as string | null) ?? undefined,
     })
   }
 
@@ -130,9 +138,52 @@ export async function GET(req: NextRequest) {
       thumbUrl: await signThumb(r.thumb_path as string | null),
       kind: (r.kind as string) ?? undefined,
       offloaded: true,
+      uploader: (r.uploader_name as string | null) ?? undefined,
     })
   }
 
   files.sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))
   return NextResponse.json({ files })
+}
+
+// 刪除一筆已上傳的巡檢錄影／照片（Supabase 原檔＋縮圖＋Drive 檔＋卸載紀錄）
+export async function DELETE(req: NextRequest) {
+  const c = await ctx()
+  if (!c.ok) return NextResponse.json({ error: c.status === 401 ? 'Unauthorized' : 'Forbidden' }, { status: c.status })
+
+  const { searchParams } = new URL(req.url)
+  const path = String(searchParams.get('path') ?? '').trim()
+  if (!path || path.includes('..')) return NextResponse.json({ error: '缺少或不合法的 path' }, { status: 400 })
+  // 僅能刪除自己帳號底下的檔案（path 以 ownerId 開頭）
+  if (!path.startsWith(`${c.ownerId}/`)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+  // 門市人員僅能刪除所屬門市（path 格式：{ownerId}/{store}/...）
+  const store = path.split('/')[1] ?? ''
+  if (!storeAllowed(c, store)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+
+  const { data: off } = await c.admin.from('storage_offload')
+    .select('id, drive_file_id, thumb_path')
+    .eq('bucket', BUCKET)
+    .eq('owner_id', c.ownerId)
+    .eq('path', path)
+    .maybeSingle()
+
+  // 1) 刪 Drive 檔（已卸載者）
+  if (off?.drive_file_id) {
+    try {
+      const token = await getSystemDriveToken()
+      await deleteDriveFile(token, off.drive_file_id as string)
+    } catch (e) {
+      console.error('[audit/recordings DELETE] Drive 刪除失敗', path, e)
+    }
+  }
+
+  // 2) 刪 Supabase 原檔與縮圖（未卸載者原檔仍在；縮圖始終保留在 Supabase）
+  const toRemove = [path]
+  if (off?.thumb_path) toRemove.push(off.thumb_path as string)
+  await c.admin.storage.from(BUCKET).remove(toRemove).catch(() => {})
+
+  // 3) 刪卸載紀錄
+  if (off?.id) await c.admin.from('storage_offload').delete().eq('id', off.id as string)
+
+  return NextResponse.json({ ok: true })
 }

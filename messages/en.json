@@ -6359,7 +6359,16 @@
     "historyTitle": "Uploaded files",
     "historyEmpty": "No uploads yet",
     "historyRefresh": "Refresh",
-    "historyView": "View"
+    "historyView": "View",
+    "historyUploader": "Uploaded by",
+    "historyUnknownUploader": "Unknown",
+    "historyDelete": "Delete",
+    "historyDeleting": "Deleting…",
+    "historyDeleteConfirm": "Delete this upload? This cannot be undone.",
+    "historyDeleteFailed": "Delete failed",
+    "historyAnalyze": "AI analysis",
+    "historyAnalyzing": "Analyzing…",
+    "historyAnalyzeFailed": "AI analysis failed"
   },
   "StoreReports": {
     "adminOnly": "Only store units can use store reports",
