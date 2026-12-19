@@ -112,7 +112,8 @@ export async function upsertTraiwanBookings(
       guest_phone: r.guest_phone || null,
       check_in: r.check_in,
       check_out: r.check_out,
-      num_guests: r.num_guests ?? null,
+      // num_guests 為 NOT NULL（預設 1）：詳情未抓到人數時用 1，不可塞 null
+      num_guests: r.num_guests ?? 1,
       total_price: r.room_price ?? null,
       status: 'confirmed',
       source: 'traiwan',
