@@ -427,18 +427,35 @@ export async function syncICalForSetting(
       .map(b => b.booking_id).filter((v): v is string => !!v))]
     const candidateIds = priorBookingIds.filter(id => !wantedBookingIds.has(id))
 
-    // feed 疑似殘缺／空：本次事件為 0，或「一次消失的訂單」佔原有的一半以上（且 ≥3 筆）。
-    // 平台（Agoda、Booking 等）偶發回傳空的或不完整的 .ics（HTTP 200 但內容殘缺），
-    // 不可據此整批釋出房況或判定取消，否則會把現有真實訂單誤標「疑似取消」甚至釋出房間。
-    // 此時保留既有房況，記錄錯誤（last_ical_hash 會被清空）讓下次完整重試。
+    // feed 殘缺判定（根治「筆數驟降誤判」）：
+    // 舊版只要「消失的佔位」過半就判殘缺，但平台（Airbnb、Trip 等）把遠期日期設為
+    // 「Not available」關房佔位，房東一旦拉長開賣視窗，大量關房佔位會一次消失——這是
+    // 正常開放房態，不是壞檔，卻被誤判而拒絕釋放，房間一直鎖著。
+    // 新版改用兩個精準訊號：
+    //  1) 內容硬傷：回傳不是完整 VCALENDAR（截斷／非 iCal／HTTP 200 但殘缺）→ 一定略過。
+    //  2) 只看「真實訂單」是否大量一次消失：有旅客/金額/來源非 ical 的才算真實訂單；
+    //     關房佔位（純 iCal 佔位）消失不列入。唯有真實訂單一次消失過半（且 ≥3 筆）才判殘缺。
+    const feedMalformed = !/BEGIN:VCALENDAR/i.test(rawIcal) || !/END:VCALENDAR/i.test(rawIcal)
+
+    let priorDetails: Array<{ id: string; guest_name: string | null; guest_email: string | null; guest_phone: string | null; total_price: number | null; source: string | null }> = []
+    if (priorBookingIds.length > 0) {
+      const { data } = await supabase.from('bookings')
+        .select('id, guest_name, guest_email, guest_phone, total_price, source')
+        .in('id', priorBookingIds)
+      priorDetails = data ?? []
+    }
+    const filledMap = new Map(priorDetails.map(b => [b.id, isBookingFilled(b)]))
+    const priorRealCount = priorDetails.filter(b => filledMap.get(b.id)).length
+    const realVanished = candidateIds.filter(id => filledMap.get(id))
+
     const feedDegraded =
-      priorBookingIds.length > 0 && (
-        vevents.length === 0 ||
-        (candidateIds.length >= 3 && candidateIds.length / priorBookingIds.length >= 0.5)
-      )
+      feedMalformed ||
+      (priorRealCount > 0 && realVanished.length >= 3 && realVanished.length / priorRealCount >= 0.5)
 
     if (feedDegraded) {
-      result.errors.push(`iCal feed 疑似殘缺（本次事件 ${vevents.length}、原有訂單 ${priorBookingIds.length}、消失 ${candidateIds.length}），已略過釋出/取消判定，保留既有房況`)
+      result.errors.push(feedMalformed
+        ? `iCal feed 內容殘缺（非完整 VCALENDAR），已略過釋出/取消判定，保留既有房況`
+        : `iCal feed 疑似殘缺（真實訂單一次消失 ${realVanished.length}/${priorRealCount}），已略過釋出/取消判定，保留既有房況`)
     } else {
       // 釋出不再被任何事件封鎖的日期
       const staleDates = (existingBlocks ?? []).map(b => b.date).filter(d => !wantedBlocks.has(d))
@@ -475,8 +492,11 @@ export async function syncICalForSetting(
 
         // 有人工資料、但事件已從平台 feed 完全消失（日期也不再被封鎖）→ 可能客人真的取消了，
         // 但不敢自動刪。標記 ical_missing_since，由每日偵測報告提醒、日曆顯示「疑似已取消」供一鍵釋出。
+        // 只疑「未來」訂房：平台（Agoda、Booking 等）通常在入住日到達後就把進行中／已完成的訂單
+        // 移出 .ics feed，入住中或已退房的客人消失是平台正常行為，不是取消，不可誤標。
+        const todayYmd = new Date().toISOString().slice(0, 10)
         const suspectedIds = (cand ?? []).filter(b =>
-          b.status !== 'cancelled' && isBookingFilled(b) && fullyFreed(b)
+          b.status !== 'cancelled' && isBookingFilled(b) && fullyFreed(b) && b.check_in >= todayYmd
         ).map(b => b.id)
         if (suspectedIds.length > 0) {
           await supabase.from('bookings')
