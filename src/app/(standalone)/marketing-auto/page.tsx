@@ -2,6 +2,7 @@
 
 import { usePlatformOwner } from '@/lib/auth/usePlatformOwner'
 import { useState, useCallback, useEffect, useRef, useMemo } from 'react'
+import { HEYGEN_ENGINES, heygenUsdPerMin, type HeyGenEngine } from '@/lib/marketing/heygen-engines'
 import { useTranslations, useLocale } from 'next-intl'
 import {
   Search, Building2, BarChart3, PenLine, Image as ImageIcon,
@@ -211,8 +212,9 @@ function Unit1Collect({
           limit, language,
         }),
       })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error)
+      // 逾時等伺服器錯誤時回傳的不是 JSON，改顯示可讀的訊息
+      const data = await res.json().catch(() => ({ error: t('u1.errServer') }))
+      if (!res.ok) throw new Error(data.error || t('u1.errServer'))
       const out: Unit1Data = {
         summary: data.summary, raw: data.raw,
         types: selectedTypes, subOptions,
@@ -4305,6 +4307,8 @@ interface HeyGenAvatar {
   name: string
   preview: string
   gender: string
+  avatarType?: string
+  engines?: HeyGenEngine[]
 }
 
 interface HeyGenVoice {
@@ -4334,6 +4338,7 @@ interface Unit11Data {
   voiceName?: string
   ratio?: string
   background?: string
+  engine?: HeyGenEngine
 }
 
 const AVATAR_RATIOS = [
@@ -4375,10 +4380,20 @@ function Unit11AvatarMarketing({
   const [selectedAvatar, setSelectedAvatar] = useState<HeyGenAvatar | null>(null)
   const [selectedVoice, setSelectedVoice] = useState<HeyGenVoice | null>(null)
   const [ratio, setRatio] = useState(savedData?.ratio ?? '16:9')
+  const [engine, setEngine] = useState<HeyGenEngine>(savedData?.engine ?? 'avatar_iii')
   const [background, setBackground] = useState(savedData?.background ?? '#FFFFFF')
   const [customBg, setCustomBg] = useState('')
 
   // Script comes from Unit 4 anchor_script — no local state needed
+
+  // 模型：只能選這位主播支援的；目前選的不支援時自動改用支援的第一個（最便宜）
+  const availableEngines: HeyGenEngine[] = selectedAvatar?.engines?.length ? selectedAvatar.engines : ['avatar_iii', 'avatar_iv']
+  const activeEngine: HeyGenEngine = availableEngines.includes(engine) ? engine : availableEngines[0]
+  function pickAvatar(av: HeyGenAvatar) {
+    setSelectedAvatar(av)
+    const list = av.engines?.length ? av.engines : ['avatar_iii', 'avatar_iv'] as HeyGenEngine[]
+    if (!list.includes(engine)) setEngine(list[0])
+  }
 
   // Video submission / polling
   const [submitting, setSubmitting] = useState(false)
@@ -4398,9 +4413,10 @@ function Unit11AvatarMarketing({
       voiceName:  selectedVoice?.name,
       ratio,
       background: customBg || background,
+      engine,
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedAvatar, selectedVoice, ratio, background, customBg, videos])
+  }, [selectedAvatar, selectedVoice, ratio, background, customBg, videos, engine])
 
   // ── Load avatars & voices ──────────────────────────────────────────────────
   async function loadAssets() {
@@ -4485,6 +4501,7 @@ function Unit11AvatarMarketing({
           script: anchorScript,
           ratio,
           background: customBg || background,
+          engine: activeEngine,
         }),
       })
       const data = await res.json()
@@ -4558,7 +4575,7 @@ function Unit11AvatarMarketing({
               </div>
               <div className="grid grid-cols-2 gap-2 max-h-52 overflow-y-auto pr-1">
                 {avatars.map(av => (
-                  <button key={av.id} onClick={() => setSelectedAvatar(av)}
+                  <button key={av.id} onClick={() => pickAvatar(av)}
                     className={`flex items-center gap-2 p-2 rounded-lg border text-left transition-all ${
                       selectedAvatar?.id === av.id ? 'border-indigo-400 bg-indigo-50' : 'border-gray-200 hover:border-gray-300'
                     }`}>
@@ -4576,6 +4593,29 @@ function Unit11AvatarMarketing({
                   </button>
                 ))}
               </div>
+            </div>
+
+            {/* Model (engine) selector */}
+            <div className="border rounded-xl p-4 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-medium text-sm text-gray-700">{t('u11.selectEngine')}</span>
+                <span className="text-xs text-gray-400">{t('u11.engineCostNote')}</span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {HEYGEN_ENGINES.map(e => {
+                  const ok = availableEngines.includes(e.id)
+                  return (
+                    <button key={e.id} type="button" disabled={!ok} onClick={() => setEngine(e.id)}
+                      className={`text-left px-3 py-2 rounded-lg border text-xs transition-all ${
+                        activeEngine === e.id ? 'border-indigo-400 bg-indigo-50 text-indigo-700 font-medium'
+                          : ok ? 'border-gray-200 text-gray-600 hover:border-gray-300' : 'border-gray-100 text-gray-300 cursor-not-allowed'}`}>
+                      <div>{e.label}</div>
+                      <div className="text-[10px] opacity-80">{t('u11.enginePrice', { usd: heygenUsdPerMin(e.id, selectedAvatar?.avatarType).toFixed(2) })}</div>
+                    </button>
+                  )
+                })}
+              </div>
+              {!selectedAvatar && <p className="text-[11px] text-gray-400">{t('u11.enginePickAvatar')}</p>}
             </div>
 
             {/* Voice selector */}
@@ -5155,6 +5195,14 @@ export default function MarketingAutoPage() {
             className="flex items-center gap-2 text-xs font-semibold px-2 py-1.5 rounded-lg transition-colors text-amber-600 hover:bg-amber-50">
             <Zap className="h-3.5 w-3.5" /> ⚡ {t('mp.automation')}
             {campaignId && <span className="ml-auto text-[9px] bg-amber-100 text-amber-600 px-1.5 py-0.5 rounded-full">{t('mp.linked')}</span>}
+          </a>
+          <a href="/marketing-auto/leads"
+            className="flex items-center gap-2 text-xs font-medium px-2 py-1.5 rounded-lg transition-colors text-blue-600 hover:bg-blue-50">
+            <Users className="h-3.5 w-3.5" /> {t('mp.leads')}
+          </a>
+          <a href="/marketing-auto/outreach"
+            className="flex items-center gap-2 text-xs font-medium px-2 py-1.5 rounded-lg transition-colors text-emerald-600 hover:bg-emerald-50">
+            <Users className="h-3.5 w-3.5" /> {t('mp.outreach')}
           </a>
           {SIDE_TOOLS.map(tool => {
             const Icon = tool.icon

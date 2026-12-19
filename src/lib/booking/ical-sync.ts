@@ -55,10 +55,13 @@ export async function syncICalForSetting(
   // iCal 同步停用，避免三個資料來源互相打架。
   const { data: rtSub } = await supabase
     .from('booking_subscriptions')
-    .select('realtime_sync_active')
+    .select('realtime_sync_active, realtime_period_end')
     .eq('user_id', setting.user_id)
     .maybeSingle()
-  if (rtSub?.realtime_sync_active) {
+  // 即時同步需「啟用且未過期」才停用 iCal；加購到期後自動恢復 iCal 來源
+  const rtActive = rtSub?.realtime_sync_active
+    && (!rtSub.realtime_period_end || new Date(rtSub.realtime_period_end).getTime() > Date.now())
+  if (rtActive) {
     result.errors.push('已啟用即時同步，iCal 同步已停用')
     return result
   }

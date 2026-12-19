@@ -13,6 +13,7 @@ import { MISSION_MAX_TICKS, buildMissionPrompt, loadMission, syncMissionExpenses
 import type { AgentToolDef } from './types'
 
 const MAX_STEPS_PER_TICK = 4
+export const TICK_MODEL_TIMEOUT_MS = 230_000
 const MAX_ATTEMPTS = 3
 // 連續錯誤有 MAX_ATTEMPTS 擋著，但一個不出錯、只是一直不呼叫 finish_run／不觸發
 // 核准的 run 不會被那個機制擋下，會被 cron 每分鐘一直撿起來無限期執行，唯一煞車
@@ -93,7 +94,7 @@ async function loadApprovalRequirements(
   return map
 }
 
-export async function tickRun(run: AgentRunRow): Promise<void> {
+export async function tickRun(run: AgentRunRow, opts: { timeoutMs?: number } = {}): Promise<void> {
   const admin = createAdminClient()
 
   // 總 tick 次數上限：在花任何 LLM 成本之前就先擋，避免一直不收斂的 run 無限期跑下去
@@ -288,6 +289,8 @@ export async function tickRun(run: AgentRunRow): Promise<void> {
       '請規劃並執行下一步（可視需要呼叫工具），或在任務完成時呼叫 finish_run。'
 
     // 已執行過工具（可能有對外副作用）就不能再換模型重跑，避免重複發文/發訊息
+    // timeoutMs 涵蓋本輪所有模型回合＋工具執行（整套內容產出約 80 秒、AI 生圖數十秒），
+    // 須小於 agent-tick 的 maxDuration（280 秒）並留時間寫回結果
     const { result, usedModel, usedVia } = await generateTextByChain('tools', {
       system: systemPrompt,
       messages: [{ role: 'user', content: prompt }],
@@ -296,7 +299,7 @@ export async function tickRun(run: AgentRunRow): Promise<void> {
         steps.length >= MAX_STEPS_PER_TICK ||
         gatedCallsThisTick.length > 0 ||
         steps.some(s => s.toolCalls?.some(tc => suspendingIds.has(tc.toolName))),
-    }, { canFallback: () => toolsExecutedThisTick === 0 && gatedCallsThisTick.length === 0, timeoutMs: 120000, feature: 'agent' })
+    }, { canFallback: () => toolsExecutedThisTick === 0 && gatedCallsThisTick.length === 0, timeoutMs: opts.timeoutMs ?? TICK_MODEL_TIMEOUT_MS, feature: 'agent' })
 
     const usage = (result.usage ?? {}) as unknown as Record<string, number | undefined>
     const inputTokens = usage.inputTokens ?? usage.promptTokens ?? 0

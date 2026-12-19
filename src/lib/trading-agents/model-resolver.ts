@@ -1,9 +1,8 @@
 import { createAnthropic } from '@ai-sdk/anthropic'
-import { createGoogleGenerativeAI } from '@ai-sdk/google'
 import { createOpenAI } from '@ai-sdk/openai'
 import { createGroq } from '@ai-sdk/groq'
 import type { LanguageModel } from 'ai'
-import { createChainModel } from '@/lib/ai/proxy-fallback'
+import { subscriptionFirstModel } from '@/lib/ai/proxy-fallback'
 
 export interface ModelTierConfig {
   quickThinkModel?: string // For analysts, debaters, trader
@@ -23,8 +22,9 @@ export function resolveTradingModel(modelId?: string, tier: 'quick' | 'deep' = '
       : rawModel.includes('opus') ? 'claude-opus-5-5'
       : rawModel.includes('haiku') ? 'claude-haiku-5-5'
       : rawModel
+    // 先用 CLIProxy 月租額度，再 FreeLLM，最後才直連 Anthropic API Key
     if (process.env.ANTHROPIC_API_KEY?.trim() && /^claude-(opus|sonnet|haiku|fable)-5/.test(current)) {
-      return createChainModel([{ via: 'direct', provider: 'anthropic', model: current }])
+      return subscriptionFirstModel('anthropic', current)
     }
     if (process.env.OPENROUTER_API_KEY) {
       return createOpenAI({
@@ -59,7 +59,7 @@ export function resolveTradingModel(modelId?: string, tier: 'quick' | 'deep' = '
     const key = process.env.GOOGLE_AI_API_KEY?.trim()
     if (key) {
       const model = rawModel.includes('pro') ? 'gemini-2.5-pro' : 'gemini-2.5-flash'
-      return createGoogleGenerativeAI({ apiKey: key })(model)
+      return subscriptionFirstModel('google', model)
     }
   }
 
@@ -67,10 +67,7 @@ export function resolveTradingModel(modelId?: string, tier: 'quick' | 'deep' = '
   if (provider === 'deepseek' || chosen.includes('deepseek')) {
     const key = process.env.DEEPSEEK_API_KEY?.trim()
     if (key) {
-      return createOpenAI({
-        apiKey: key,
-        baseURL: 'https://api.deepseek.com/v1',
-      }).chat(rawModel || 'deepseek-chat')
+      return subscriptionFirstModel('deepseek', rawModel || 'deepseek-chat')
     }
   }
 
@@ -111,13 +108,13 @@ export function resolveTradingModel(modelId?: string, tier: 'quick' | 'deep' = '
 
   // Fallback cascade to whatever valid API key exists
   if (process.env.GOOGLE_AI_API_KEY) {
-    return createGoogleGenerativeAI({ apiKey: process.env.GOOGLE_AI_API_KEY })('gemini-2.5-flash')
+    return subscriptionFirstModel('google', 'gemini-2.5-flash')
   }
   if (process.env.OPENAI_API_KEY) {
     return createOpenAI({ apiKey: process.env.OPENAI_API_KEY }).chat('gpt-4o')
   }
   if (process.env.ANTHROPIC_API_KEY) {
-    return createChainModel([{ via: 'direct', provider: 'anthropic', model: 'claude-sonnet-5-5' }])
+    return subscriptionFirstModel('anthropic', 'claude-sonnet-5-5')
   }
   if (process.env.DEEPSEEK_API_KEY) {
     return createOpenAI({ apiKey: process.env.DEEPSEEK_API_KEY, baseURL: 'https://api.deepseek.com/v1' }).chat('deepseek-chat')

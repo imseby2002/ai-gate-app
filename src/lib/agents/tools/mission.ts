@@ -7,7 +7,8 @@ import { generateContentSet } from '@/lib/mkt/generate'
 import { buildMktSnapshot } from '@/lib/mkt/analytics'
 import { publishToPlatforms, SUPPORTED_PLATFORMS, type CredentialRow } from '@/lib/marketing/publish'
 import { getMarketingEntitlements } from '@/lib/marketing/entitlements'
-import { IMAGE_PROVIDER_COSTS, getCostMultiplier, priceFromCost } from '@/lib/marketing/billing'
+import { fal } from '@fal-ai/client'
+import { IMAGE_PROVIDER_COSTS, getCostMultiplier, priceFromCost, videoCost } from '@/lib/marketing/billing'
 import { createAwarenessCampaign, getAdAccount, getInsights, metaAdsCredsFrom, setStatus, type MetaAdsCreds } from '@/lib/marketing/meta-ads'
 import { ga4CredsFrom, getGa4Report } from '@/lib/marketing/ga4'
 import { getLineFollowers, getSiteMemberCounts, lineTokenFrom, memberJoinKey, memberJoinUrl } from '@/lib/marketing/members'
@@ -21,14 +22,17 @@ async function missionForRun(ctx: AgentRunContext): Promise<MissionRow> {
   return mission
 }
 
-// 非 mission run 的行銷工具退回用：以使用者本人為資料歸屬
+// 行銷工具的資料歸屬帳號：目標任務的 owner → 一般任務建立時切換的公司 → 使用者本人
 async function ownerForRun(ctx: AgentRunContext): Promise<string> {
   const admin = createAdminClient()
-  const { data: run } = await admin.from('agent_runs').select('mission_id').eq('id', ctx.runId).maybeSingle()
+  const { data: run } = await admin.from('agent_runs').select('mission_id, input').eq('id', ctx.runId).maybeSingle()
   if (run?.mission_id) {
     const mission = await loadMission(admin, run.mission_id as string)
     if (mission) return mission.owner_id
   }
+  // 一般任務（未綁目標任務）：建立時記下的「當時切換的公司」資料歸屬帳號
+  const companyOwnerId = (run?.input as { companyOwnerId?: unknown } | null)?.companyOwnerId
+  if (typeof companyOwnerId === 'string' && companyOwnerId) return companyOwnerId
   return ctx.userId
 }
 
@@ -334,6 +338,129 @@ async function recentAgentPublishes(userId: string): Promise<Record<string, Date
   return byPlatform
 }
 
+// ─── AI 影片（與行銷中心「影片生成」同一套 fal.ai Kling 端點）────────────────────
+// 影片需 1–5 分鐘生成：generate 只送出並扣點，check 等待最多 90 秒，完成後轉存 marketing-assets 回傳公開網址。
+const AGENT_VIDEO_ENDPOINTS: Record<string, string> = {
+  'kling-standard': 'fal-ai/kling-video/v1.6/standard/text-to-video',
+  'kling-img2video': 'fal-ai/kling-video/v1.6/standard/image-to-video',
+}
+const VIDEO_CHECK_WAIT_MS = 90_000
+const VIDEO_CHECK_INTERVAL_MS = 10_000
+
+function falForAgent() {
+  const apiKey = process.env.FAL_AI_API_KEY
+  if (!apiKey) throw new Error('FAL_AI_API_KEY 未設定')
+  fal.config({ credentials: apiKey })
+  return fal
+}
+
+interface GenerateVideoInput { prompt: string; duration?: number; aspect_ratio?: string; image_url?: string }
+
+export const generateMarketingVideoTool: AgentToolDef = {
+  id: 'generate_marketing_video',
+  description:
+    '用 AI（Kling）生成 5 或 10 秒短影音，供 YouTube Shorts／FB Reels／TikTok 使用（直式請用 9:16）。' +
+    'prompt 用英文具體描述畫面、主體動作與鏡頭運動；影片沒有旁白與字幕，文字訊息請放在貼文文案。' +
+    '給 image_url（例如 generate_marketing_image 回傳的網址）會以該圖為第一格做圖生影片，畫面較可控。' +
+    '影片需 1–5 分鐘生成：本工具只送出並回傳 request_id 與 model，之後用 check_marketing_video 取得影片網址；不要重複送出同一支影片。',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      prompt: { type: 'string', description: '英文影片提示詞' },
+      duration: { type: 'number', enum: [5, 10], description: '秒數，預設 5' },
+      aspect_ratio: { type: 'string', enum: ['9:16', '16:9', '1:1'], description: '無 image_url 時有效；Shorts/Reels 用 9:16（預設）' },
+      image_url: { type: 'string', description: '選填：第一格參考圖網址（只能用確實存在的圖片網址）' },
+    },
+    required: ['prompt'],
+  },
+  async execute(rawInput, ctx) {
+    const input = rawInput as unknown as GenerateVideoInput
+    const prompt = String(input.prompt ?? '').trim()
+    if (!prompt) throw new Error('prompt 不可為空')
+    const { features } = await getMarketingEntitlements(createAdminClient(), ctx.userId)
+    if (!features.videoGen) return { ok: false, error: '目前行銷方案未開放影片產出（需 PRO 以上）' }
+
+    const imageUrl = String(input.image_url ?? '').trim()
+    const model = imageUrl ? 'kling-img2video' : 'kling-standard'
+    // Kling v1.6 只接受 '5' 或 '10'；image-to-video 不接受 aspect_ratio（由原圖決定）
+    const duration = Number(input.duration) >= 8 ? '10' : '5'
+    const aspect = ['9:16', '16:9', '1:1'].includes(String(input.aspect_ratio)) ? String(input.aspect_ratio) : '9:16'
+    const falInput: Record<string, unknown> = { prompt, duration }
+    if (imageUrl) falInput.image_url = imageUrl
+    else falInput.aspect_ratio = aspect
+
+    const { request_id } = await falForAgent().queue.submit(AGENT_VIDEO_ENDPOINTS[model], { input: falInput })
+    // 供應商在送出後就計費：送出成功即扣點（成本 × 方案倍率，與行銷中心相同）
+    await ctx.deductCredits(videoCost(model, Number(duration), await getCostMultiplier(ctx.userId)), `agent-video:${ctx.runId}`)
+    return {
+      ok: true,
+      status: 'processing',
+      request_id,
+      model,
+      next: '約 1–5 分鐘後用 check_marketing_video（request_id、model）取得影片網址',
+    }
+  },
+}
+
+interface CheckVideoInput { request_id: string; model: string }
+
+export const checkMarketingVideoTool: AgentToolDef = {
+  id: 'check_marketing_video',
+  description:
+    '查詢 generate_marketing_video 送出的影片：完成時回傳 videoUrl（可直接用於 publish_to_social 的 video_url）。' +
+    '本工具最多等待 90 秒；仍是 processing 時先做其他事或結束本輪，下一輪再查，不要在同一輪連續查詢。',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      request_id: { type: 'string' },
+      model: { type: 'string', enum: Object.keys(AGENT_VIDEO_ENDPOINTS) },
+    },
+    required: ['request_id', 'model'],
+  },
+  async execute(rawInput, ctx) {
+    const input = rawInput as unknown as CheckVideoInput
+    const endpoint = AGENT_VIDEO_ENDPOINTS[input.model]
+    if (!endpoint) throw new Error(`不支援的模型：${input.model}`)
+    const requestId = String(input.request_id ?? '').trim()
+    if (!requestId) throw new Error('request_id 不可為空')
+    const client = falForAgent()
+
+    const deadline = Date.now() + VIDEO_CHECK_WAIT_MS
+    for (;;) {
+      const st = String((await client.queue.status(endpoint, { requestId, logs: false })).status ?? '').toUpperCase()
+      if (st === 'FAILED' || st === 'ERROR') return { ok: false, status: 'failed', error: '影片生成失敗' }
+      if (st !== 'IN_QUEUE' && st !== 'IN_PROGRESS') break
+      if (Date.now() + VIDEO_CHECK_INTERVAL_MS > deadline) {
+        return { ok: true, status: 'processing', note: '尚未完成，請下一輪再用 check_marketing_video 查詢' }
+      }
+      await new Promise(r => setTimeout(r, VIDEO_CHECK_INTERVAL_MS))
+    }
+
+    const result = await client.queue.result(endpoint, { requestId })
+    const output = result.data as Record<string, unknown>
+    const url = (output?.video as { url?: string })?.url ?? (output?.videos as { url?: string }[])?.[0]?.url ?? ''
+    if (!url) return { ok: false, status: 'failed', error: '未收到影片網址' }
+
+    // 轉存到公司的行銷素材區（供應商網址會過期）；失敗才回原網址
+    const admin = createAdminClient()
+    const ownerId = await ownerForRun(ctx)
+    const key = requestId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80)
+    const fileName = `${ownerId}/video-${key}.mp4`
+    let videoUrl = url
+    try {
+      const res = await fetch(url)
+      if (res.ok) {
+        const { error } = await admin.storage.from('marketing-assets')
+          .upload(fileName, await res.arrayBuffer(), { contentType: 'video/mp4', upsert: true })
+        if (!error) videoUrl = admin.storage.from('marketing-assets').getPublicUrl(fileName).data.publicUrl
+      }
+    } catch (e) {
+      console.error('[agent check_marketing_video archive]', e)
+    }
+    return { ok: true, status: 'completed', videoUrl }
+  },
+}
+
 interface PublishInput { platforms: string[]; copy_text: string; image_urls?: string[]; video_url?: string; content_id?: string; calendar_id?: string }
 
 export const publishToSocialTool: AgentToolDef = {
@@ -341,7 +468,7 @@ export const publishToSocialTool: AgentToolDef = {
   description:
     '用行銷自動化同一套上傳功能，發佈到「平台設定」已連結的社群帳號（Facebook、Instagram、Threads、LinkedIn、Twitter/X、LINE VOOM、Zalo、FB/IG Reels、YouTube Shorts、TikTok）。' +
     `每個平台 24 小時內最多 ${PUBLISH_MAX_PER_DAY} 篇、兩篇至少間隔 ${PUBLISH_MIN_INTERVAL_MIN} 分鐘，超過的平台會被擋下並告知可再發的時間，請改用 schedule_content 排程，不要重試。` +
-    '任務未開啟「自動發文」時，每篇會先送真人審核，核准後才發出。FB 可不附圖（發純文字貼文）；IG 需要圖片網址；Reels/Shorts/TikTok 需要影片網址。' +
+    '任務未開啟「自動發文」時，每篇會先送真人審核，核准後才發出。FB 可不附圖（發純文字貼文）；IG 需要圖片網址；Reels/Shorts/TikTok 需要影片網址（用 generate_marketing_video → check_marketing_video 取得）。' +
     'image_urls 只能用 generate_marketing_image 回傳的網址或確實存在的素材網址，不可自行編造網址。發文失敗時先看錯誤內容，圖片網址錯誤不是授權問題。',
   inputSchema: {
     type: 'object',
@@ -591,6 +718,8 @@ export const MARKETING_EXECUTION_TOOLS: Record<string, AgentToolDef> = {
   [createContentSetTool.id]: createContentSetTool,
   [scheduleContentTool.id]: scheduleContentTool,
   [generateMarketingImageTool.id]: generateMarketingImageTool,
+  [generateMarketingVideoTool.id]: generateMarketingVideoTool,
+  [checkMarketingVideoTool.id]: checkMarketingVideoTool,
   [publishToSocialTool.id]: publishToSocialTool,
   [metaAdsInsightsTool.id]: metaAdsInsightsTool,
   [ga4MetricsTool.id]: ga4MetricsTool,

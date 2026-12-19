@@ -1,6 +1,6 @@
 // 門市稽核專員（edge-ai-audit）專屬工具。目前沒有現場攝影機/Jetson 裝置，
 // 只處理「已上傳的影像」（真人手動上傳，或未來裝置串接同一支上傳 API）。
-import { createGoogleGenerativeAI } from '@ai-sdk/google'
+import { subscriptionFirstModel } from '@/lib/ai/proxy-fallback'
 import { generateText } from 'ai'
 import { createAdminClient } from '@/lib/supabase/admin'
 import type { AgentToolDef } from '../types'
@@ -71,12 +71,11 @@ export const analyzeComplianceImageTool: AgentToolDef = {
     const base64 = Buffer.from(buf).toString('base64')
     const mimeType = imgRes.headers.get('content-type') ?? 'image/jpeg'
 
-    const google = createGoogleGenerativeAI({ apiKey: process.env.GOOGLE_AI_API_KEY })
     const checklist = input.checklist?.trim() || '員工是否穿戴規定服裝/帽子、環境是否整潔、是否有明顯違規行為'
     // messages 型別在 image part 上與這個 ai SDK 版本的 ImagePart 定義對不太起來
     // （同樣的作法在 src/lib/ai/providers/gemini.ts 也是用 as any 繞過），故比照處理。
     const res = await generateText({
-      model: google('gemini-2.5-flash'),
+      model: subscriptionFirstModel('google', 'gemini-2.5-flash'),
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       messages: [
         {

@@ -1,6 +1,6 @@
-import { createGoogleGenerativeAI } from '@ai-sdk/google'
 import { streamText } from 'ai'
 import type { ChatParams } from './deepseek'
+import { subscriptionFirstModel, type Attempt } from '../proxy-fallback'
 
 const MODEL_MAP: Record<string, string> = {
   'gemini-2.0-flash':          'gemini-2.5-flash',
@@ -9,11 +9,8 @@ const MODEL_MAP: Record<string, string> = {
   'gemini-2.5-flash':          'gemini-2.5-flash',
 }
 
-export async function streamGemini(params: ChatParams & { imageBase64?: string; imageMimeType?: string }) {
-  const google = createGoogleGenerativeAI({
-    apiKey: process.env.GOOGLE_AI_API_KEY!,
-  })
-
+// 先用 CLIProxy 月租額度，再 FreeLLM，最後才直連 Gemini API Key（含圖片；與 FALLBACK_CHAINS.vision 同樣先走 CLIProxy）
+export async function streamGemini(params: ChatParams & { imageBase64?: string; imageMimeType?: string }, onUsed?: (attempt: Attempt) => void) {
   const geminiModel = MODEL_MAP[params.modelId] ?? 'gemini-2.5-flash'
   const maxOut = params.maxTokens ?? 4096
 
@@ -42,7 +39,7 @@ export async function streamGemini(params: ChatParams & { imageBase64?: string; 
       ]
 
       return streamText({
-        model: google(geminiModel),
+        model: subscriptionFirstModel('google', geminiModel, onUsed),
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         messages: multiMessages as any,
         maxOutputTokens: maxOut,
@@ -51,7 +48,7 @@ export async function streamGemini(params: ChatParams & { imageBase64?: string; 
   }
 
   return streamText({
-    model: google(geminiModel),
+    model: subscriptionFirstModel('google', geminiModel, onUsed),
     messages: baseMessages,
     maxOutputTokens: maxOut,
   })

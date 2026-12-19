@@ -15,11 +15,11 @@ const PLAN_NAME: Record<CsPlan, string> = { free: 'FREE', core: 'CORE', pro: 'PR
 const getPlanMeta = (t: (key: string) => string) => [
   { id: 'free' as CsPlan, monthlyUsd: 0, yearlyUsd: 0, highlight: false, monthlyId: undefined as string | undefined, yearlyId: undefined as string | undefined,
     features: [t('featFree1'), t('featFree2'), t('featFree3')] },
-  { id: 'core' as CsPlan, monthlyUsd: 19, yearlyUsd: 182, highlight: true, monthlyId: 'core_monthly', yearlyId: 'core_yearly',
+  { id: 'core' as CsPlan, monthlyUsd: 15, yearlyUsd: 144, highlight: true, monthlyId: 'core_monthly', yearlyId: 'core_yearly',
     features: [t('featCore1'), t('featCore2'), t('featCore3'), t('featCore4')] },
-  { id: 'pro' as CsPlan, monthlyUsd: 29, yearlyUsd: 278, highlight: false, monthlyId: 'pro_monthly', yearlyId: 'pro_yearly',
-    features: [t('featPro1'), t('featPro2'), t('featPro3'), t('featPro4')] },
-  { id: 'max' as CsPlan, monthlyUsd: 41, yearlyUsd: 399, highlight: false, monthlyId: 'max_monthly', yearlyId: 'max_yearly',
+  { id: 'pro' as CsPlan, monthlyUsd: 25, yearlyUsd: 240, highlight: false, monthlyId: 'pro_monthly', yearlyId: 'pro_yearly',
+    features: [t('featPro1'), t('featPro2'), t('featPro3'), t('featPro4'), t('featPro5')] },
+  { id: 'max' as CsPlan, monthlyUsd: 39, yearlyUsd: 374, highlight: false, monthlyId: 'max_monthly', yearlyId: 'max_yearly',
     features: [t('featMax1'), t('featMax2'), t('featMax3'), t('featMax4')] },
 ]
 

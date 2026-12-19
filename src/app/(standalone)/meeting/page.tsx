@@ -18,9 +18,9 @@ import { MeetingChat } from '@/components/meeting/MeetingChat'
 import { GuestInviteDialog } from '@/components/meeting/GuestInviteDialog'
 import { MeetingViewerGrants } from '@/components/meeting/MeetingViewerGrants'
 import {
-  fetchAzureSpeechToken, preloadAzureSpeechSdk, startAzureRecognition,
-  type AzureRecognitionController, type AzureSpeechToken,
-} from '@/lib/meeting/azure-speech'
+  fetchSpeechToken as fetchAzureSpeechToken, startCloudRecognition as startAzureRecognition,
+  type SpeechController as AzureRecognitionController, type SpeechToken as AzureSpeechToken,
+} from '@/lib/meeting/cloud-speech'
 
 // 解析講者別名與合併對映（支援鏈式合併）
 function resolveSpeakerDisplayName(rawSpeaker: string, aliases: Record<string, string>): string {
@@ -365,11 +365,10 @@ export default function MeetingPage() {
     setParticipants(((ps ?? []) as { name: string }[]).map(p => p.name).filter(Boolean))
   }, [supabase])
 
-  // ── 進入會議：記住代碼、預載 Azure SDK 與 token，按下錄音即可立即開始 ──
+  // ── 進入會議：記住代碼、預取語音辨識 token，按下錄音即可立即開始 ──
   useEffect(() => {
     if (!meeting) return
     setRoomParam(meeting.room_code)
-    void preloadAzureSpeechSdk().catch(() => {})
     void fetchAzureSpeechToken().then(data => {
       if (data.configured) azureTokenRef.current = { data, at: Date.now() }
     })
@@ -397,6 +396,14 @@ export default function MeetingPage() {
           payload => {
             const l = payload.new as Line
             setLines(prev => (prev.some(x => x.id === l.id) ? prev : [...prev, l]))
+          },
+        )
+        .on(
+          'postgres_changes',
+          { event: 'UPDATE', schema: 'public', table: 'meeting_lines', filter: `meeting_id=eq.${meeting.id}` },
+          payload => {
+            const l = payload.new as Line
+            setLines(prev => prev.map(x => (x.id === l.id ? { ...x, content: l.content } : x)))
           },
         )
         .subscribe(status => {
@@ -781,6 +788,17 @@ export default function MeetingPage() {
       if (data) {
         const newLine = data as Line
         setLines(prev => (prev.some(x => x.id === newLine.id) ? prev : [...prev, newLine]))
+        // AI 校正同音錯字並轉繁體；結果寫回資料庫，其他人經 Realtime UPDATE 同步
+        void fetch('/api/meeting/correct', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ meetingId: meeting.id, lineId: newLine.id }),
+        }).then(r => (r.ok ? r.json() : null)).then((j: { content?: string; changed?: boolean } | null) => {
+          if (j?.changed && j.content) {
+            const content = j.content
+            setLines(prev => prev.map(x => (x.id === newLine.id ? { ...x, content } : x)))
+          }
+        }).catch(() => {})
       }
     } catch (e) {
       console.error('[Meeting] addLine exception:', e)
@@ -884,14 +902,18 @@ export default function MeetingPage() {
         ? cached.data
         : await fetchAzureSpeechToken()
       azureTokenRef.current = null
-      if (!tokenData.configured || !tokenData.token || !tokenData.region) return false
+      if (!tokenData.configured || !tokenData.token) return false
       if (!recordingRef.current) return true
 
       const ctrl = await startAzureRecognition({
         token: tokenData.token,
-        region: tokenData.region,
         mode: meeting?.meeting_mode || 'online',
         languages: inputLang === 'auto' && meeting ? meetingLangs(meeting) : [inputLang],
+        terms: [
+          ...(meeting?.context_keywords ?? '').split(/[,，、;；\n]+/).map(s => s.replace(/^[^:：]*[:：]\s*/, '')),
+          ...participants,
+        ],
+        contextText: meeting?.title ? `會議主題：${meeting.title}` : undefined,
         maxSpeakers: expectedSpeakersRef.current || expectedSpeakers,
         onInterim: (text, speaker) => {
           lastActiveRef.current = Date.now()
@@ -933,7 +955,7 @@ export default function MeetingPage() {
       console.warn('[Meeting] Azure Speech start failed:', e)
       return false
     }
-  }, [meeting, inputLang, addLine, startWebSpeech])
+  }, [meeting, inputLang, addLine, startWebSpeech, participants])
 
   const startRec = useCallback(async () => {
     setMicDenied(false)
@@ -965,7 +987,7 @@ export default function MeetingPage() {
       }
     } catch {}
 
-    // 先嘗試 Azure AI 語音識別與多人聲紋分離；未配置或建立失敗則降級為瀏覽器 Web Speech API
+    // 先嘗試雲端語音辨識（Soniox）與講者分離；未配置或建立失敗則降級為瀏覽器 Web Speech API
     if (await startAzure()) return
     if (recordingRef.current) startWebSpeech()
   }, [startAzure, startWebSpeech])
@@ -1584,7 +1606,7 @@ export default function MeetingPage() {
             {speechEngine === 'azure' ? (
               <span className="font-medium text-blue-600 dark:text-blue-400 flex items-center gap-1">
                 <Sparkles className="h-3 w-3" />
-                {meeting.meeting_mode === 'in_person' ? 'Azure 聲紋分離中' : 'Azure AI 語音'}
+                {meeting.meeting_mode === 'in_person' ? 'AI 講者分離中' : 'AI 語音辨識'}
               </span>
             ) : (
               t('listening')

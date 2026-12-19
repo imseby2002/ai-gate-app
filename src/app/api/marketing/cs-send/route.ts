@@ -12,13 +12,14 @@ import { createClient, createAdminClient } from '@/lib/supabase/server'
 import { getBnbContext } from '@/lib/bnb/context'
 import { sendToCustomer, sendImageToCustomer, HUMAN_AGENT_TAG } from '@/lib/cs/send'
 import { STAFF_ACTIVE_SUBJECT } from '@/lib/cs/handoff'
+import { recordSentRef } from '@/lib/cs/sent-refs'
 
 export async function POST(req: NextRequest) {
   const supabase = await createClient()
   const ctx = await getBnbContext(supabase, 'cs')
   if (!ctx) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
-  const { platform, to, text, industry = 'homestay', fromName, imagePath } = await req.json()
+  const { platform, to, text, industry = 'homestay', fromName, imagePath, replyToId } = await req.json()
   const message = String(text ?? '').trim()
   // 圖片：先由 /api/marketing/cs-upload 存到 cs-media，這裡只收路徑；只能送自己商家資料夾裡的圖
   const image = typeof imagePath === 'string' && imagePath.startsWith(`${ctx.ownerId}/`) ? imagePath : null
@@ -27,6 +28,30 @@ export async function POST(req: NextRequest) {
 
   const admin = await createAdminClient()
   const now = new Date().toISOString()
+
+  // 引用回覆：只能引用同一位客人對話裡的訊息。'ref:' 開頭＝我方（AI／真人）說過的話
+  let quoted: { id: string | null; text: string; platformMsgId?: string; quoteToken?: string } | null = null
+  if (typeof replyToId === 'string' && replyToId.startsWith('ref:')) {
+    const { data: r } = await admin.from('cs_sent_refs')
+      .select('text, platform_msg_id, quote_token')
+      .eq('id', replyToId.slice(4)).eq('user_id', ctx.ownerId).eq('platform', platform).eq('from_id', to)
+      .maybeSingle()
+    if (r) quoted = {
+      id: null, text: String(r.text ?? '').slice(0, 200),
+      platformMsgId: (r.platform_msg_id as string | null) ?? undefined,
+      quoteToken: (r.quote_token as string | null) ?? undefined,
+    }
+  } else if (typeof replyToId === 'string' && replyToId) {
+    const { data: q } = await admin.from('cs_messages')
+      .select('id, message, platform_msg_id, quote_token')
+      .eq('id', replyToId).eq('user_id', ctx.ownerId).eq('platform', platform).eq('from_id', to)
+      .maybeSingle()
+    if (q) quoted = {
+      id: q.id as string, text: String(q.message ?? '').slice(0, 200),
+      platformMsgId: (q.platform_msg_id as string | null) ?? undefined,
+      quoteToken: (q.quote_token as string | null) ?? undefined,
+    }
+  }
 
   // LINE 省額度：取客戶最近未用的 reply token，1 分鐘內可走免費 Reply API
   let lineReplyToken: string | undefined
@@ -81,8 +106,10 @@ export async function POST(req: NextRequest) {
     const result = await sendToCustomer(ctx.ownerId, platform, to, message, {
       lineReplyToken,
       sender: senderProfile,
+      ...(quoted ? { quote: { platformMsgId: quoted.platformMsgId, quoteToken: quoted.quoteToken } } : {}),
     })
     if (!result.ok) return NextResponse.json({ error: result.error ?? '送訊失敗' }, { status: 502 })
+    await recordSentRef(ctx.ownerId, platform, to, message, result.ref)
   }
 
   // reply token 一次性，無論結果如何用完即刪
@@ -103,6 +130,7 @@ export async function POST(req: NextRequest) {
     await admin.from('cs_messages').insert({
       user_id: ctx.ownerId, industry, platform, from_id: to,
       from_name: fromName ?? null, message: '', reply: message, intent: 'agent',
+      ...(quoted ? { reply_to_id: quoted.id, reply_to_text: quoted.text } : {}),
     }).then(() => {}, () => {})
   }
 
@@ -113,7 +141,7 @@ export async function POST(req: NextRequest) {
       .eq('user_id', ctx.ownerId).eq('customer_id', to).single()
     const history = Array.isArray(conv?.history) ? conv!.history : []
     if (image) history.push({ role: 'assistant', content: `${HUMAN_AGENT_TAG}【傳送了一張圖片】` })
-    if (message) history.push({ role: 'assistant', content: `${HUMAN_AGENT_TAG}${message}` })
+    if (message) history.push({ role: 'assistant', content: `${HUMAN_AGENT_TAG}${quoted ? `（回覆客人「${quoted.text.slice(0, 60)}」）` : ''}${message}` })
     await admin.from('cs_conversations').upsert(
       { user_id: ctx.ownerId, customer_id: to, history: history.slice(-60), updated_at: now },
       { onConflict: 'user_id,customer_id' }

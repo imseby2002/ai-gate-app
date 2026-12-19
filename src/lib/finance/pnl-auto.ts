@@ -196,7 +196,7 @@ export async function fetchAll<T>(build: (from: number, to: number) => PromiseLi
   return out
 }
 
-interface CashRow { id: string; type: string; category: string; category_parent: string; amount: number; date: string; description: string; notes: string; store_code: string }
+interface CashRow { id: string; type: string; category: string; category_parent: string; amount: number; date: string; description: string; notes: string; store_code: string; store_alloc?: { code: string; amount?: number | null }[] | null }
 interface PayRow { year: number; month: number; store: string; base_salary: number; allowances: number; bonus: number; employer_insurance: number; employer_union: number }
 interface BillRow { store_code: string; year: number; month: number; category_code: string; amount: number; note: string }
 interface PosRow { store: string; year: number; month: number; revenue: number }
@@ -231,7 +231,7 @@ export async function computeAutoPnl(
 
   const [cash, pay, bills, posRows, movRows, prices] = await Promise.all([
     fetchAll<CashRow>((a, b) => admin.from('hr_cashflow')
-      .select('id, type, category, category_parent, amount, date, description, notes, store_code')
+      .select('id, type, category, category_parent, amount, date, description, notes, store_code, store_alloc')
       .eq('owner_id', ownerId).gte('date', `${from}-01`).lt('date', `${nextMonth(to)}-01`).order('id').range(a, b)),
     fetchAll<PayRow>((a, b) => admin.from('hr_payroll')
       .select('year, month, store, base_salary, allowances, bonus, employer_insurance, employer_union')
@@ -351,7 +351,19 @@ export async function computeAutoPnl(
     // 只有門市收入與門市費用依摘要歸屬門市；平台／批發收入、原物料採購（總倉統一進貨，摘要常含發票號 hd…）留在總部
     const attributable = line === 'revenue' ? String(r.category_parent ?? '').trim() === '門市收入' : line !== 'material_used'
     const direct = r.store_code ? matchStoreCode(r.store_code, aliases) : null
-    const hits = direct ? [direct] : attributable ? findStores(`${r.description ?? ''} ${r.notes ?? ''}`, aliases) : []
+    let hits: string[] = direct ? [direct] : attributable ? findStores(`${r.description ?? ''} ${r.notes ?? ''}`, aliases) : []
+    // 出納輸入時多選門市：自填金額依比例分攤，未填金額則平均分攤
+    let weightOf: Map<string, number> | null = null
+    const allocList = Array.isArray(r.store_alloc) ? r.store_alloc.filter(a => a && a.code) : []
+    if (allocList.length) {
+      const m = allocList.map(a => ({ id: matchStoreCode(a.code, aliases), amount: Math.max(0, Number(a.amount) || 0) }))
+        .filter((x): x is { id: string; amount: number } => !!x.id)
+      if (m.length) {
+        hits = Array.from(new Set(m.map(x => x.id)))
+        const sum = m.reduce((a, x) => a + x.amount, 0)
+        if (sum > 0) { weightOf = new Map(); for (const x of m) weightOf.set(x.id, (weightOf.get(x.id) ?? 0) + x.amount / sum) }
+      }
+    }
     if (line === 'material_used' && invPeriods.has(period)) { purchasesSkipped[period] = (purchasesSkipped[period] ?? 0) + amt; continue }
     const base = { src: 'cashflow' as const, label: r.description || r.category, total: amt, date: r.date, category: [r.category_parent, r.category].filter(Boolean).join(' / ') }
     let targets: (string | null)[] = hits.length ? hits : [null]
@@ -366,7 +378,7 @@ export async function computeAutoPnl(
       }
     }
     for (const t of targets) {
-      const share = amt / targets.length
+      const share = weightOf && t ? amt * (weightOf.get(t) ?? 0) : amt / targets.length
       const sid = t ?? hq
       // 門市收入：記入比對；該門市當月已有 POS 營業額時不再計入損益表
       if (line === 'revenue' && String(r.category_parent ?? '').trim() === '門市收入' && sid) {
@@ -385,4 +397,39 @@ export async function computeAutoPnl(
     for (const k of ['pos_revenue', 'cash_revenue', 'inv_expected', 'inv_actual', 'inv_loss'] as const) x[k] = Math.round(x[k])
   }
   return { values, contributions, recon, purchasesSkipped, fundingExcluded, revenueUnassigned }
+}
+
+// ── 營業額收款比對：出納收入（全公司）分成現金收入、各平台收入 ──
+const PLATFORM_RE = /(foody|shopee|grab|vnpay|momo|xanh ?sm|be ?group|baemin|zalo ?pay|gojek)/
+export interface Collections {
+  cash: number                              // 門市收入（現金繳回）
+  platforms: { name: string; amount: number }[] // 外送平台、電子支付
+  wholesale: number                         // 批發收入
+  other: number                             // 其他收入（不列入比對）
+}
+/** 收入分類：cash＝門市現金；platform＝外送／電子支付；wholesale＝批發；other＝其他 */
+export function collectionKind(parent: string, category: string, description = ''): { kind: 'cash' | 'platform' | 'wholesale' | 'other'; name: string } {
+  const p = String(parent ?? '').trim(), c = String(category ?? '').trim()
+  const cv = spaced(c), dv = spaced(description)
+  if (p === '門市收入') return { kind: 'cash', name: '' }
+  if (p.includes('批發收入')) return { kind: 'wholesale', name: '' }
+  const m = cv.match(PLATFORM_RE) ?? (/^dt /.test(cv) ? null : dv.match(PLATFORM_RE))
+  if (m || /^dt /.test(cv)) return { kind: 'platform', name: c.replace(/^dt\s*/i, '').trim().toUpperCase() || 'OTHER' }
+  return { kind: 'other', name: '' }
+}
+export async function computeCollections(admin: Admin, ownerId: string, period: string): Promise<Collections> {
+  const rows = await fetchAll<{ category: string; category_parent: string; amount: number; description: string }>((a, b) => admin.from('hr_cashflow')
+    .select('category, category_parent, amount, description')
+    .eq('owner_id', ownerId).eq('type', 'income').gte('date', `${period}-01`).lt('date', `${nextMonth(period)}-01`).order('id').range(a, b))
+  const out: Collections = { cash: 0, platforms: [], wholesale: 0, other: 0 }
+  const plat: Record<string, number> = {}
+  for (const r of rows) {
+    const amt = Number(r.amount) || 0
+    const k = collectionKind(r.category_parent, r.category, r.description)
+    if (k.kind === 'platform') plat[k.name] = (plat[k.name] ?? 0) + amt
+    else out[k.kind] += amt
+  }
+  out.platforms = Object.entries(plat).map(([name, amount]) => ({ name, amount: Math.round(amount) })).sort((a, b) => b.amount - a.amount)
+  out.cash = Math.round(out.cash); out.wholesale = Math.round(out.wholesale); out.other = Math.round(out.other)
+  return out
 }

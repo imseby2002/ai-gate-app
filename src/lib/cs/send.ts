@@ -9,6 +9,7 @@
 import { loadChannelCredentials } from '@/lib/channels/resolve'
 import type { ChannelModuleId } from '@/lib/channels/platforms'
 import { LINE_QUOTA_ERROR } from '@/lib/cs/line-quota'
+import { parseSentRef, type SentRef } from '@/lib/cs/sent-refs'
 
 // 收件匣真人回覆寫進 AI 對話紀錄時加的標記：AI 依此知道這句是員工說的，內容優先於知識庫
 export const HUMAN_AGENT_TAG = '【真人客服】'
@@ -16,6 +17,8 @@ export const HUMAN_AGENT_TAG = '【真人客服】'
 export interface SendResult {
   ok: boolean
   error?: string
+  /** 這則訊息在原平台的 id／LINE quoteToken（之後可被引用） */
+  ref?: SentRef | null
 }
 
 /**
@@ -35,6 +38,8 @@ export interface SendOptions {
   }
   /** 發送的模組（決定用公司哪一組官方帳號）；未指定時預設客服 */
   module?: ChannelModuleId
+  /** 引用回覆客人的某則訊息：LINE 用 quoteToken；WhatsApp／Telegram／Instagram 用原平台訊息 id */
+  quote?: { platformMsgId?: string; quoteToken?: string }
 }
 
 export async function sendToCustomer(
@@ -55,6 +60,7 @@ export async function sendToCustomer(
       if (!token) return { ok: false, error: '尚未設定 LINE Channel Access Token' }
 
       const lineMsg: Record<string, unknown> = { type: 'text', text }
+      if (opts.quote?.quoteToken) lineMsg.quoteToken = opts.quote.quoteToken
       if (opts.sender?.name || opts.sender?.iconUrl) {
         lineMsg.sender = {
           ...(opts.sender.name ? { name: opts.sender.name.slice(0, 20) } : {}),
@@ -69,7 +75,7 @@ export async function sendToCustomer(
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
           body: JSON.stringify({ replyToken: opts.lineReplyToken, messages: [lineMsg] }),
         })
-        if (r.ok) return { ok: true, channel: 'reply' }
+        if (r.ok) return { ok: true, channel: 'reply', ref: parseSentRef('line', await r.json().catch(() => null)) }
         // 非 ok（token 失效）→ 落入下方 Push
       }
 
@@ -84,7 +90,7 @@ export async function sendToCustomer(
         if (res.status === 429 && /monthly limit/i.test(body.message ?? '')) return { ok: false, error: LINE_QUOTA_ERROR }
         return { ok: false, error: `LINE 推播失敗（${res.status}${body.message ? `：${body.message}` : ''}）` }
       }
-      return { ok: true, channel: 'push' }
+      return { ok: true, channel: 'push', ref: parseSentRef('line', await res.json().catch(() => null)) }
     }
 
     // ── WhatsApp Cloud / Business（24 小時客服窗口內可主動送） ─────────────
@@ -96,14 +102,17 @@ export async function sendToCustomer(
       const res = await fetch(`https://graph.facebook.com/v19.0/${phoneId}/messages`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ messaging_product: 'whatsapp', to, type: 'text', text: { body: text } }),
+        body: JSON.stringify({
+          messaging_product: 'whatsapp', to, type: 'text', text: { body: text },
+          ...(opts.quote?.platformMsgId ? { context: { message_id: opts.quote.platformMsgId } } : {}),
+        }),
       })
       if (!res.ok) {
         const j = await res.json().catch(() => null)
         const msg = j?.error?.message
         return { ok: false, error: msg ? `WhatsApp：${msg}` : `WhatsApp 送訊失敗（${res.status}）` }
       }
-      return { ok: true }
+      return { ok: true, ref: parseSentRef(platform, await res.json().catch(() => null)) }
     }
 
     // ── FB Messenger / Instagram Direct（Meta Send API，須在 24 小時客服窗口內） ──
@@ -114,9 +123,11 @@ export async function sendToCustomer(
         ? (await loadCredentials(userId, platform)).ig_access_token
         : (await loadCredentials(userId, platform)).fb_page_access_token) ?? ''
       if (!token) return { ok: false, error: `尚未設定 ${label} 憑證` }
+      // 引用回覆：reply_to 與 recipient/message 同層（Messenger、Instagram 官方文件皆同）
+      const replyTo = opts.quote?.platformMsgId ? { reply_to: { mid: opts.quote.platformMsgId } } : {}
       const payload = isIG
-        ? { recipient: { id: to }, message: { text } }
-        : { recipient: { id: to }, messaging_type: 'RESPONSE', message: { text } }
+        ? { recipient: { id: to }, message: { text }, ...replyTo }
+        : { recipient: { id: to }, messaging_type: 'RESPONSE', message: { text }, ...replyTo }
       const res = await fetch('https://graph.facebook.com/v19.0/me/messages', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
@@ -127,7 +138,7 @@ export async function sendToCustomer(
         const msg = j?.error?.message
         return { ok: false, error: msg ? `${label}：${msg}` : `${label} 送訊失敗（${res.status}）` }
       }
-      return { ok: true }
+      return { ok: true, ref: parseSentRef(platform, await res.json().catch(() => null)) }
     }
 
     // ── Telegram ──────────────────────────────────────────────────────────
@@ -137,10 +148,13 @@ export async function sendToCustomer(
       const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chat_id: to, text }),
+        body: JSON.stringify({
+          chat_id: to, text,
+          ...(opts.quote?.platformMsgId ? { reply_parameters: { message_id: Number(opts.quote.platformMsgId), allow_sending_without_reply: true } } : {}),
+        }),
       })
       if (!res.ok) return { ok: false, error: `Telegram 送訊失敗（${res.status}）` }
-      return { ok: true }
+      return { ok: true, ref: parseSentRef(platform, await res.json().catch(() => null)) }
     }
 
     // ── Zalo OA ─────────────────────────────────────────────────────────────

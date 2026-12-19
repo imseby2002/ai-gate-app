@@ -40,6 +40,10 @@ interface Bubble {
   text: string
   at: string
   image?: string
+  /** 可被引用的訊息：客人訊息為 cs_messages.id，我方訊息為 'ref:' + cs_sent_refs.id */
+  id?: string
+  /** 真人回覆引用的客人訊息內容 */
+  replyTo?: string
 }
 
 const THREAD_PAGE = 50
@@ -114,7 +118,7 @@ export async function GET(req: NextRequest) {
       .eq('user_id', ctx.ownerId)
       .eq('platform', platform)
       .eq('from_id', to)
-    let rows: { message: string | null; reply: string | null; intent: string | null; created_at: string; image_path?: string | null }[] = []
+    let rows: { id?: string; message: string | null; reply: string | null; intent: string | null; created_at: string; image_path?: string | null; reply_to_text?: string | null; platform_msg_id?: string | null; quote_token?: string | null }[] = []
     let hasOlder = false
     let hasNewer = false
     if (around) {
@@ -136,12 +140,48 @@ export async function GET(req: NextRequest) {
       rows = (data ?? []).slice(0, THREAD_PAGE).reverse()
     }
 
-    // 客人傳的圖片（私有 bucket）→ 換成 1 小時有效的簽名網址
+    // 圖片（私有 bucket）→ 換成 1 小時有效的簽名網址；已卸載到 Drive 的改用縮圖或代理串流
     const imagePaths = rows.map(r => r.image_path).filter((p): p is string => !!p)
     const signed = new Map<string, string>()
     if (imagePaths.length) {
-      const { data: urls } = await createAdminClient().storage.from('cs-media').createSignedUrls(imagePaths, 3600)
+      const adminCli = createAdminClient()
+      const { data: urls } = await adminCli.storage.from('cs-media').createSignedUrls(imagePaths, 3600)
       for (const u of urls ?? []) if (u.path && u.signedUrl) signed.set(u.path, u.signedUrl)
+      // 原檔已搬 Drive 而簽不到的，查卸載紀錄：有縮圖用縮圖，否則用代理串流
+      const missing = imagePaths.filter(p => !signed.has(p))
+      if (missing.length) {
+        const { data: offs } = await adminCli.from('storage_offload')
+          .select('path, thumb_path, drive_file_id')
+          .eq('bucket', 'cs-media')
+          .in('path', missing)
+        for (const o of offs ?? []) {
+          if (!o.drive_file_id) continue
+          if (o.thumb_path) {
+            const { data: t } = await adminCli.storage.from('cs-media').createSignedUrl(o.thumb_path as string, 3600)
+            if (t?.signedUrl) { signed.set(o.path as string, t.signedUrl); continue }
+          }
+          signed.set(o.path as string, `/api/marketing/cs-media?path=${encodeURIComponent(o.path as string)}`)
+        }
+      }
+    }
+
+    // 我方送出訊息的平台 id（cs_sent_refs）：依「同一段文字、時間相近」對到對話氣泡，有對到的才能被引用
+    const refByText = new Map<string, { id: string; at: number }[]>()
+    if (rows.length) {
+      const from = new Date(new Date(rows[0].created_at).getTime() - 10 * 60_000).toISOString()
+      const until = new Date(new Date(rows[rows.length - 1].created_at).getTime() + 10 * 60_000).toISOString()
+      const { data: refs } = await createAdminClient().from('cs_sent_refs').select('id, text, created_at')
+        .eq('user_id', ctx.ownerId).eq('platform', platform).eq('from_id', to)
+        .gte('created_at', from).lte('created_at', until)
+      for (const r of refs ?? []) {
+        const k = String(r.text)
+        refByText.set(k, [...(refByText.get(k) ?? []), { id: r.id as string, at: new Date(r.created_at as string).getTime() }])
+      }
+    }
+    const outRefId = (text: string, at: string) => {
+      const t = new Date(at).getTime()
+      const hit = (refByText.get(text) ?? []).find(r => Math.abs(r.at - t) < 10 * 60_000)
+      return hit ? `ref:${hit.id}` : undefined
     }
 
     const bubbles: Bubble[] = []
@@ -151,11 +191,12 @@ export async function GET(req: NextRequest) {
         bubbles.push({
           side: fromAgent ? 'out' : 'in', sender: fromAgent ? 'agent' : 'customer',
           text: signed.has(r.image_path) ? '' : '【圖片】', image: signed.get(r.image_path), at: r.created_at,
+          ...(!fromAgent && (r.platform_msg_id || r.quote_token) ? { id: r.id } : {}),
         })
         continue
       }
       if (r.message && String(r.message).trim()) {
-        bubbles.push({ side: 'in', sender: 'customer', text: r.message, at: r.created_at })
+        bubbles.push({ side: 'in', sender: 'customer', text: r.message, at: r.created_at, ...(r.platform_msg_id || r.quote_token ? { id: r.id } : {}) })
       }
       if (r.reply && String(r.reply).trim()) {
         bubbles.push({
@@ -163,6 +204,8 @@ export async function GET(req: NextRequest) {
           sender: r.intent === 'agent' ? 'agent' : 'ai',
           text: r.reply,
           at: r.created_at,
+          ...(r.reply_to_text ? { replyTo: r.reply_to_text } : {}),
+          ...(outRefId(r.reply, r.created_at) ? { id: outRefId(r.reply, r.created_at) } : {}),
         })
       }
     }

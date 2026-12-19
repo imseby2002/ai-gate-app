@@ -18,10 +18,13 @@ import { safeFetch } from '@/lib/ssrf'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { getCronOrUserAuth } from '@/lib/cron-auth'
-import { createOpenAI } from '@ai-sdk/openai'
+import { subscriptionFirstModel } from '@/lib/ai/proxy-fallback'
 import { generateText } from 'ai'
 import { setUsageUser, trackCost, trackLlm, withUsage } from '@/lib/marketing/usage'
 import { OUTSCRAPER_RECORD_COST, TAVILY_ADVANCED_SEARCH_COST, precheckUsage } from '@/lib/marketing/billing'
+import { LEAD_RECORD_COST, fetchLeadResults, placeToLead, submitLeadSearch } from '@/lib/marketing/leads'
+
+export const maxDuration = 300
 
 type CollectType =
   | 'map' | 'tiktok' | 'facebook' | 'instagram' | 'threads' | 'youtube'
@@ -37,9 +40,12 @@ async function tavilySearch(query: string, limit = 6): Promise<string> {
       api_key: process.env.TAVILY_API_KEY,
       query,
       search_depth: 'advanced',
-      max_results: limit,
+      // Tavily 每次最多 20 筆
+      max_results: Math.min(Math.max(limit, 1), 20),
       include_answer: true,
     }),
+    // 單次搜尋最多等 45 秒，避免整個請求卡到 Vercel 300 秒上限
+    signal: AbortSignal.timeout(45_000),
   })
   if (!res.ok) throw new Error(`Tavily error: ${res.statusText}`)
   trackCost(TAVILY_ADVANCED_SEARCH_COST)
@@ -89,63 +95,81 @@ async function mapSearch(
 
   const sections: string[] = []
 
-  // Basic info + coordinates + hours via maps/search-v3
+  // Basic info + coordinates + hours：每個關鍵字同時送出 Outscraper 地圖查詢＋聯絡方式附加查詢（leads_n_contacts，
+  // 從店家官網找 Email 與 FB／IG／LINE 等社群連結）；附加查詢在時限內沒完成就退回一般地圖查詢（maps/search-v3）
+  const enrichedNames = new Map<string, ReturnType<typeof placeToLead>>()
+  const started = Date.now()
   if (subOptions.includes('info') || subOptions.includes('coordinates') || subOptions.includes('hours')) {
-    for (const kw of kwList) {
-      const query = `${kw} ${location}`.trim()
+    const lim = Math.min(limit, 100)
+    const pollUntil = started + 70_000
+    const fetchEnriched = async (query: string): Promise<typeof allPlaces | null> => {
+      if (!subOptions.includes('info')) return null
       try {
-        const url = new URL('https://api.app.outscraper.com/maps/search-v3')
-        url.searchParams.set('query', query)
-        url.searchParams.set('limit', String(Math.min(limit, 100)))
-        url.searchParams.set('async', 'false')
-        const res = await fetch(url.toString(), { headers: { 'X-API-KEY': key } })
-        if (res.ok) {
-          const data = await res.json()
-          const places = (data.data ?? []).flat() as typeof allPlaces
-          trackCost(places.length * OUTSCRAPER_RECORD_COST)
-          // DEBUG: log first result's keys to identify actual field names
-          if (places.length > 0 && allPlaces.length === 0) {
-            console.log('[Outscraper debug] first place keys:', Object.keys(places[0]))
-            console.log('[Outscraper debug] phone fields:', {
-              phone: places[0].phone, phone_1: places[0].phone_1, phone_2: places[0].phone_2,
-              international_phone_format: places[0].international_phone_format,
-              phone_number: places[0].phone_number,
-              name: places[0].name,
-            })
+        const { resultsUrl } = await submitLeadSearch(query, lim, 0)
+        while (Date.now() < pollUntil) {
+          await new Promise(r => setTimeout(r, 5000))
+          const r = await fetchLeadResults(resultsUrl).catch(() => null)
+          if (r?.status === 'Success') {
+            trackCost(r.places.length * LEAD_RECORD_COST)
+            return r.places as typeof allPlaces
           }
-          for (const p of places) {
-            const key2 = `${p.name}|${p.address ?? p.full_address ?? ''}`
-            if (!seen.has(key2)) {
-              seen.add(key2)
-              allPlaces.push(p)
-            }
-          }
+          if (r?.status === 'Failure') return null
         }
+      } catch { /* 送出失敗時退回一般地圖查詢 */ }
+      return null
+    }
+    const fetchPlain = async (query: string): Promise<typeof allPlaces> => {
+      const url = new URL('https://api.app.outscraper.com/maps/search-v3')
+      url.searchParams.set('query', query)
+      url.searchParams.set('limit', String(lim))
+      url.searchParams.set('async', 'false')
+      const res = await fetch(url.toString(), { headers: { 'X-API-KEY': key }, signal: AbortSignal.timeout(60_000) })
+      if (!res.ok) throw new Error(`Outscraper ${res.status}`)
+      const data = await res.json()
+      const places = (data.data ?? []).flat() as typeof allPlaces
+      trackCost(places.length * OUTSCRAPER_RECORD_COST)
+      return places
+    }
+    const perKw = await Promise.all(kwList.map(async kw => {
+      const query = `${kw} ${location}`.trim()
+      const enriched = await fetchEnriched(query)
+      if (enriched) return { places: enriched, enriched: true }
+      try {
+        return { places: await fetchPlain(query), enriched: false }
       } catch (e) {
         sections.push(`⚠️ 地圖搜尋「${kw}」失敗：${String(e)}`)
+        return { places: [] as typeof allPlaces, enriched: false }
+      }
+    }))
+    for (const { places, enriched } of perKw) {
+      for (const p of places) {
+        const key2 = `${p.name}|${p.address ?? p.full_address ?? ''}`
+        if (!p.name || seen.has(key2)) continue
+        seen.add(key2)
+        allPlaces.push(p)
+        if (enriched) enrichedNames.set(p.name, placeToLead(p))
       }
     }
 
     // ── Per-org email discovery via Tavily ────────────────────────────────────
     const emailRegex = /[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}/g
     const orgEmailMap: Record<string, string> = {}
-    const placesToSearch = allPlaces.slice(0, Math.min(limit, 30))
-    // 批次搜尋，最多 10 家（避免 API 過多）
-    for (const p of placesToSearch.slice(0, 10)) {
-      try {
-        const website = p.website || p.site
-        const q = website
-          ? `"${p.name}" email contact ${website}`
-          : `"${p.name}" ${location} email contact`
-        const result = await tavilySearch(q, 3)
-        const emails = result.match(emailRegex)
-        const valid = emails?.find(e =>
-          !e.includes('example') && !e.includes('noreply') &&
-          !e.includes('sentry') && !e.includes('wix') && e.length < 60
-        )
-        if (valid) orgEmailMap[p.name] = valid
-      } catch { /* skip */ }
-    }
+    // 附加查詢已找過 Email 的店家不再查；時間不夠就略過，避免整個來源逾時
+    const placesToSearch = Date.now() - started > 90_000 ? [] : allPlaces.filter(p => !enrichedNames.get(p.name)?.email).slice(0, Math.min(limit, 30))
+    // 最多 10 家，同時查詢（原本逐家依序查，10 家就要好幾分鐘）
+    await Promise.allSettled(placesToSearch.slice(0, 10).map(async p => {
+      const website = p.website || p.site
+      const q = website
+        ? `"${p.name}" email contact ${website}`
+        : `"${p.name}" ${location} email contact`
+      const result = await tavilySearch(q, 3)
+      const emails = result.match(emailRegex)
+      const valid = emails?.find(e =>
+        !e.includes('example') && !e.includes('noreply') &&
+        !e.includes('sentry') && !e.includes('wix') && e.length < 60
+      )
+      if (valid) orgEmailMap[p.name] = valid
+    }))
 
     const lines = allPlaces.slice(0, limit).map(p => {
       const phone = p.phone || p.phone_1 || p.phone_2 || p.international_phone_format || p.phone_number
@@ -153,13 +177,17 @@ async function mapSearch(
       const website = p.website || p.site
       const category = p.category || p.type
       const reviewCount = p.reviews ?? p.reviews_count
-      const email = orgEmailMap[p.name]
+      const lead = enrichedNames.get(p.name)
+      const email = lead?.email || orgEmailMap[p.name]
       const lineParts: string[] = [`🏢 ${p.name}`]
       if (subOptions.includes('info')) {
         if (address)  lineParts.push(`📍 ${address}`)
         if (phone)    lineParts.push(`📞 ${phone}`)
         if (email)    lineParts.push(`📧 ${email}`)
         if (website)  lineParts.push(`🌐 ${website}`)
+        if (lead?.facebook)  lineParts.push(`Facebook: ${lead.facebook}`)
+        if (lead?.instagram) lineParts.push(`Instagram: ${lead.instagram}`)
+        if (lead?.line)      lineParts.push(`LINE: ${lead.line}`)
         if (category) lineParts.push(`🏷️ ${category}`)
         if (p.rating != null) lineParts.push(`⭐ ${p.rating} (${reviewCount ?? 0} 則評論)`)
       }
@@ -182,10 +210,12 @@ async function mapSearch(
       try {
         const url = new URL('https://api.app.outscraper.com/maps/reviews-v3')
         url.searchParams.set('query', query)
-        url.searchParams.set('limit', String(Math.min(limit, 100)))
+        // limit 是地點數、reviewsLimit 是每個地點的評論數；不設上限時 Outscraper 會抓很久
+        url.searchParams.set('limit', String(Math.min(Math.max(Math.ceil(limit / 5), 1), 5)))
+        url.searchParams.set('reviewsLimit', String(Math.min(limit, 20)))
         url.searchParams.set('sort', 'newest')
         url.searchParams.set('async', 'false')
-        const res = await fetch(url.toString(), { headers: { 'X-API-KEY': key } })
+        const res = await fetch(url.toString(), { headers: { 'X-API-KEY': key }, signal: AbortSignal.timeout(90_000) })
         if (res.ok) {
           const data = await res.json()
           const reviews = (data.data ?? []).flat() as Array<{
@@ -694,7 +724,12 @@ export const POST = withUsage('[marketing] 潛在客戶蒐集', async function P
     tasks.push(bookingAirbnbSearch(kw, sub, limit).then(r => ['🏨 訂房平台評論', r]))
   }
 
-  const results = await Promise.allSettled(tasks)
+  // 每個來源最多 150 秒，超過就略過，保留時間給 AI 摘要（整個請求上限 300 秒）
+  const TASK_DEADLINE_MS = 150_000
+  const results = await Promise.allSettled(tasks.map(t => Promise.race([
+    t,
+    new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), TASK_DEADLINE_MS)),
+  ])))
   const sections: string[] = []
   for (const r of results) {
     if (r.status === 'fulfilled') {
@@ -710,55 +745,63 @@ export const POST = withUsage('[marketing] 潛在客戶蒐集', async function P
   const rawContent = sections.join('\n\n\n')
 
   // ── DeepSeek 整理摘要 ─────────────────────────────────────────────────────────
-  const deepseek = createOpenAI({
-    apiKey: process.env.DEEPSEEK_API_KEY!,
-    baseURL: 'https://api.deepseek.com/v1',
-  })
+  // 先用 CLIProxy 月租額度，再 FreeLLM，最後才直連 DeepSeek API Key；不論走哪個通道都照 DeepSeek 價格扣點
+  const summaryModel = subscriptionFirstModel('deepseek', 'deepseek-chat')
 
   const LANG_NAMES: Record<string, string> = {
     'zh-TW': '繁體中文', 'zh-CN': '简体中文', 'en': 'English', 'vi': 'Tiếng Việt',
   }
   const langName = LANG_NAMES[language] ?? '繁體中文'
 
-  const { text: summary, usage } = await generateText({
-    model: deepseek.chat('deepseek-chat'),
-    messages: [{
-      role: 'system',
-      content: `你是一位市場調查分析師，擅長從多元來源資料中提煉行銷洞察。請務必「全部」以 ${langName} 輸出清晰結構化報告，包含所有區段標題與內容；即使原始資料是其他語言，也要翻譯成 ${langName}。`,
-    }, {
-      role: 'user',
-      content: `請根據以下蒐集到的資料，整理成完整的行銷情報摘要。
-輸出語言：${langName}（所有標題與內容都必須使用此語言）。
+  // AI 摘要最多等 120 秒；逾時或失敗時改回傳原始資料，不讓整個請求逾時
+  let summary: string
+  try {
+    const { text, usage } = await generateText({
+      model: summaryModel,
+      abortSignal: AbortSignal.timeout(120_000),
+      maxRetries: 1,
+      messages: [{
+        role: 'system',
+        content: `你是一位市場調查分析師，擅長從多元來源資料中提煉行銷洞察。請務必「全部」以 ${langName} 輸出清晰結構化報告，包含所有區段標題與內容；即使原始資料是其他語言，也要翻譯成 ${langName}。`,
+      }, {
+        role: 'user',
+        content: `請根據以下蒐集到的資料，整理成完整的行銷情報摘要。
+  輸出語言：${langName}（所有標題與內容都必須使用此語言）。
 
-關鍵字：${kw}
-地區：${location || '未指定'}
-蒐集類型：${selectedTypes.join('、')}
+  關鍵字：${kw}
+  地區：${location || '未指定'}
+  蒐集類型：${selectedTypes.join('、')}
 
-原始資料：
-${rawContent.slice(0, 12000)}
+  原始資料：
+  ${rawContent.slice(0, 12000)}
 
-請整理成結構化格式（條列式），包含：
-【市場概況】
-• ...
+  請整理成結構化格式（條列式），包含：
+  【市場概況】
+  • ...
 
-【競品動態】（如有）
-• ...
+  【競品動態】（如有）
+  • ...
 
-【各平台內容分析】（如有社群/電商資料）
-• ...
+  【各平台內容分析】（如有社群/電商資料）
+  • ...
 
-【消費者評價摘要】（如有評論資料）
-• ...
+  【消費者評價摘要】（如有評論資料）
+  • ...
 
-【熱門關鍵字與話題】
-• ...
+  【熱門關鍵字與話題】
+  • ...
 
-【行銷洞察與建議】
-• ...`,
-    }],
-    maxOutputTokens: 3000,
-  })
-  trackLlm('deepseek-chat', usage)
+  【行銷洞察與建議】
+  • ...`,
+      }],
+      maxOutputTokens: 3000,
+    })
+    trackLlm('deepseek-chat', usage)
+    summary = text
+  } catch (e) {
+    console.error('[marketing/collect] AI 摘要失敗', e)
+    summary = `⚠️ AI 摘要逾時或失敗，以下為蒐集到的原始資料：\n\n${rawContent.slice(0, 8000)}`
+  }
 
   return NextResponse.json({
     summary,

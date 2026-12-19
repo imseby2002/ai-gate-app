@@ -2,15 +2,16 @@
 
 /**
  * 訪客語音記錄：把訪客（面試者）自己說的話轉成文字寫入會議逐字稿，主持人頁即時看得到。
- * 優先用 Azure 語音辨識（與視訊同時使用麥克風較穩），未設定時退回瀏覽器內建語音辨識。
+ * 優先用雲端語音辨識（Soniox）（與視訊同時使用麥克風較穩），未設定時退回瀏覽器內建語音辨識。
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Mic, MicOff, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
-  fetchAzureSpeechToken, setAzureTokenHeaders, startAzureRecognition, type AzureRecognitionController,
-} from '@/lib/meeting/azure-speech'
+  fetchSpeechToken as fetchAzureSpeechToken, setSpeechTokenHeaders as setAzureTokenHeaders,
+  startCloudRecognition as startAzureRecognition, type SpeechController as AzureRecognitionController,
+} from '@/lib/meeting/cloud-speech'
 
 type SR = {
   lang: string; continuous: boolean; interimResults: boolean
@@ -37,10 +38,17 @@ export function GuestTranscriber({ meetingId, token, languages }: { meetingId: s
     const text = content.trim()
     if (!text) return
     setLast(text)
-    await fetch('/api/meeting/lines', {
+    const res = await fetch('/api/meeting/lines', {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'x-meeting-guest': token },
       body: JSON.stringify({ meetingId, content: text, source_lang: lang ?? languages[0] ?? 'zh-TW' }),
-    }).catch(() => {})
+    }).catch(() => null)
+    const j = res?.ok ? await res.json().catch(() => null) : null
+    if (j?.id) {
+      void fetch('/api/meeting/correct', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-meeting-guest': token },
+        body: JSON.stringify({ meetingId, lineId: j.id }),
+      }).catch(() => {})
+    }
   }, [meetingId, token, languages])
 
   const stop = useCallback(async () => {
@@ -59,9 +67,9 @@ export function GuestTranscriber({ meetingId, token, languages }: { meetingId: s
     try {
       setAzureTokenHeaders(headers)
       const tk = await fetchAzureSpeechToken()
-      if (tk.configured && tk.token && tk.region) {
+      if (tk.configured && tk.token) {
         azureRef.current = await startAzureRecognition({
-          token: tk.token, region: tk.region, mode: 'online', languages: languages.length ? languages : ['zh-TW'],
+          token: tk.token, mode: 'online', languages: languages.length ? languages : ['zh-TW'],
           onRecognized: (text, _s, lang) => { retryRef.current = 0; void post(text, lang) },
           // 斷線（開關視訊、網路切換、token 過期）自動重連，連續失敗 5 次才停
           onError: () => {

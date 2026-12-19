@@ -119,11 +119,23 @@ export async function POST(req: NextRequest) {
       account_id: account_id || null,
       to_account_id: type === 'transfer' ? (to_account_id || null) : null,
       receipt_url: receipt_url ?? '',
+      store_code: String(body.store_code ?? '').trim().slice(0, 40),
+      store_alloc: cleanAlloc(body.store_alloc),
     })
     .select('*').single()
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   return NextResponse.json({ cashflow: data })
+}
+
+/** 多門市分攤：[{ code, amount }]，amount 空＝平均；少於 2 家視為未設定 */
+function cleanAlloc(v: unknown): { code: string; amount: number | null }[] | null {
+  if (!Array.isArray(v)) return null
+  const out = v.slice(0, 50).map(a => ({
+    code: String((a as { code?: unknown })?.code ?? '').trim().slice(0, 40),
+    amount: Number((a as { amount?: unknown })?.amount) > 0 ? Number((a as { amount?: unknown }).amount) : null,
+  })).filter(a => a.code)
+  return out.length >= 2 ? out : null
 }
 
 export async function PATCH(req: NextRequest) {
@@ -133,6 +145,7 @@ export async function PATCH(req: NextRequest) {
   const body = await req.json()
   const { id, ...updates } = body
   if (!id) return NextResponse.json({ error: 'id required' }, { status: 400 })
+  if ('store_alloc' in updates) updates.store_alloc = cleanAlloc(updates.store_alloc)
 
   // 編輯時父科目為空則依科目主檔補上，避免覆蓋成空白導致科目樹漏算
   if (updates.category && !updates.category_parent && (updates.type === 'income' || updates.type === 'expense')) {

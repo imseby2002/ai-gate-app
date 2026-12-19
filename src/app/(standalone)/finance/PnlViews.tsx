@@ -7,6 +7,7 @@ import { downloadXlsx } from '@/lib/excel/export'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { getStoreKindLabel, type PnlLine } from './pnl-schema'
+import type { Collections } from '@/lib/finance/pnl-auto'
 
 export interface Store { id: string; code: string; name: string; name_vi: string; kind: string; sort: number }
 interface Entry { store_id: string; line_code: string; amount: number; source: string }
@@ -136,6 +137,7 @@ export function CompareView({ lines: allLines }: { lines: PnlLine[] }) {
   const [cell, setCell] = useState<{ store: Store; line: PnlLine } | null>(null)
   const [fundingExcluded, setFundingExcluded] = useState(0)
   const [revenueUnassigned, setRevenueUnassigned] = useState(0)
+  const [collections, setCollections] = useState<Collections | null>(null)
   const locale = useLocale()
 
   const lineMap = useMemo(() => Object.fromEntries(allLines.map(l => [l.code, l])), [allLines])
@@ -148,7 +150,7 @@ export function CompareView({ lines: allLines }: { lines: PnlLine[] }) {
       const j = await res.json()
       if (!res.ok) { setErr(j.error ?? t('loadFailed')); return }
       setStores(j.stores ?? []); setEntries(j.entries ?? []); setAuto(j.auto ?? {})
-      setPeriods(j.periods ?? []); setLogCounts(j.logCounts ?? {}); setFundingExcluded(Number(j.fundingExcluded) || 0); setRevenueUnassigned(Number(j.revenueUnassigned) || 0)
+      setPeriods(j.periods ?? []); setLogCounts(j.logCounts ?? {}); setFundingExcluded(Number(j.fundingExcluded) || 0); setRevenueUnassigned(Number(j.revenueUnassigned) || 0); setCollections(j.collections ?? null)
     } finally { setLoading(false) }
   }, [period, t])
   useEffect(() => { load() }, [load])
@@ -186,7 +188,9 @@ export function CompareView({ lines: allLines }: { lines: PnlLine[] }) {
     const actual = officeCols.reduce((s, o) => s + o.items.reduce((a, x) => a + x.amount, 0), 0)
     const allocated = total.alloc_office ?? 0
     const storeProfit = (total.profit ?? 0) + allocated
-    const office = { cols: officeCols, actual, allocated, storeProfit, company: storeProfit - actual }
+    const storeRevenue = units.filter(c => stores.find(x => x.id === c.storeId)?.kind === 'store').reduce((s, c) => s + (c.vals.revenue ?? 0), 0)
+    const whRevenue = units.filter(c => stores.find(x => x.id === c.storeId)?.kind === 'warehouse').reduce((s, c) => s + (c.vals.revenue ?? 0), 0)
+    const office = { storeRevenue, whRevenue, cols: officeCols, actual, allocated, storeProfit, company: storeProfit - actual, revenue: total.revenue ?? 0, bonusProfit: total.an_bonus }
     return { cols: [unitTotal, ...units], office }
   }, [stores, entries, auto, logCounts, allLines, lineMap, lines, hideEmpty, period, t, STORE_KIND_LABEL])
   const { cols, office } = view
@@ -217,6 +221,47 @@ export function CompareView({ lines: allLines }: { lines: PnlLine[] }) {
         {t('pnlAutoHint')} <span className="inline-flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-amber-500" />{t('pnlManualLegend')}</span>
       </p>
       {revenueUnassigned > 0 && <p className="text-xs text-gray-500">{t('pnlRevenueUnassigned', { amt: fmt(revenueUnassigned, locale) })}</p>}
+      {collections && office.storeRevenue !== 0 && (() => {
+        const platTotal = collections.platforms.reduce((s, x) => s + x.amount, 0)
+        const got = collections.cash + platTotal
+        const diff = got - office.storeRevenue
+        const rows: [string, number][] = [[t('pnlCollCash'), collections.cash], ...collections.platforms.map(x => [x.name, x.amount] as [string, number])]
+        return (
+          <div className="rounded-xl border p-4 space-y-2">
+            <div>
+              <div className="text-sm font-semibold">{t('pnlCollTitle')}</div>
+              <div className="text-xs text-gray-500">{t('pnlCollHint')}</div>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-x-6 gap-y-1">
+              {rows.map(([n, v]) => (
+                <div key={n} className="flex items-center justify-between gap-2 text-sm py-0.5">
+                  <span className="truncate text-gray-600">{n}</span><span className="tabular-nums">{fmt(v, locale)}</span>
+                </div>
+              ))}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-2 border-t">
+              {[
+                { k: 'pnlCollTotal', v: got },
+                { k: 'pnlCollRevenue', v: office.storeRevenue },
+                { k: 'pnlCollDiff', v: diff, warn: Math.abs(diff) > office.storeRevenue * 0.02 },
+              ].map(x => (
+                <div key={x.k} className={`rounded-lg px-3 py-2 border ${x.warn ? 'bg-amber-50 dark:bg-amber-950/40' : 'bg-white dark:bg-gray-950'}`}>
+                  <div className="text-xs text-gray-500">{t(x.k)}</div>
+                  <div className={`tabular-nums font-semibold ${x.v < 0 ? 'text-red-600' : ''}`}>{fmt(x.v, locale)}</div>
+                  {x.k === 'pnlCollDiff' && <div className="text-[11px] text-gray-400">{t('pnlOfRevenue', { pct: pct(x.v, office.storeRevenue) || '0%' })}</div>}
+                </div>
+              ))}
+              {(collections.wholesale !== 0 || office.whRevenue !== 0) && (
+                <div className="rounded-lg px-3 py-2 border bg-white dark:bg-gray-950">
+                  <div className="text-xs text-gray-500">{t('pnlCollWholesale')}</div>
+                  <div className="tabular-nums font-semibold">{fmt(collections.wholesale, locale)} / {fmt(office.whRevenue, locale)}</div>
+                </div>
+              )}
+            </div>
+            {collections.other !== 0 && <div className="text-xs text-gray-500">{t('pnlCollOther', { amt: fmt(collections.other, locale) })}</div>}
+          </div>
+        )
+      })()}
       {fundingExcluded > 0 && <p className="text-xs text-gray-500">{t('pnlFundingExcluded', { amt: fmt(fundingExcluded, locale) })}</p>}
       {err && <p className="text-sm text-red-600">{err}</p>}
       {loading && stores.length === 0
@@ -244,16 +289,31 @@ export function CompareView({ lines: allLines }: { lines: PnlLine[] }) {
               </div>
             </div>
           ))}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-2 border-t">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t">
+            {[
+              { k: 'pnlRevStores', v: office.storeRevenue, note: '' },
+              { k: 'pnlRevWarehouseMargin', v: office.whRevenue, note: '' },
+              { k: 'pnlRevTotal', v: office.revenue, note: t('pnlRevTotalNote') },
+            ].map(x => (
+              <div key={x.k} className={`rounded-lg px-3 py-2 border ${x.k === 'pnlRevTotal' ? 'bg-blue-50 dark:bg-blue-950/40' : 'bg-white dark:bg-gray-950'}`}>
+                <div className="text-xs text-gray-500">{t(x.k)}</div>
+                <div className={`tabular-nums ${x.k === 'pnlRevTotal' ? 'text-lg font-bold' : 'font-semibold'}`}>{fmt(x.v, locale)}</div>
+                {x.note && <div className="text-[11px] text-gray-400">{x.note}</div>}
+              </div>
+            ))}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
             {[
               { k: 'pnlOfficeActual', v: office.actual },
               { k: 'pnlOfficeAllocated', v: office.allocated },
+              ...(office.bonusProfit !== undefined ? [{ k: 'pnlBonusProfit', v: office.bonusProfit }] : []),
               { k: 'pnlStoreProfitTotal', v: office.storeProfit },
               { k: 'pnlCompanyProfit', v: office.company, strong: true },
-            ].map(x => (
+            ].map((x: { k: string; v: number; strong?: boolean }) => (
               <div key={x.k} className={`rounded-lg px-3 py-2 ${x.strong ? 'bg-blue-50 dark:bg-blue-950/40' : 'bg-white dark:bg-gray-950'} border`}>
                 <div className="text-xs text-gray-500">{t(x.k)}</div>
                 <div className={`tabular-nums ${x.strong ? 'text-lg font-bold' : 'font-semibold'} ${x.v < 0 ? 'text-red-600' : ''}`}>{fmt(x.v, locale)}</div>
+                {office.revenue !== 0 && <div className="text-[11px] text-gray-400 tabular-nums">{t('pnlOfRevenue', { pct: pct(x.v, office.revenue) || '0%' })}</div>}
               </div>
             ))}
           </div>

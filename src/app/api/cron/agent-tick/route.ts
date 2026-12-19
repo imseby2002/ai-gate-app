@@ -9,7 +9,7 @@
  */
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { tickRun, type AgentRunRow } from '@/lib/agents/engine'
+import { tickRun, TICK_MODEL_TIMEOUT_MS, type AgentRunRow } from '@/lib/agents/engine'
 import { sendPendingApprovalReminders } from '@/lib/agents/approvals'
 import { verifyCronAuth } from '@/lib/cron/auth'
 
@@ -18,6 +18,10 @@ import { verifyCronAuth } from '@/lib/cron/auth'
 export const maxDuration = 280
 
 const CLAIM_BATCH_SIZE = 5
+// 模型逾時後仍需寫回 run 狀態與步驟紀錄的保留時間
+const WRITE_BACK_MARGIN_MS = 30_000
+// 剩餘時間不足以完成一個 tick 時，不再開始新的 run（留給下一次 cron）
+const MIN_TICK_MS = 90_000
 
 export async function GET(req: NextRequest) {
   const authError = verifyCronAuth(req)
@@ -47,11 +51,18 @@ export async function GET(req: NextRequest) {
     if (runs.length === 0) break
 
     for (const run of runs) {
-      await tickRun(run)
+      // 同一次呼叫可能接連推進多個 run：每個 tick 的模型＋工具時間上限取「剩餘可用時間」，
+      // 避免後面的 run 跑到一半被 Vercel 的 maxDuration 砍掉
+      const remainingMs = maxDuration * 1000 - (Date.now() - startedAt) - WRITE_BACK_MARGIN_MS
+      if (remainingMs < MIN_TICK_MS) break
+      await tickRun(run, { timeoutMs: Math.min(TICK_MODEL_TIMEOUT_MS, remainingMs) })
       totalTicked++
       if (Date.now() - startedAt >= budgetMs) break
     }
   }
+
+  // 已搶到但因時間不足沒推進的 run 立即釋放，讓下一次 cron 撿走，不必等 5 分鐘的鎖逾時
+  await admin.from('agent_runs').update({ locked_at: null, locked_by: null }).eq('locked_by', workerId)
 
   return NextResponse.json({ ok: true, ticked: totalTicked, timestamp: new Date().toISOString() })
 }

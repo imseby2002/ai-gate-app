@@ -1,7 +1,7 @@
 ﻿import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { getCronOrUserAuth } from '@/lib/cron-auth'
-import { createGoogleGenerativeAI } from '@ai-sdk/google'
+import { subscriptionFirstModel } from '@/lib/ai/proxy-fallback'
 import { generateText } from 'ai'
 import { langInstruction } from '@/lib/marketing/lang'
 
@@ -132,7 +132,6 @@ export async function POST(req: NextRequest) {
     ? `\n\n【補充參考資料】\n${String(extraContext).slice(0, 8000)}`
     : ''
 
-  const google = createGoogleGenerativeAI({ apiKey: process.env.GOOGLE_AI_API_KEY! })
 
   // Run each analysis type independently in parallel for speed
   const results: Record<string, string> = {}
@@ -143,7 +142,7 @@ export async function POST(req: NextRequest) {
     selectedTypes.map(async (t) => {
       try {
         const { text } = await generateText({
-          model: google('gemini-2.5-flash'),
+          model: subscriptionFirstModel('google', 'gemini-2.5-flash'),
           providerOptions: {
             google: { thinkingConfig: { thinkingBudget: 0 } },
           },

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { getBnbContext } from '@/lib/bnb/context'
-import { createGoogleGenerativeAI } from '@ai-sdk/google'
+import { subscriptionFirstModel } from '@/lib/ai/proxy-fallback'
 import { generateText } from 'ai'
 
 export interface FaqItem {
@@ -58,9 +58,8 @@ export async function POST(req: NextRequest) {
   // AI auto-suggest: clean up Q and extract keywords from context
   if (autoSuggest && process.env.GOOGLE_AI_API_KEY) {
     try {
-      const google = createGoogleGenerativeAI({ apiKey: process.env.GOOGLE_AI_API_KEY })
       const { text } = await generateText({
-        model: google('gemini-3.1-flash-lite'),
+        model: subscriptionFirstModel('google', 'gemini-3.1-flash-lite'),
         messages: [{
           role: 'user',
           content: `以下是一段客戶問題與客服標準答案的對話紀錄。

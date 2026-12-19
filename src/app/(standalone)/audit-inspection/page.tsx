@@ -7,11 +7,14 @@ import {
   ClipboardCheck, Camera, Sparkles, AlertCircle, AlertTriangle,
   CheckCircle2, Store, Calendar, ArrowRight, MessageSquare,
   ScrollText, Cpu, Smartphone, QrCode, ShieldAlert, Thermometer,
-  Percent, Clock, RefreshCw, Upload, Trash2, ShieldCheck, Flame
+  Percent, Clock, RefreshCw, Upload, Trash2, ShieldCheck, Flame, Video,
+  FolderOpen, ExternalLink, Image as ImageIcon, Loader2
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { InstallAppButton } from '@/components/install-app-button'
+import { uploadAuditRecording } from '@/lib/audit/upload-recording'
 
 type InspCategory =
   | 'hygiene'        // 1. 門市環境+衛生+擺設+隨手習慣
@@ -27,15 +30,30 @@ export default function AuditInspectionPage() {
   const t = useTranslations('AuditInspection')
   const CATEGORIES = CATEGORY_KEYS.map(key => ({ key, title: t(`cat_${key}_title`), desc: t(`cat_${key}_desc`), badge: t(`cat_${key}_badge`) }))
   const [stores, setStores] = useState<string[]>([])
+  const [storeList, setStoreList] = useState<{ code: string; name: string }[]>([])
   const [store, setStore] = useState('')
   const [selectedCat, setSelectedCat] = useState<InspCategory>('hygiene')
   const [auditorName, setAuditorName] = useState('')
 
+  // 進店全程錄影（獨立於模組，不分環境或品質）
+  const [entryVideoName, setEntryVideoName] = useState('')
+  const [uploadingVideo, setUploadingVideo] = useState(false)
+
   // 當前類別狀態
   const [photo, setPhoto] = useState<string>('')
+  const [uploadingPhoto, setUploadingPhoto] = useState(false)
+  const [photoUploadFailed, setPhotoUploadFailed] = useState(false)
   const [handwrittenNotes, setHandwrittenNotes] = useState('')
   const [analyzing, setAnalyzing] = useState(false)
   const [analysisResult, setAnalysisResult] = useState<any>(null)
+
+  // 已上傳紀錄（錄影／照片，存於 Supabase Storage，稍後由排程搬到 Google Drive）
+  interface UploadedFile { name: string; path: string; url: string; thumbUrl: string; kind?: string; created_at?: string; uploader?: string }
+  const [history, setHistory] = useState<UploadedFile[]>([])
+  const [historyLoading, setHistoryLoading] = useState(false)
+  const [deletingPath, setDeletingPath] = useState('')
+  const [analyzingPath, setAnalyzingPath] = useState('')
+  const [fileAnalysis, setFileAnalysis] = useState<Record<string, any>>({})
 
   // 3. 食品品質專用客觀欄位
   const [foodTemp, setFoodTemp] = useState('65')
@@ -59,15 +77,71 @@ export default function AuditInspectionPage() {
   const [qrNotice, setQrNotice] = useState('')
 
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const videoInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     fetch('/api/inv/stores').then(r => r.ok ? r.json() : null).then(d => {
       if (d?.stores?.length) {
         setStores(d.stores)
-        setStore(d.stores[0])
+        setStoreList(Array.isArray(d.store_list) ? d.store_list : d.stores.map((c: string) => ({ code: c, name: c })))
+        setStore(d.active_store && d.stores.includes(d.active_store) ? d.active_store : d.stores[0])
       }
     }).catch(() => {})
   }, [])
+
+  const loadHistory = async () => {
+    if (!store) return
+    setHistoryLoading(true)
+    try {
+      const res = await fetch(`/api/audit/recordings?store=${encodeURIComponent(store)}`)
+      const d = await res.json().catch(() => ({}))
+      setHistory(res.ok ? (d.files ?? []) : [])
+    } catch {
+      setHistory([])
+    }
+    setHistoryLoading(false)
+  }
+
+  useEffect(() => { loadHistory() }, [store])
+
+  // 刪除一筆已上傳紀錄
+  const deleteUpload = async (f: UploadedFile) => {
+    if (!confirm(t('historyDeleteConfirm'))) return
+    setDeletingPath(f.path)
+    try {
+      const res = await fetch(`/api/audit/recordings?path=${encodeURIComponent(f.path)}`, { method: 'DELETE' })
+      const d = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(d.error || t('historyDeleteFailed'))
+      setHistory(h => h.filter(x => x.path !== f.path))
+      setFileAnalysis(m => { const n = { ...m }; delete n[f.path]; return n })
+    } catch (err: any) {
+      alert(err.message || t('historyDeleteFailed'))
+    }
+    setDeletingPath('')
+  }
+
+  // AI 分析一筆已上傳紀錄（影片分析封面影格）
+  const analyzeUpload = async (f: UploadedFile) => {
+    setAnalyzingPath(f.path)
+    try {
+      const res = await fetch('/api/audit/recordings/analyze', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: f.path }),
+      })
+      const d = await res.json().catch(() => ({}))
+      if (!res.ok || !d.result) throw new Error(d.error || t('historyAnalyzeFailed'))
+      setFileAnalysis(m => ({ ...m, [f.path]: d.result }))
+    } catch (err: any) {
+      alert(err.message || t('historyAnalyzeFailed'))
+    }
+    setAnalyzingPath('')
+  }
+
+  // 真正把檔案存到伺服器：直接傳到 Supabase Storage（繞過 Vercel 4.5MB API 上限），再由排程搬到 Google Drive
+  const uploadRecording = async (file: File, kind: 'video' | 'photo') => {
+    return uploadAuditRecording({ file, filename: file.name, kind, store })
+  }
 
   const handlePhotoSelect = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -79,6 +153,30 @@ export default function AuditInspectionPage() {
     }
     reader.readAsDataURL(file)
     e.target.value = ''
+
+    setPhotoUploadFailed(false)
+    setUploadingPhoto(true)
+    uploadRecording(file, 'photo')
+      .then(() => loadHistory())
+      .catch(() => setPhotoUploadFailed(true))
+      .finally(() => setUploadingPhoto(false))
+  }
+
+  const handleVideoSelect = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+
+    setEntryVideoName(file.name)
+    setUploadingVideo(true)
+    try {
+      await uploadRecording(file, 'video')
+      await loadHistory()
+    } catch (err: any) {
+      alert(err.message || t('videoUploadFailed'))
+      setEntryVideoName('')
+    }
+    setUploadingVideo(false)
   }
 
   // 呼叫多模態 AI 分析（照片 + 手寫 + 分類）
@@ -165,18 +263,25 @@ export default function AuditInspectionPage() {
           <div className="flex items-center gap-1.5 border rounded-lg px-2 py-1 bg-background text-xs">
             <Store className="h-3.5 w-3.5 text-muted-foreground" />
             <span className="text-muted-foreground">{t('storeLabel')}</span>
-            <input
-              list="insp-stores"
+            <select
               value={store}
               onChange={e => setStore(e.target.value)}
-              className="w-24 font-bold bg-transparent outline-none"
-              placeholder="YL"
-            />
-            <datalist id="insp-stores">
-              {stores.map(s => <option key={s} value={s} />)}
-            </datalist>
+              className="min-w-[7rem] max-w-[14rem] font-bold bg-transparent outline-none cursor-pointer"
+            >
+              {!stores.includes(store) && store && <option value={store}>{store}</option>}
+              {(storeList.length ? storeList : stores.map(c => ({ code: c, name: c }))).map(s => (
+                <option key={s.code} value={s.code}>{s.name && s.name !== s.code ? `${s.code}（${s.name}）` : s.code}</option>
+              ))}
+            </select>
           </div>
 
+          <InstallAppButton />
+          <Link href="/audit-recorder">
+            <Button size="sm" variant="outline" className="gap-1.5 text-xs h-8 text-sky-600 border-sky-300">
+              <Video className="h-3.5 w-3.5" />
+              {t('openRecorder')}
+            </Button>
+          </Link>
           <Link href="/audit-ai">
             <Button size="sm" variant="outline" className="gap-1.5 text-xs h-8 text-primary border-primary/30">
               <MessageSquare className="h-3.5 w-3.5" />
@@ -190,6 +295,125 @@ export default function AuditInspectionPage() {
             </Button>
           </Link>
         </div>
+      </div>
+
+      {/* 進店全程錄影（精簡單行，不佔空間） */}
+      <input
+        ref={videoInputRef}
+        type="file"
+        accept="video/*"
+        hidden
+        onChange={handleVideoSelect}
+      />
+      {uploadingVideo ? (
+        <div className="flex items-center gap-2 rounded-lg border border-sky-300 bg-sky-50/60 dark:bg-sky-950/20 px-3 py-2.5 text-sm">
+          <Loader2 className="h-4 w-4 text-sky-600 shrink-0 animate-spin" />
+          <span className="text-sky-700 dark:text-sky-300 font-medium truncate flex-1">
+            {t('uploadingVideo')}：{entryVideoName}
+          </span>
+        </div>
+      ) : entryVideoName ? (
+        <div className="flex items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50/60 dark:bg-emerald-950/20 px-3 py-2.5 text-sm">
+          <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+          <span className="text-emerald-700 dark:text-emerald-300 font-medium truncate flex-1">
+            {t('entryVideoUploaded')}：{entryVideoName}
+          </span>
+          <button onClick={() => videoInputRef.current?.click()} className="text-sky-600 hover:underline shrink-0">重選</button>
+          <button
+            onClick={() => setEntryVideoName('')}
+            className="p-1 text-red-600 hover:bg-red-100 dark:hover:bg-red-950/40 rounded shrink-0"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      ) : (
+        <button
+          onClick={() => videoInputRef.current?.click()}
+          className="w-full flex items-center gap-2 rounded-lg border border-dashed border-sky-300 bg-sky-50/40 dark:bg-sky-950/15 px-3 py-2.5 text-sm text-left hover:bg-sky-100/40 dark:hover:bg-sky-900/20 transition-colors"
+        >
+          <Video className="h-4 w-4 text-sky-600 shrink-0" />
+          <span className="font-medium text-foreground shrink-0">{t('entryVideoLabel')}</span>
+          <span className="text-muted-foreground truncate flex-1">{t('clickToUploadVideo')}</span>
+          <Upload className="h-3.5 w-3.5 text-sky-600 shrink-0" />
+        </button>
+      )}
+
+      {/* 已上傳紀錄（錄影／照片，存於 Supabase Storage） */}
+      <div className="rounded-lg border px-3 py-2.5 text-sm">
+        <div className="flex items-center gap-2">
+          <FolderOpen className="h-4 w-4 text-muted-foreground shrink-0" />
+          <span className="font-medium text-foreground">{t('historyTitle')}</span>
+          <button onClick={loadHistory} className="ml-auto text-xs text-sky-600 hover:underline flex items-center gap-1">
+            {historyLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
+            {t('historyRefresh')}
+          </button>
+        </div>
+        {history.length === 0 ? (
+          <p className="text-xs text-muted-foreground mt-1.5">{t('historyEmpty')}</p>
+        ) : (
+          <div className="mt-2 flex flex-col gap-2 max-h-72 overflow-y-auto">
+            {history.map(f => (
+              <div key={f.path} className="border rounded-lg px-2 py-1.5 space-y-1.5">
+                <div className="flex items-center gap-2 text-xs">
+                  {f.kind === 'photo' ? <ImageIcon className="h-3.5 w-3.5 text-muted-foreground shrink-0" /> : <Video className="h-3.5 w-3.5 text-muted-foreground shrink-0" />}
+                  <span className="truncate flex-1 text-foreground">{f.name}</span>
+                  <span className="text-muted-foreground shrink-0">{f.created_at ? new Date(f.created_at).toLocaleString() : ''}</span>
+                </div>
+                <div className="flex items-center gap-2 text-[11px] flex-wrap">
+                  <span className="text-muted-foreground shrink-0">
+                    {t('historyUploader')}：<span className="text-foreground">{f.uploader || t('historyUnknownUploader')}</span>
+                  </span>
+                  <div className="flex items-center gap-2 ml-auto shrink-0">
+                    {f.url && (
+                      <a href={f.url} target="_blank" rel="noreferrer" className="text-sky-600 hover:underline flex items-center gap-0.5">
+                        <ExternalLink className="h-3 w-3" />{t('historyView')}
+                      </a>
+                    )}
+                    <button
+                      onClick={() => analyzeUpload(f)}
+                      disabled={analyzingPath === f.path}
+                      className="text-amber-600 hover:underline flex items-center gap-0.5 disabled:opacity-50"
+                    >
+                      {analyzingPath === f.path ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+                      {analyzingPath === f.path ? t('historyAnalyzing') : t('historyAnalyze')}
+                    </button>
+                    <button
+                      onClick={() => deleteUpload(f)}
+                      disabled={deletingPath === f.path}
+                      className="text-red-600 hover:underline flex items-center gap-0.5 disabled:opacity-50"
+                    >
+                      {deletingPath === f.path ? <Loader2 className="h-3 w-3 animate-spin" /> : <Trash2 className="h-3 w-3" />}
+                      {deletingPath === f.path ? t('historyDeleting') : t('historyDelete')}
+                    </button>
+                  </div>
+                </div>
+                {fileAnalysis[f.path] && (
+                  <div className="rounded-md bg-muted/40 border p-2 space-y-1 text-[11px]">
+                    {fileAnalysis[f.path].suggested_score !== undefined && (
+                      <div className="font-bold text-primary">{t('scoreLabel', { score: fileAnalysis[f.path].suggested_score })}</div>
+                    )}
+                    {fileAnalysis[f.path].penalty_flag && (
+                      <div className="text-red-700 dark:text-red-300 font-semibold">⚠ {fileAnalysis[f.path].penalty_reason || t('violationNoticeDefault')}</div>
+                    )}
+                    {fileAnalysis[f.path].findings?.length > 0 && (
+                      <ul className="list-disc list-inside text-foreground">
+                        {fileAnalysis[f.path].findings.map((x: string, i: number) => <li key={i}>{x}</li>)}
+                      </ul>
+                    )}
+                    {fileAnalysis[f.path].analysis && (
+                      <p className="text-foreground whitespace-pre-wrap">{fileAnalysis[f.path].analysis}</p>
+                    )}
+                    {fileAnalysis[f.path].recommendations?.length > 0 && (
+                      <ul className="list-disc list-inside text-amber-800 dark:text-amber-300">
+                        {fileAnalysis[f.path].recommendations.map((x: string, i: number) => <li key={i}>{x}</li>)}
+                      </ul>
+                    )}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* 六大巡檢模組按鈕群 */}
@@ -244,6 +468,8 @@ export default function AuditInspectionPage() {
               <span className="text-xs font-semibold text-foreground flex items-center gap-1.5">
                 <Camera className="h-3.5 w-3.5 text-muted-foreground" />
                 {t('inspectionPhotoLabel')}
+                {uploadingPhoto && <span className="text-sky-600 font-normal flex items-center gap-1"><Loader2 className="h-3 w-3 animate-spin" />{t('uploadingPhoto')}</span>}
+                {photoUploadFailed && <span className="text-red-600 font-normal">{t('photoUploadFailed')}</span>}
               </span>
 
               <input

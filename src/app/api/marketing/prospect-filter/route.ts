@@ -13,6 +13,7 @@
  *
  * Response: { orgs: ProspectOrg[] }
  */
+import { normalizePhone } from '@/lib/marketing/prospect-store'
 import { NextRequest, NextResponse } from 'next/server'
 import { getCronOrUserAuth } from '@/lib/cron-auth'
 import { generateTextByChain, looksLikeJson } from '@/lib/ai/proxy-fallback'
@@ -44,11 +45,20 @@ export interface ProspectOrg {
   employeeHint?: string
   rating?: number
   website?: string
+  facebook?: string
+  instagram?: string
+  line?: string
   // computed
   nearestBranch?: string
   nearestBranchDistance?: number   // km
   selected: boolean
   filterReason?: string
+}
+
+// AI 萃取的社群網址只保留真的指向該平台的 https 連結
+function socialUrl(v: string | undefined, re: RegExp): string | undefined {
+  const u = v?.trim()
+  return u && /^https?:\/\//i.test(u) && re.test(u) ? u.replace(/^http:\/\//i, 'https://') : undefined
 }
 
 // ─── Haversine distance (km) ───────────────────────────────────────────────────
@@ -65,30 +75,6 @@ function haversine(lat1: number, lng1: number, lat2: number, lng2: number): numb
 
 // ─── Phone normalisation (TW-first, E.164) ────────────────────────────────────
 
-function normalizePhone(raw: string | undefined): string | undefined {
-  if (!raw) return undefined
-  // keep leading + before stripping
-  const hasPlus = raw.trimStart().startsWith('+')
-  let p = raw.replace(/[\s\-().]/g, '').replace(/^\+/, '')
-  if (!p || p.length < 7) return undefined
-
-  // already has country code (e.g. 84xxxxxxxxx for Vietnam, 886xxxxxxxx for Taiwan)
-  if (hasPlus && /^\d{10,15}$/.test(p)) return `+${p}`
-
-  // Taiwan mobile: 09xxxxxxxx → +8869xxxxxxxx
-  if (/^09\d{8}$/.test(p)) return `+886${p.slice(1)}`
-  // Taiwan landline: 0x-xxxxxxx
-  if (/^0\d{1,3}\d{6,8}$/.test(p)) return `+886${p.slice(1)}`
-
-  // Vietnam: 0xxxxxxxxx (10 digits) → +840xxxxxxxxx or strip leading 0 → +84xxxxxxxxx
-  if (/^0\d{9}$/.test(p)) return `+84${p.slice(1)}`
-
-  // Generic: if looks like a valid international number (10-15 digits)
-  if (/^\d{10,15}$/.test(p)) return `+${p}`
-
-  return undefined
-}
-
 // ─── AI parse + filter + classify ─────────────────────────────────────────────
 
 // 單批次 AI 解析（每批最多 CHUNK_SIZE 字元）
@@ -104,18 +90,20 @@ async function aiParseChunk(
   lat?: number | null; lng?: number | null
   rawCategory?: string; aiCategory: string
   employeeHint?: string; rating?: number | null; website?: string
+  facebook?: string; instagram?: string; line?: string
   passFilter: boolean; filterReason?: string
 }>> {
   const systemPrompt = `你是資料萃取助理。從原始文字中提取組織/公司資料並分類。
 只回傳純 JSON 陣列，不加任何說明文字或 markdown。
 
 格式：
-[{"name":"","phone":"","email":"","address":"","lat":null,"lng":null,"rawCategory":"","aiCategory":"restaurant","employeeHint":"","rating":null,"website":"","passFilter":true,"filterReason":""}]
+[{"name":"","phone":"","email":"","address":"","lat":null,"lng":null,"rawCategory":"","aiCategory":"restaurant","employeeHint":"","rating":null,"website":"","facebook":"","instagram":"","line":"","passFilter":true,"filterReason":""}]
 
 說明：
 - phone：電話號碼（含國碼更佳，如 +84...）
 - email：電子郵件（若文字中有出現，如 xxx@xxx.com，務必萃取）
 - website：官方網址
+- facebook／instagram／line：該組織的 Facebook、Instagram、LINE 網址（文字中有出現才填，務必完整保留網址）
 - aiCategory 只能是：factory|hotel|restaurant|financial|retail|healthcare|education|realestate|logistics|other`
 
   const userPrompt = `原始資料：
@@ -159,7 +147,7 @@ async function aiParseOrgs(
     chunks.push(rawText.slice(i, i + CHUNK_SIZE))
   }
 
-  type ParsedOrg = { name: string; phone?: string; email?: string; address?: string; lat?: number | null; lng?: number | null; rawCategory?: string; aiCategory: string; employeeHint?: string; rating?: number | null; website?: string; passFilter: boolean; filterReason?: string }
+  type ParsedOrg = { name: string; phone?: string; email?: string; address?: string; lat?: number | null; lng?: number | null; rawCategory?: string; aiCategory: string; employeeHint?: string; rating?: number | null; website?: string; facebook?: string; instagram?: string; line?: string; passFilter: boolean; filterReason?: string }
   const allParsed: ParsedOrg[] = []
   for (const chunk of chunks) {
     const parsed = await aiParseChunk(chunk, filterCriteria, minEmployees)
@@ -190,6 +178,9 @@ async function aiParseOrgs(
     employeeHint: o.employeeHint || undefined,
     rating: typeof o.rating === 'number' ? o.rating : undefined,
     website: o.website || undefined,
+    facebook: socialUrl(o.facebook, /facebook\.com|fb\.com|fb\.me/i),
+    instagram: socialUrl(o.instagram, /instagram\.com/i),
+    line: socialUrl(o.line, /line\.me|lin\.ee/i),
     _passFilter: o.passFilter,
     _filterReason: o.filterReason,
   })) as (Omit<ProspectOrg, 'nearestBranch' | 'nearestBranchDistance' | 'selected' | 'filterReason'> & {

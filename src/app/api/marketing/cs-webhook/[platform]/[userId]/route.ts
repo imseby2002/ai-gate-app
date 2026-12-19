@@ -23,8 +23,10 @@ import { buildBookingSystemPrompt, BOOKING_HUMAN_CONFIRM_NOTICE, type BookingFlo
 import { sendTicketNotification, type NotifyWebhook } from '@/lib/cs/ticket-notify'
 import { buildSellSection, type CsCustomerRow } from '@/lib/cs/sell-section'
 import { buildCrmSection } from '@/lib/crm/cs-context'
+import { parseSentRef, recordSentRef, type SentRef } from '@/lib/cs/sent-refs'
 import { queryBnbCheckin, checkBeforeCheckin, PASSWORD_READY_MARKER, queryBookingByGuestName, queryBookingByPhone, noDataFoundSuffix, NAME_VERIFY_ASK_RE, CHECKIN_INTENT_ASK, wrapUnknownIntentResult, wrapImageDerivedResultForConfirm, looksLikeGuestName, isAffirmativeReply, detectBookingPlatform, stripPlatformMention, orderLookupAltMethods, platformReplyGuidance } from '@/lib/cs/checkin-lookup'
 import { detectMessageLanguage } from '@/lib/marketing/lang'
+import { upsertProspectOrgs } from '@/lib/marketing/prospect-store'
 import { getCsEntitlements } from '@/lib/cs/entitlements'
 import { commitCsRoomBooking, getCsBookingMode, getOfficialBookingUrl, buildReferInstruction, buildReferStandingRule, ROOM_BOOKING_TEXT_RE, type CsBookingMode } from '@/lib/cs/booking-commit'
 import { generateCsReplyL2, generateCsReplyL3, generateCsReplySearch, IMAGE_DOWNGRADE_REPLY, notifyOwnerUpgradeNudge } from '@/lib/cs/csReply'
@@ -223,11 +225,19 @@ async function countPriorComplaints(userId: string, platform: string, customerId
 }
 
 // ── Persist a customer turn to cs_messages (powers the dashboard metrics) ─────
-async function logCsMessage(userId: string, platform: string, customerId: string, industry: string, message: string, reply: string, fromName?: string, intent?: string | null) {
+// 客人訊息在原平台的 id／LINE quoteToken：收件匣「回覆這則訊息」時用來引用原訊息
+interface MsgRef { id?: string; quoteToken?: string }
+const msgRefCols = (ref?: MsgRef) => ({
+  ...(ref?.id ? { platform_msg_id: ref.id } : {}),
+  ...(ref?.quoteToken ? { quote_token: ref.quoteToken } : {}),
+})
+
+async function logCsMessage(userId: string, platform: string, customerId: string, industry: string, message: string, reply: string, fromName?: string, intent?: string | null, ref?: MsgRef) {
   try {
     await getServiceClient().from('cs_messages').insert({
       user_id: userId, industry, platform, from_id: customerId, from_name: fromName ?? null, message, reply,
       ...(intent ? { intent } : {}),
+      ...(message ? msgRefCols(ref) : {}),
     })
     // 當有真實客戶訊息進入時，即時推播給該商家的手機 APP
     if (message && message.trim()) {
@@ -246,7 +256,7 @@ async function logCsMessage(userId: string, platform: string, customerId: string
 const CS_MEDIA_BUCKET = 'cs-media'
 function saveInboundImage(
   userId: string, platform: string, customerId: string, industry: string,
-  buf: Buffer, mime: string, fromName?: string,
+  buf: Buffer, mime: string, fromName?: string, ref?: MsgRef,
 ): void {
   const at = new Date().toISOString()  // 早於 AI 回覆那一列，收件匣排序在回覆之前
   void (async () => {
@@ -262,7 +272,7 @@ function saveInboundImage(
       if (error) return
       await sb.from('cs_messages').insert({
         user_id: userId, industry, platform, from_id: customerId, from_name: fromName ?? null,
-        message: '【圖片】', reply: '', intent: 'image', image_path: path, created_at: at,
+        message: '【圖片】', reply: '', intent: 'image', image_path: path, created_at: at, ...msgRefCols(ref),
       })
     } catch { /* 存圖失敗不影響回覆 */ }
   })()
@@ -1001,6 +1011,7 @@ async function replyToCustomer(
   knowledge: CsKnowledge, history: HistoryMsg[], text: string, gapNote: string,
   fromName?: string, imageBuffer?: Buffer, imageMimeType?: string,
   clientLocale?: string,
+  msgRef?: MsgRef,
 ): Promise<string> {
   // Rate limit (per-customer + per-tenant) before any LLM call — caps spam / API-cost abuse
   const withinLimit = await checkRateLimit(`${userId}:${customerId}`, 30, 60)
@@ -1022,7 +1033,7 @@ async function replyToCustomer(
           .eq('intent', '人工客服請求').in('status', ['open', 'in_progress'])
       } catch { /* ignore */ }
       const reply = '已切換為【AI 自動回覆模式】🤖✅，AI 客服已恢復服務！'
-      void logCsMessage(userId, platform, customerId, knowledge.industry, text, reply, fromName, '恢復AI自動回覆')
+      void logCsMessage(userId, platform, customerId, knowledge.industry, text, reply, fromName, '恢復AI自動回覆', msgRef)
       return reply
     }
 
@@ -1030,7 +1041,7 @@ async function replyToCustomer(
     void maybeCreatePaymentProofTicket(userId, platform, customerId, knowledge.industry, history, text, knowledge.notifyWebhooks, knowledge.csForms, fromName)
     void maybeCreateInvoiceTicket(userId, platform, customerId, knowledge.industry, history, text, knowledge.notifyWebhooks, fromName)
 
-    void classifyGeneralIntent(text).then(intent => logCsMessage(userId, platform, customerId, knowledge.industry, text, '', fromName, intent))
+    void classifyGeneralIntent(text).then(intent => logCsMessage(userId, platform, customerId, knowledge.industry, text, '', fromName, intent, msgRef))
     return ''
   }
 
@@ -1046,7 +1057,7 @@ async function replyToCustomer(
       dispatchTicketNotify(knowledge.notifyWebhooks, { platform, customerId, industry: knowledge.industry, fromName }, `🔔 已切換為手動客服模式（AI 暫停）：\n\n${text.slice(0, 300)}`)
     } catch { /* ignore */ }
     const reply = '已切換為【手動客服模式】🤖❌，AI 已暫停回覆。真人專員接手為您服務。\n（若要恢復 AI 自動回覆，隨時輸入「自動」或「恢復AI」即可切回）'
-    void logCsMessage(userId, platform, customerId, knowledge.industry, text, reply, fromName, '人工客服請求')
+    void logCsMessage(userId, platform, customerId, knowledge.industry, text, reply, fromName, '人工客服請求', msgRef)
     return reply
   }
 
@@ -1066,7 +1077,7 @@ async function replyToCustomer(
       } catch { /* ignore */ }
     })()
     const reply = '好的，已為您安排專人服務，客服人員會盡快與您聯繫，請稍候 🙏\n（若要重新開啟 AI，請隨時輸入「自動」）'
-    void logCsMessage(userId, platform, customerId, knowledge.industry, text, reply, fromName, '人工客服請求')
+    void logCsMessage(userId, platform, customerId, knowledge.industry, text, reply, fromName, '人工客服請求', msgRef)
     return reply
   }
 
@@ -1087,7 +1098,7 @@ async function replyToCustomer(
       } catch { /* ignore */ }
     })()
     const reply = '好的，退換貨/退款需要專人為您處理，已為您安排專人服務，客服人員會盡快與您聯繫，請稍候 🙏'
-    void logCsMessage(userId, platform, customerId, knowledge.industry, text, reply, fromName, '退換貨/退款')
+    void logCsMessage(userId, platform, customerId, knowledge.industry, text, reply, fromName, '退換貨/退款', msgRef)
     return reply
   }
 
@@ -1096,7 +1107,7 @@ async function replyToCustomer(
   if (imageBuffer && imageMimeType && !planFeatures.advancedSupport) {
     void notifyOwnerUpgradeNudge(userId, 'image', text || '（客人傳送圖片）')
     const reply = IMAGE_DOWNGRADE_REPLY
-    void logCsMessage(userId, platform, customerId, knowledge.industry, text, reply, fromName, '圖片諮詢')
+    void logCsMessage(userId, platform, customerId, knowledge.industry, text, reply, fromName, '圖片諮詢', msgRef)
     return reply
   }
 
@@ -1277,7 +1288,7 @@ async function replyToCustomer(
     void saveOrderToMatchingForms(userId, platform, customerId, knowledge.industry, knowledge.csForms,
       [...history, { role: 'user', content: text }, { role: 'assistant', content: reply }], reply, null, fromName, true)
   }
-  void classifyGeneralIntent(text).then(intent => logCsMessage(userId, platform, customerId, knowledge.industry, text, reply, fromName, intent))
+  void classifyGeneralIntent(text).then(intent => logCsMessage(userId, platform, customerId, knowledge.industry, text, reply, fromName, intent, msgRef))
   // AI 仍說了「已通知管家」「補送」等話 → 確保真的有工單通知管家
   if (!onsiteIssue && !compensationPromised && ACTION_PROMISE_RE.test(reply)) {
     void createOnsiteIssueTicket(userId, platform, customerId, knowledge.industry, history, text, knowledge.notifyWebhooks, fromName)
@@ -2247,7 +2258,7 @@ function cleanReply(raw: string): string {
 // 上限從 10 拉到 32：門鎖/WiFi 密碼偶爾比 10 碼長（例如知識庫常見的英數混合密碼），
 // 上限太短會讓超長的捏造值完全落在偵測範圍外、悄悄放行。
 // 用捕獲群組留住標籤（密碼/房號/門鎖代碼），房號的「有憑有據」判斷比密碼更嚴格——見下方。
-const SENSITIVE_REVEAL_RE = /((?:房門|房間)?密碼|房號|門鎖代碼)[：:是為]?\s*([A-Za-z0-9#]{3,32})/g
+const SENSITIVE_REVEAL_RE = /((?:房門|房間|大門)?密碼|房號|門鎖代碼)[：:是為]?\s*([A-Za-z0-9#]{3,32})/g
 // 真實案例：客人說「已付訂金1000元，想確認餘款」，系統其實從未查詢、也查不到任何訂金／
 // 餘額資料（check-in 查詢流程只回房號密碼，不含金流明細），AI 卻直接編了一個「剩餘款項
 // 為1200元」給客人——3132-1000 根本不等於1200，純屬憑空捏造。餘款/尾款這類金額跟房號
@@ -2455,6 +2466,14 @@ async function enforceNoFabricatedReveal(
   if (FAKE_CONFIRMATION_RE.test(reply) && !externalDataSection.includes('找到')) {
     return NO_FABRICATION_FALLBACK
   }
+  // 查詢結果要求「一字不改照抄」的核對問句時，不信任 AI 自己改寫——真實案例：系統查到訂單、
+  // 要先問客人來意，AI 卻自己依昨天的對話推算成「明天入住」回給今天入住的客人。
+  if (externalDataSection.includes(CHECKIN_INTENT_ASK) && !reply.includes(CHECKIN_INTENT_ASK)) return CHECKIN_INTENT_ASK
+  const verifyAsk = externalDataSection.match(/請問訂房登記的姓名是不是「[^」\n]{1,40}」[^\n]*/)
+  if (verifyAsk && !NAME_VERIFY_ASK_RE.test(reply)) return verifyAsk[0]
+  // 沒有任何查詢結果卻寫出「房門／大門密碼：（文字）」——真實案例：AI 寫「房門密碼：依現場電子鎖設定為主」
+  const hasLookupResult = /【(入住資訊查詢結果|訂單查詢結果|外部資料表)/.test(externalDataSection)
+  if (!hasLookupResult && /(房門|大門)密碼[：:]\s*[^\sA-Za-z0-9#]/.test(reply)) return NO_FABRICATION_FALLBACK
   const idMatches = [...reply.matchAll(SENSITIVE_REVEAL_RE)]
   const balanceMatches = [...reply.matchAll(BALANCE_REVEAL_RE)]
   if (!idMatches.length && !balanceMatches.length) return reply
@@ -2479,7 +2498,12 @@ async function enforceNoFabricatedReveal(
     }
     if (backedByQuery(value)) return false
     if (label === '房號') return true
-    return !knowledgeBase.includes(value)
+    // 知識庫背書要整段相符：真實案例：知識庫 WiFi 密碼「19770803aa」，AI 截一段「1977」當大門密碼給客人。
+    // 大門密碼還要知識庫裡確實寫在「大門」旁邊（固定大門密碼的商家），不能拿 WiFi 等其他密碼頂替。
+    const esc = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const token = `${esc}(?![A-Za-z0-9])`
+    if (label === '大門密碼') return !new RegExp(`大門[^\\n]{0,12}(?<![A-Za-z0-9])${token}`).test(knowledgeBase)
+    return !new RegExp(`(?<![A-Za-z0-9])${token}`).test(knowledgeBase)
   })
   const hasUnbackedBalance = balanceMatches.some(([, , value]) => !backedByQuery(value.replace(/,/g, '')))
   if (hasUnbackedBalance) {
@@ -2669,7 +2693,7 @@ async function getAIReply(
       // 客人來意：上一輪 AI 已在要求身份資料，或客人最近幾則訊息有提到入住／密碼，就算已知
       // 是來取密碼的——比對成功可以直接給；來意不明（一開口就丟姓名或單號）時，查到資料
       // 也要先跟客人確認（姓名＋入住日期，或是否要查入住密碼），客人肯定後才給。
-      const CHECKIN_INTENT_RE = /入住|密碼|房號|開門|check\s*in|鑰匙|門鎖|進房|到(了|門口|現場)|password/i
+      const CHECKIN_INTENT_RE = /入住|密碼|房號|開門|check\s*in|鑰匙|門鎖|進房|到(了|門口|現場|樓下)|樓下|抵達|(要|來|過去)住|password/i
       const recentUserMsgs = [...history.filter(m => m.role === 'user').slice(-3).map(m => m.content), message]
       const intentKnown = /大名|姓名|訂單編號|訂單號碼|電話號碼|手機號碼/.test(lastAssistantMsg)
         || recentUserMsgs.some(t => CHECKIN_INTENT_RE.test(t))
@@ -2802,7 +2826,7 @@ async function getAIReply(
       // 客人之前已提供過訂單號碼或手機（儲存於 customerFacts），若本輪對話提出入住或詢問密碼需求（例如「我到了」「我要辦理入住」「請問密碼」），
       // 自動引用已知身分查詢入住資訊；若已到入住日 15:00 後自動給密碼，若未到入住日/時間則自動提醒，免去客人重複打同一組號碼的困擾。
       if (!orderLookupDone && !passwordFromDatasource && customerFacts) {
-        const hasCheckinIntent = intentConfirmed || /入住|密碼|房號|開門|check\s*in|鑰匙|門鎖|進房|辦理入住|到(了|門口|現場)|行李|寄放|提早|提前到|先進去|休息/i.test(message)
+        const hasCheckinIntent = intentConfirmed || /入住|密碼|房號|開門|check\s*in|鑰匙|門鎖|進房|辦理入住|到(了|門口|現場|樓下)|樓下|抵達|(要|來|過去)住|行李|寄放|提早|提前到|先進去|休息/i.test(message)
         if (hasCheckinIntent) {
           // 依序用記住的訂單號碼、手機、核對過的姓名重查，前一種查無就換下一種。
           // 真實案例：客人早上用姓名核對身分拿到大門密碼，記住的手機查不到訂單，下午要房門密碼時
@@ -3210,7 +3234,7 @@ async function replyLine(
   token: string,
   sender?: { name?: string; iconUrl?: string },
   pushTo?: string,
-) {
+): Promise<SentRef | null> {
   const { cleanText, imageUrls } = extractImageUrls(text)
   const validIconUrl = sender?.iconUrl && /^https:\/\//i.test(sender.iconUrl.trim()) ? sender.iconUrl.trim().slice(0, 1000) : undefined
   const validSenderName = sender?.name?.trim() ? sender.name.trim().slice(0, 20) : undefined
@@ -3239,40 +3263,50 @@ async function replyLine(
       ...(senderObj ? { sender: senderObj } : {}),
     })
   }
-  if (!messages.length) return
+  if (!messages.length) return null
+  // 回應的 sentMessages[0] 是文字那則（文字排第一）；沒有文字就不記，避免引用到圖片
+  const refOf = async (res: Response | null) => cleanText && res?.ok ? parseSentRef('line', await res.json().catch(() => null)) : null
   const r = await fetch('https://api.line.me/v2/bot/message/reply', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify({ replyToken, messages }),
   }).catch(() => null)
-  if (r?.ok || !pushTo) return
+  if (r?.ok || !pushTo) return refOf(r)
   // 免費回覆失敗（AI 處理太久、reply token 過期或已被用掉）→ 改用推播補送，文字與圖片合在同一次推播（只算 1 則額度）
-  await fetch('https://api.line.me/v2/bot/message/push', {
+  const p = await fetch('https://api.line.me/v2/bot/message/push', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify({ to: pushTo, messages }),
   }).catch(() => null)
+  return refOf(p)
 }
 
-async function replyWhatsApp(to: string, text: string, phoneId: string, token: string) {
+async function replyWhatsApp(to: string, text: string, phoneId: string, token: string): Promise<SentRef | null> {
   const { cleanText, imageUrls } = extractImageUrls(text)
   const send = (body: Record<string, unknown>) => fetch(`https://graph.facebook.com/v19.0/${phoneId}/messages`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify({ messaging_product: 'whatsapp', to, ...body }),
   })
-  if (cleanText) await send({ type: 'text', text: { body: cleanText } })
+  let ref: SentRef | null = null
+  if (cleanText) {
+    const r = await send({ type: 'text', text: { body: cleanText } }).catch(() => null)
+    if (r?.ok) ref = parseSentRef('whatsapp', await r.json().catch(() => null))
+  }
   for (const url of imageUrls) await send({ type: 'image', image: { link: url } })
+  return ref
 }
 
-async function replyTelegram(chatId: string | number, text: string, botToken: string) {
+async function replyTelegram(chatId: string | number, text: string, botToken: string): Promise<SentRef | null> {
   const { cleanText, imageUrls } = extractImageUrls(text)
+  let ref: SentRef | null = null
   if (cleanText) {
-    await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+    const r = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ chat_id: chatId, text: cleanText }),
-    })
+    }).catch(() => null)
+    if (r?.ok) ref = parseSentRef('telegram', await r.json().catch(() => null))
   }
   for (const url of imageUrls) {
     await fetch(`https://api.telegram.org/bot${botToken}/sendPhoto`, {
@@ -3281,29 +3315,40 @@ async function replyTelegram(chatId: string | number, text: string, botToken: st
       body: JSON.stringify({ chat_id: chatId, photo: url }),
     })
   }
+  return ref
 }
 
 // ── FB Messenger / Instagram Direct（同一套 Meta Send API，需在 24h 客服窗口內）──
-async function replyMessenger(recipientId: string, text: string, pageToken: string) {
+async function replyMessenger(recipientId: string, text: string, pageToken: string): Promise<SentRef | null> {
   const { cleanText, imageUrls } = extractImageUrls(text)
   const send = (message: Record<string, unknown>) => fetch('https://graph.facebook.com/v19.0/me/messages', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${pageToken}` },
     body: JSON.stringify({ recipient: { id: recipientId }, messaging_type: 'RESPONSE', message }),
   })
-  if (cleanText) await send({ text: cleanText })
+  let ref: SentRef | null = null
+  if (cleanText) {
+    const r = await send({ text: cleanText }).catch(() => null)
+    if (r?.ok) ref = parseSentRef('messenger', await r.json().catch(() => null))
+  }
   for (const url of imageUrls) await send({ attachment: { type: 'image', payload: { url, is_reusable: true } } })
+  return ref
 }
 
-async function replyInstagram(recipientId: string, text: string, igToken: string) {
+async function replyInstagram(recipientId: string, text: string, igToken: string): Promise<SentRef | null> {
   const { cleanText, imageUrls } = extractImageUrls(text)
   const send = (message: Record<string, unknown>) => fetch('https://graph.facebook.com/v19.0/me/messages', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${igToken}` },
     body: JSON.stringify({ recipient: { id: recipientId }, message }),
   })
-  if (cleanText) await send({ text: cleanText })
+  let ref: SentRef | null = null
+  if (cleanText) {
+    const r = await send({ text: cleanText }).catch(() => null)
+    if (r?.ok) ref = parseSentRef('messenger', await r.json().catch(() => null))
+  }
   for (const url of imageUrls) await send({ attachment: { type: 'image', payload: { url, is_reusable: true } } })
+  return ref
 }
 
 export async function POST(
@@ -3439,13 +3484,15 @@ export async function POST(
         const profileInfo = token ? await resolveLineUserProfile(userId, customerId, token, knowledge.industry) : {}
         const fromName = profileInfo.displayName
         const clientLocale = profileInfo.language
-        if (imgBuf && imgMime) saveInboundImage(userId, platform, customerId, knowledge.industry, imgBuf, imgMime, fromName)
-        const reply = await replyToCustomer(userId, platform, customerId, knowledge, history, text, gapNote, fromName, imgBuf, imgMime, clientLocale)
+        const lineRef: MsgRef = { id: event.message?.id, quoteToken: event.message?.quoteToken }
+        if (imgBuf && imgMime) saveInboundImage(userId, platform, customerId, knowledge.industry, imgBuf, imgMime, fromName, lineRef)
+        const reply = await replyToCustomer(userId, platform, customerId, knowledge, history, text, gapNote, fromName, imgBuf, imgMime, clientLocale, lineRef)
         if (reply && token && replyToken) {
-          await replyLine(replyToken, reply, token, {
+          const sent = await replyLine(replyToken, reply, token, {
             name: knowledge.aiSenderName,
             iconUrl: knowledge.aiSenderIconUrl,
           }, customerId)
+          void recordSentRef(userId, platform, customerId, reply, sent)
         }
         // reply token 省額度：AI 已回覆 → token 已用完，清除；AI 靜音（真人接管）→ 暫存供收件匣免費回覆
         void persistLineReplyToken(userId, platform, customerId, reply ? '' : replyToken)
@@ -3500,10 +3547,10 @@ export async function POST(
         if (img) { imgBuf = img.buffer; imgMime = img.mimeType }
         else text = '（客人傳送了一張圖片，但無法讀取）'
       }
-      if (imgBuf && imgMime) saveInboundImage(userId, platform, to, knowledge.industry, imgBuf, imgMime, fromName)
+      if (imgBuf && imgMime) saveInboundImage(userId, platform, to, knowledge.industry, imgBuf, imgMime, fromName, { id: msg.id })
 
-      const reply = await replyToCustomer(userId, platform, to, knowledge, history, text, gapNote, fromName, imgBuf, imgMime)
-      if (reply && token && phoneId && to) await replyWhatsApp(to, reply, phoneId, token)
+      const reply = await replyToCustomer(userId, platform, to, knowledge, history, text, gapNote, fromName, imgBuf, imgMime, undefined, { id: msg.id })
+      if (reply && token && phoneId && to) void recordSentRef(userId, platform, to, reply, await replyWhatsApp(to, reply, phoneId, token))
       await saveHistory(userId, to, withTurn(history, text || '【圖片】', reply))
     }
     return NextResponse.json({ ok: true })
@@ -3533,6 +3580,19 @@ export async function POST(
         if (!msg || msg.is_echo) continue          // 略過 echo（粉專自己送出的）與非訊息事件
         const customerId: string = evt.sender?.id ?? ''
         if (!customerId) continue
+
+        // 點擊「導流廣告」（Click-to-Messenger／Click-to-Instagram）開啟的對話，Meta 會在事件
+        // 或訊息上附帶 referral.source === 'ADS'；有此標記才視為廣告名單寫入潛在客戶名單，
+        // 一般自然私訊不會有這個欄位，不會被誤收。
+        const referral = (msg?.referral ?? evt?.referral) as { source?: string } | undefined
+        if (referral?.source === 'ADS') {
+          await upsertProspectOrgs(getServiceClient(), userId, [{
+            name: `${isIG ? 'Instagram' : 'Messenger'} 廣告名單 ${customerId.slice(-6)}`,
+            externalId: `${platform}:${customerId}`,
+            leadSource: isIG ? 'instagram_ad' : 'messenger_ad',
+          }]).catch(err => console.error('[cs-webhook] messenger ad referral → prospect_orgs', err))
+        }
+
         const { history, gapNote } = await loadHistory(userId, customerId)
 
         // 目前僅處理文字；純附件（圖片/貼圖）先以佔位讓 AI 得體回應
@@ -3540,10 +3600,10 @@ export async function POST(
           || (Array.isArray(msg.attachments) && msg.attachments.length ? '（客人傳送了一則附件／圖片）' : '')
         if (!text) continue
 
-        const reply = await replyToCustomer(userId, platform, customerId, knowledge, history, text, gapNote, undefined)
+        const reply = await replyToCustomer(userId, platform, customerId, knowledge, history, text, gapNote, undefined, undefined, undefined, undefined, msg.mid ? { id: String(msg.mid) } : undefined)
         if (reply && token) {
-          if (isIG) await replyInstagram(customerId, reply, token)
-          else await replyMessenger(customerId, reply, token)
+          const sent = isIG ? await replyInstagram(customerId, reply, token) : await replyMessenger(customerId, reply, token)
+          void recordSentRef(userId, platform, customerId, reply, sent)
         }
         await saveHistory(userId, customerId, withTurn(history, text, reply))
       }
@@ -3722,12 +3782,13 @@ export async function POST(
           const img = await fetchTelegramImage(photo.file_id, botToken)
           if (img) { imgBuf = img.buffer; imgMime = img.mimeType }
         }
-        if (imgBuf && imgMime) saveInboundImage(userId, 'telegram', customerId, knowledge.industry, imgBuf, imgMime, fromName)
+        const tgRef: MsgRef | undefined = message.message_id ? { id: String(message.message_id) } : undefined
+        if (imgBuf && imgMime) saveInboundImage(userId, 'telegram', customerId, knowledge.industry, imgBuf, imgMime, fromName, tgRef)
 
         // 1. AI auto-reply to customer
         const clientLocale = message.from?.language_code || undefined
-        const reply = await replyToCustomer(userId, 'telegram', customerId, knowledge, history, text, gapNote, fromName, imgBuf, imgMime, clientLocale)
-        if (reply) await replyTelegram(chatId, reply, botToken)
+        const reply = await replyToCustomer(userId, 'telegram', customerId, knowledge, history, text, gapNote, fromName, imgBuf, imgMime, clientLocale, tgRef)
+        if (reply) void recordSentRef(userId, 'telegram', customerId, reply, await replyTelegram(chatId, reply, botToken))
         await saveHistory(userId, customerId, withTurn(history, text || '【圖片】', reply))
 
         // 2. Forward to admin if configured
@@ -3754,6 +3815,31 @@ export async function POST(
     const oaToken = creds.zalo_oa_access_token ?? ''
     const body    = await req.json()
     const event   = body?.event_name ?? ''
+    // 客人剛加 OA 好友（例如點了 Zalo「加好友廣告」）：還沒傳訊息也要先進收件匣與潛在客戶名單。
+    // 比照 LINE follow 事件的修法；Zalo webhook 本身不會標示是否來自廣告，故所有新好友一律視為潛在客戶。
+    if (event === 'follow') {
+      const followerId: string = body?.sender?.id ?? ''
+      if (followerId) {
+        const sb = getServiceClient()
+        const now = new Date().toISOString()
+        const { data: existing } = await sb.from('cs_customers').select('id')
+          .eq('user_id', userId).eq('platform', platform).eq('from_id', followerId).eq('industry', knowledge.industry).maybeSingle()
+        if (existing) {
+          await sb.from('cs_customers').update({ last_message_at: now, updated_at: now }).eq('id', existing.id)
+        } else {
+          await sb.from('cs_customers').insert({
+            user_id: userId, platform, from_id: followerId, industry: knowledge.industry,
+            stage: 'new', message_count: 0, last_message_at: now, updated_at: now,
+          })
+        }
+        await upsertProspectOrgs(sb, userId, [{
+          name: `Zalo 好友 ${followerId.slice(-6)}`,
+          externalId: `zalo:${followerId}`,
+          leadSource: 'zalo_follow',
+        }]).catch(err => console.error('[cs-webhook] zalo follow → prospect_orgs', err))
+      }
+      return NextResponse.json({ ok: true })
+    }
     if (event === 'user_send_text') {
       const text: string     = body?.message?.text ?? ''
       const senderId: string = body?.sender?.id ?? ''
