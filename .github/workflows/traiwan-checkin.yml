@@ -34,6 +34,7 @@ jobs:
         env:
           TRAIWAN_USERNAME: ${{ secrets.TRAIWAN_USERNAME }}
           TRAIWAN_PASSWORD: ${{ secrets.TRAIWAN_PASSWORD }}
+          GMAIL_IMAP_USER: ${{ secrets.GMAIL_IMAP_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
