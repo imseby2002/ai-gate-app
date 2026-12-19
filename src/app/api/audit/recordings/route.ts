@@ -88,7 +88,10 @@ export async function GET(req: NextRequest) {
 
   const { searchParams } = new URL(req.url)
   const store = String(searchParams.get('store') ?? '').trim().replace(/[^\w一-鿿-]/g, '').slice(0, 32)
+  if (store && !storeAllowed(c, store)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   const prefix = store ? `${c.ownerId}/${store}` : `${c.ownerId}`
+  // 不指定門市＝列全部門市；門市人員只看得到自己可操作的門市
+  const visible = (path: string) => storeAllowed(c, path.split('/')[1])
 
   await c.admin.storage.createBucket(BUCKET, { public: false }).catch(() => {})
 
@@ -142,8 +145,9 @@ export async function GET(req: NextRequest) {
     })
   }
 
-  files.sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))
-  return NextResponse.json({ files })
+  const out = files.filter(f => visible(f.path)).map(f => ({ ...f, store: f.path.split('/')[1] }))
+  out.sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))
+  return NextResponse.json({ files: out })
 }
 
 // 刪除一筆已上傳的巡檢錄影／照片（Supabase 原檔＋縮圖＋Drive 檔＋卸載紀錄）
