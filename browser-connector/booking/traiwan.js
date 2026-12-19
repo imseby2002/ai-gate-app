@@ -135,7 +135,10 @@
         const resp = await chrome.runtime.sendMessage({ type: 'traiwan_ingest', records });
         if (resp?.ok) {
           const d = resp.data || {};
-          setStatus(`✅ 完成：新增 ${d.created ?? 0}、補齊 ${d.updated ?? 0}、略過 ${d.skipped ?? 0}`);
+          const errs = Array.isArray(d.errors) ? d.errors : [];
+          let msg = `✅ 完成：新增 ${d.created ?? 0}、補齊 ${d.updated ?? 0}、略過 ${d.skipped ?? 0}`;
+          if (errs.length) msg += `\n⚠ ${errs.length} 筆寫入失敗：\n${errs.slice(0, 3).join('\n')}`;
+          setStatus(msg);
         } else {
           setStatus(`❌ 推送失敗：${resp?.error || '未知錯誤'}`);
         }
