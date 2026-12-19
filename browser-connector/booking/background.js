@@ -62,6 +62,23 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       } });
       if (r.ok) await chrome.storage.local.set({ lastReconcile: Date.now(), lastReconcileResult: r.data?.reconcile ?? null });
       sendResponse(r);
+    } else if (msg?.type === 'traiwan_ingest' && Array.isArray(msg.records) && msg.records.length) {
+      // TRAIWAN 連接器：讀後台已售清單+詳情，推送到 TRAIWAN ingest 端點（唯讀）
+      const { apiBase, token } = await cfg();
+      if (!apiBase || !token) { sendResponse({ ok: false, error: '尚未設定 API 位址或配對 token' }); return; }
+      try {
+        const res = await fetch(`${apiBase.replace(/\/$/, '')}/api/connector/traiwan/ingest`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ records: msg.records }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) { await chrome.storage.local.set({ lastError: data.error || `HTTP ${res.status}`, lastErrorAt: Date.now() }); sendResponse({ ok: false, error: data.error || `HTTP ${res.status}` }); }
+        else { await chrome.storage.local.set({ lastTraiwanSync: Date.now(), lastTraiwanResult: data, lastError: null }); sendResponse({ ok: true, data }); }
+      } catch (e) {
+        await chrome.storage.local.set({ lastError: String(e), lastErrorAt: Date.now() });
+        sendResponse({ ok: false, error: String(e) });
+      }
     } else if (msg?.type === 'logged_out') {
       const p = msg.platform || '平台';
       notify('後台已登出', `連接器偵測到 ${p} 後台已登出，請手動重新登入以繼續同步。`);

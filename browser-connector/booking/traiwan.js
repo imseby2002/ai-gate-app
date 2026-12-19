@@ -1,0 +1,152 @@
+// AI-GATE 連接器 — TRAIWAN PMS 讀後台（pms.traiwan.com）
+// 在使用者已登入的 TRAIWAN 後台，讀「日曆已售清單(XML) + 訂單詳情頁」，整理每筆訂單
+//（含第三方通路、入住人數、特殊需求）推送到 AI-GATE /api/connector/traiwan/ingest。
+// 唯讀：只讀資料、不自動操作平台、不自動發文。由使用者按按鈕觸發。
+
+(() => {
+  'use strict';
+  if (window.__aigate_traiwan_loaded) return;
+  window.__aigate_traiwan_loaded = true;
+
+  const BUTLER = 'https://pms.traiwan.com/place/accommodation/butler';
+  const SOLD_LIST_URL = `${BUTLER}/reservation/calendar_reservation/butler_side/ajax/get_room_sold_list.php`;
+  const SHOW_ORDER_URL = `${BUTLER}/order/show_order/index.php`;
+
+  const pad = n => String(n).padStart(2, '0');
+  function todayTW() {
+    // 以本機時間當作台灣日期（使用者就在台灣登入）
+    const d = new Date();
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  }
+  function addDays(ymd, n) {
+    const d = new Date(ymd + 'T00:00:00');
+    d.setDate(d.getDate() + n);
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  }
+  async function postForm(url, form) {
+    const body = Object.entries(form).map(([k, v]) =>
+      encodeURIComponent(k) + '=' + encodeURIComponent(v)).join('&');
+    const res = await fetch(url, {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Requested-With': 'XMLHttpRequest' },
+      body,
+    });
+    return res.text();
+  }
+  const txt = (el, sel) => (el.querySelector(sel)?.textContent || '').trim();
+
+  // 解析某日已售清單 XML → 該日每間房的訂單基本資料
+  function parseSoldList(xmlStr) {
+    const doc = new DOMParser().parseFromString(xmlStr, 'text/xml');
+    if ((doc.querySelector('result')?.textContent || '').trim().toUpperCase() !== 'SUCCESS') return [];
+    const out = [];
+    doc.querySelectorAll('room_reservation').forEach(rr => {
+      if (txt(rr, 'status') !== 'FINISH') return;
+      const order = txt(rr, 'order');
+      if (!order) return;
+      out.push({
+        order,
+        room_name: txt(rr, 'room_type > name') || txt(rr, 'room_type name'),
+        guest_name: txt(rr, 'person > name') || txt(rr, 'person name'),
+        guest_phone: txt(rr, 'person > phone') || txt(rr, 'person phone'),
+        source: txt(rr, 'source'),
+        room_price: Number((txt(rr, 'room_price') || '').replace(/[^\d.]/g, '')) || null,
+      });
+    });
+    return out;
+  }
+
+  // 解析訂單詳情頁 HTML → 通路訂單編號 / 入住人數 / 特殊需求(備註)
+  function parseDetail(html) {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const t = (doc.body?.textContent || '').replace(/\s+/g, ' ').trim();
+    const channel_id = (t.match(/通路訂單編號\s*([0-9]{5,})/) || [])[1] || '';
+    const pax = t.match(/入住旅客[：:]\s*(\d+)\s*位/);
+    const num_guests = pax ? Number(pax[1]) : null;
+    const note = t.match(/備註\s*(.{0,120}?)\s*(?:入住旅客|後台備註|若想以 ?Email|訂單資訊|房型|入住日期|$)/);
+    let special = (note?.[1] || '').trim();
+    if (special === '無') special = '';
+    return { channel_id, num_guests, special };
+  }
+
+  async function run(days, onProgress) {
+    const start = todayTW();
+    const byOrder = new Map();
+    for (let i = 0; i < days; i++) {
+      const date = addDays(start, i);
+      let xml = '';
+      try { xml = await postForm(SOLD_LIST_URL, { date }); } catch { continue; }
+      for (const r of parseSoldList(xml)) {
+        const prev = byOrder.get(r.order);
+        if (prev) prev.dates.add(date);
+        else byOrder.set(r.order, { ...r, dates: new Set([date]) });
+      }
+      if (i % 10 === 0) onProgress(`掃描日期 ${date}（已找到 ${byOrder.size} 筆）`);
+    }
+
+    const records = [];
+    let idx = 0;
+    for (const acc of byOrder.values()) {
+      idx++;
+      const dates = [...acc.dates].sort();
+      const check_in = dates[0];
+      const check_out = addDays(dates[dates.length - 1], 1);
+      let detail = { channel_id: '', num_guests: null, special: '' };
+      try { detail = parseDetail(await postForm(SHOW_ORDER_URL, { order: acc.order })); } catch { /* 保留基本資料 */ }
+      records.push({
+        traiwan_order: acc.order,
+        channel_id: detail.channel_id,
+        room_name: acc.room_name,
+        guest_name: acc.guest_name,
+        guest_phone: acc.guest_phone,
+        source: acc.source,
+        room_price: acc.room_price,
+        num_guests: detail.num_guests,
+        special: detail.special,
+        check_in, check_out,
+      });
+      if (idx % 5 === 0) onProgress(`讀取訂單詳情 ${idx}/${byOrder.size}`);
+    }
+    return records;
+  }
+
+  // ── 浮動按鈕 UI ───────────────────────────────────────────────────────────
+  function ui() {
+    const box = document.createElement('div');
+    box.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;font-family:"微軟正黑體",sans-serif;';
+    const btn = document.createElement('button');
+    btn.textContent = '抓 TRAIWAN → AI-GATE';
+    btn.style.cssText = 'background:#49bbe0;color:#fff;border:none;border-radius:8px;padding:10px 14px;font-size:14px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.25);';
+    const status = document.createElement('div');
+    status.style.cssText = 'margin-top:8px;max-width:260px;background:#fff;color:#333;border:1px solid #c9caca;border-radius:8px;padding:8px;font-size:12px;line-height:1.5;display:none;white-space:pre-wrap;';
+    const setStatus = (m) => { status.style.display = 'block'; status.textContent = m; };
+    box.append(btn, status);
+    document.body.appendChild(box);
+
+    btn.onclick = async () => {
+      btn.disabled = true; btn.style.opacity = '0.6';
+      try {
+        const s = await chrome.storage.local.get(['traiwanDays']);
+        const days = Math.min(400, Math.max(1, parseInt(s.traiwanDays, 10) || 150));
+        setStatus('開始擷取…');
+        const records = await run(days, setStatus);
+        if (!records.length) { setStatus('沒有讀到訂單（可能尚未登入或無資料）'); return; }
+        setStatus(`整理完成 ${records.length} 筆，推送中…`);
+        const resp = await chrome.runtime.sendMessage({ type: 'traiwan_ingest', records });
+        if (resp?.ok) {
+          const d = resp.data || {};
+          setStatus(`✅ 完成：新增 ${d.created ?? 0}、補齊 ${d.updated ?? 0}、略過 ${d.skipped ?? 0}`);
+        } else {
+          setStatus(`❌ 推送失敗：${resp?.error || '未知錯誤'}`);
+        }
+      } catch (e) {
+        setStatus(`❌ 發生錯誤：${String(e)}`);
+      } finally {
+        btn.disabled = false; btn.style.opacity = '1';
+      }
+    };
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ui);
+  else ui();
+})();

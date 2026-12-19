@@ -22,6 +22,7 @@ import { simpleParser } from 'mailparser'
 import { createClient } from '@supabase/supabase-js'
 import * as fs from 'fs'
 import * as path from 'path'
+import { mapTraiwanPlatform, upsertTraiwanBookings, type TraiwanRecord } from '../../src/lib/booking/traiwan-ingest'
 
 // ─── 設定 ───────────────────────────────────────────────────────────────────
 
@@ -68,28 +69,7 @@ function stripTags(html: string): string {
              .replace(/\s+/g, ' ').trim()
 }
 
-// TRAIWAN 訂單來源 → 本系統 platform
-function mapPlatform(src: string): string {
-  const s = (src || '').toUpperCase()
-  if (s === 'AGODA') return 'agoda'
-  if (s === 'BOOKING') return 'booking_com'
-  if (s === 'EXPEDIA') return 'expedia'
-  if (s === 'ASIAYO') return 'asiayo'
-  if (s === 'AIRBNB') return 'airbnb'
-  if (s === 'CTRIP' || s === 'CTRIP_CM' || s === 'DLT') return 'trip_com'
-  if (s === 'TRAIWAN_CHANNEL') return 'traiwan_channel'
-  if (s === 'OFFICIAL_WEBSITE' || s === 'BACK_END' || s === 'TRAIWAN') return 'direct'
-  return 'other'
-}
-// TRAIWAN 房型名 → 本系統 property（用關鍵字對應，兩邊名稱不完全相同）
-function roomKeyword(name: string): string | null {
-  if (name.includes('龜山')) return '龜山'
-  if (name.includes('蘭博')) return '蘭博'
-  if (name.includes('海景')) return '海景'
-  if (name.includes('山景') || name.includes('雪山')) return '山景'
-  if (name.includes('露臺') || name.includes('露台')) return '露臺'
-  return null
-}
+// 平台對應、房型關鍵字、寫入 bookings 皆共用 src/lib/booking/traiwan-ingest
 
 // ─── Gmail IMAP：等待驗證碼 ──────────────────────────────────────────────────
 
@@ -251,7 +231,7 @@ async function scrape(): Promise<TraiwanBooking[]> {
         else {
           byOrder.set(order, {
             traiwan_order: order, room_name: roomName, guest_name: guest, guest_phone: phone,
-            source, platform: mapPlatform(source),
+            source, platform: mapTraiwanPlatform(source),
             room_price: priceStr ? Number(priceStr) : null,
             paid: payment === 'BACK_PAYMENT_PAID',
             dates: new Set([date]),
@@ -305,75 +285,9 @@ async function writeBookings(records: TraiwanBooking[]) {
     return
   }
   const supabase = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } })
-
-  const { data: props } = await supabase.from('properties')
-    .select('id, name').eq('user_id', userId).eq('status', 'active')
-  const properties = props ?? []
-  const propByKeyword = (kw: string) => properties.find(p => p.name.includes(kw))?.id ?? null
-
-  let created = 0, updated = 0, skipped = 0
-  for (const r of records) {
-    const kw = roomKeyword(r.room_name)
-    const propertyId = kw ? propByKeyword(kw) : null
-    const confId = r.channel_id || `traiwan_${r.traiwan_order}`
-
-    // 既有訂單（email/ical/connector 已匯入的同一通路訂單）→ 補齊缺的欄位，不重建
-    let existing: { id: string; num_guests: number | null; guest_phone: string | null; total_price: number | null; notes: string | null } | null = null
-    if (r.channel_id) {
-      const { data } = await supabase.from('bookings')
-        .select('id, num_guests, guest_phone, total_price, notes')
-        .eq('user_id', userId).eq('platform', r.platform).eq('platform_booking_id', r.channel_id)
-        .neq('status', 'cancelled').maybeSingle()
-      existing = data ?? null
-    }
-    if (!existing) {
-      const { data } = await supabase.from('bookings')
-        .select('id, num_guests, guest_phone, total_price, notes')
-        .eq('user_id', userId).eq('source', 'traiwan').eq('platform_booking_id', confId)
-        .maybeSingle()
-      existing = data ?? null
-    }
-
-    if (existing) {
-      const patch: Record<string, unknown> = {}
-      if (r.num_guests != null && !existing.num_guests) patch.num_guests = r.num_guests
-      if (r.guest_phone && !existing.guest_phone) patch.guest_phone = r.guest_phone
-      if (r.room_price != null && existing.total_price == null) patch.total_price = r.room_price
-      if (r.special && !(existing.notes || '').includes(r.special)) {
-        patch.notes = `${existing.notes ? existing.notes + ' ' : ''}[TRAIWAN特殊需求] ${r.special}`
-      }
-      if (Object.keys(patch).length) {
-        patch.updated_at = new Date().toISOString()
-        await supabase.from('bookings').update(patch).eq('id', existing.id)
-        updated++
-      } else skipped++
-      continue
-    }
-
-    const { error } = await supabase.from('bookings').insert({
-      user_id: userId,
-      property_id: propertyId,
-      platform: r.platform,
-      platform_booking_id: confId,
-      guest_name: r.guest_name || '(待補充)',
-      guest_phone: r.guest_phone || null,
-      check_in: r.check_in,
-      check_out: r.check_out,
-      num_guests: r.num_guests,
-      total_price: r.room_price,
-      status: 'confirmed',
-      source: 'traiwan',
-      notes: [
-        !propertyId ? `【房型未定】TRAIWAN房型「${r.room_name}」` : null,
-        r.special ? `特殊需求：${r.special}` : null,
-        `來源：${r.source}`,
-      ].filter(Boolean).join('；') || null,
-      raw_data: { traiwan_order: r.traiwan_order, channel_id: r.channel_id, room_name: r.room_name, source: r.source },
-    })
-    if (error) console.log(`⚠ 寫入失敗 ${confId}：${error.message}`)
-    else created++
-  }
-  console.log(`📊 bookings：新增 ${created}、補齊 ${updated}、略過 ${skipped}`)
+  const res = await upsertTraiwanBookings(supabase, userId, records as TraiwanRecord[])
+  for (const e of res.errors) console.log(`⚠ ${e}`)
+  console.log(`📊 bookings：新增 ${res.created}、補齊 ${res.updated}、略過 ${res.skipped}`)
 }
 
 // ─── 相容：今日入住名單 bnb_daily_records ─────────────────────────────────────
