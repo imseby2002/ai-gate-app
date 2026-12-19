@@ -7,9 +7,9 @@ import {
   ExternalLink, Layers, ArrowUpRight, Megaphone, Send, ShieldCheck,
   Palette, Bot, User, Filter, RefreshCw, Pencil
 } from 'lucide-react'
-import { AttachmentPicker, AttachmentList, LogAiAnalysis, type LogAttachment } from '@/components/logs/LogAttachments'
+import { AttachmentPicker, AttachmentList, LogAiAnalysis, LogTranslate, type LogAttachment } from '@/components/logs/LogAttachments'
 import Link from 'next/link'
-import { useTranslations } from 'next-intl'
+import { useTranslations, useLocale } from 'next-intl'
 
 interface LogItem {
   id: string
@@ -27,6 +27,7 @@ interface LogItem {
   ai_analysis?: string | null
   ai_analyzed_at?: string | null
   ai_analyzed_by?: string | null
+  translations?: Record<string, { title: string; summary: string }>
   created_at: string
 }
 
@@ -68,6 +69,7 @@ const CATEGORY_CONFIG: Record<string, { label: string; color: string; icon: any 
 
 export default function MarketingLogbookPage() {
   const t = useTranslations('MktLogbook')
+  const locale = useLocale()
   const [days, setDays] = useState(30)
   const [data, setData] = useState<LogbookData | null>(null)
   const [loading, setLoading] = useState(true)
@@ -573,6 +575,9 @@ export default function MarketingLogbookPage() {
                       {item.summary || '—'}
                     </div>
                     <AttachmentList items={item.attachments} />
+                    {item.summary && (
+                      <LogTranslate scope="marketing" id={item.id} title={item.title} summary={item.summary} target={locale} cached={item.translations?.[locale]} />
+                    )}
                     {item.type === 'manual' && !item.id.startsWith('temp_') && (
                       <LogAiAnalysis scope="marketing" id={item.id} analysis={item.ai_analysis} at={item.ai_analyzed_at} by={item.ai_analyzed_by} onDone={load} />
                     )}
