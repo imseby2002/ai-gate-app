@@ -128,7 +128,9 @@ interface TraiwanBooking {
 
 async function login(page: Page) {
   console.log('🔑 登入 TRAIWAN PMS…')
-  await page.goto(LOGIN_URL, { waitUntil: 'networkidle', timeout: 30_000 })
+  // 用 domcontentloaded：TRAIWAN 有背景計時器/GA 持續發請求，networkidle 常 30 秒不閒置而逾時。
+  await page.goto(LOGIN_URL, { waitUntil: 'domcontentloaded', timeout: 45_000 })
+  await screenshot(page, '01-login')
   const accountInput = await page.waitForSelector(
     'input[name="account"], input[type="email"], #account, input[placeholder*="帳號"], input[placeholder*="Email"]',
     { timeout: 20_000 })
