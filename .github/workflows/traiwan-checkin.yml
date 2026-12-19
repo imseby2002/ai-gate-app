@@ -8,7 +8,9 @@ on:
 
 jobs:
   scrape:
-    runs-on: ubuntu-latest
+    # 固定 22.04：ubuntu-latest 已升到 26.04，Playwright 1.x 無法在其上安裝瀏覽器
+    # （Playwright does not support chromium on ubuntu26.04-x64）
+    runs-on: ubuntu-22.04
     timeout-minutes: 15
 
     steps:

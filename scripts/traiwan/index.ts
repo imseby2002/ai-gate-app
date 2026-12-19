@@ -36,6 +36,18 @@ async function screenshot(page: Page, name: string) {
   console.log(`📸 截圖：${path.basename(file)}`)
 }
 
+// 除錯用：把當前頁面 HTML 存成 artifact，供建立詳情頁解析器參考
+async function dumpHtml(page: Page, name: string) {
+  try {
+    fs.mkdirSync(SCREENSHOT_DIR, { recursive: true })
+    const file = path.join(SCREENSHOT_DIR, `${Date.now()}-${name}.html`)
+    fs.writeFileSync(file, await page.content(), 'utf-8')
+    console.log(`📄 HTML：${path.basename(file)}`)
+  } catch (e) {
+    console.log(`⚠ dumpHtml 失敗：${String(e)}`)
+  }
+}
+
 // ─── Gmail IMAP：等待驗證碼 ──────────────────────────────────────────────────
 
 async function waitForVerificationCode(notBefore: Date, timeoutMs = 90_000): Promise<string> {
@@ -195,6 +207,7 @@ async function scrape(): Promise<CheckInRecord[]> {
     await page.click('text=日曆式訂房').catch(() => console.log('⚠ 找不到「日曆式訂房」'))
     await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => {})
     await screenshot(page, '04-calendar')
+    await dumpHtml(page, '04-calendar')
 
     // 頁面載入後今日已自動選取，右側顯示「已售出N間房間」
     // ── 4. 一次用 evaluate 取出所有行資料（避免點擊後 element handle 失效）──────
@@ -247,6 +260,16 @@ async function scrape(): Promise<CheckInRecord[]> {
       const guestName = r.cells[2] ?? ''
       console.log(`  📄 ${roomName} / ${guestName}  href: ${r.href}`)
 
+      // 第一筆：不論訂單號是否已在 URL，都進詳情頁 dump HTML，供建立完整解析器
+      if (i === 0 && r.href) {
+        await page.goto(r.href, { waitUntil: 'domcontentloaded', timeout: 12_000 }).catch(() => {})
+        await page.waitForTimeout(800)
+        await screenshot(page, '05-order-detail')
+        await dumpHtml(page, '05-order-detail')
+        await page.goto(calendarUrl, { waitUntil: 'domcontentloaded', timeout: 12_000 }).catch(() => {})
+        await page.waitForTimeout(400)
+      }
+
       // 先從 URL 取訂單 ID（常見格式：?id=xxx 或 /detail/xxx）
       let orderNumber = ''
       const urlIdMatch = r.href.match(/[?&/](?:id|oid|order_id)=([A-Z0-9]+)/i)
@@ -258,6 +281,7 @@ async function scrape(): Promise<CheckInRecord[]> {
         await page.goto(r.href, { waitUntil: 'domcontentloaded', timeout: 12_000 }).catch(() => {})
         await page.waitForTimeout(600)
         await screenshot(page, `05-order-${i + 1}`)
+        if (i === 0) await dumpHtml(page, `05-order-detail`)
 
         const body = await page.textContent('body') ?? ''
         console.log(`     頁面片段：${body.slice(0, 200)}`)
