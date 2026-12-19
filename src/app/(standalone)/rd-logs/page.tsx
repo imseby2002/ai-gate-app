@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import Link from 'next/link'
-import { useTranslations } from 'next-intl'
+import { useTranslations, useLocale } from 'next-intl'
 import {
   FlaskConical, Loader2, AlertCircle, RefreshCw, ScrollText, FileSpreadsheet, Plus, BookOpen,
   User, Pencil, Trash2, Search, Bot, NotebookPen, Beaker, ClipboardCheck, Library,
@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { ExcelImportModal } from '@/components/common/ExcelImportModal'
-import { AttachmentPicker, AttachmentList, LogAiAnalysis, type LogAttachment } from '@/components/logs/LogAttachments'
+import { AttachmentPicker, AttachmentList, LogAiAnalysis, LogTranslate, type LogAttachment } from '@/components/logs/LogAttachments'
 import type { ImportColumn } from '@/lib/excel/universal-import'
 
 const RD_LOGS_IMPORT_COLUMNS: ImportColumn[] = [
@@ -32,6 +32,7 @@ interface LogItem {
   ai_analysis?: string | null
   ai_analyzed_at?: string | null
   ai_analyzed_by?: string | null
+  translations?: Record<string, { title: string; summary: string }>
   created_at: string
   updated_at?: string
 }
@@ -53,6 +54,7 @@ const fmtTime = (iso: string) => new Date(iso).toLocaleString('zh-TW', { year: '
 
 export default function RdLogsPage() {
   const t = useTranslations('RdLogs')
+  const locale = useLocale()
   const [forbidden, setForbidden] = useState(false)
   const [data, setData] = useState<LogData | null>(null)
   const [loading, setLoading] = useState(true)
@@ -271,6 +273,9 @@ export default function RdLogsPage() {
                     </div>
                     {it.summary && <div className="mt-2 text-sm text-gray-600 whitespace-pre-wrap leading-relaxed">{it.summary}</div>}
                     <AttachmentList items={it.attachments} />
+                    {it.summary && (
+                      <LogTranslate scope="rd" id={it.id} title={it.title} summary={it.summary} target={locale} cached={it.translations?.[locale]} />
+                    )}
                     {it.type === 'manual' && (
                       <LogAiAnalysis scope="rd" id={it.id} analysis={it.ai_analysis} at={it.ai_analyzed_at} by={it.ai_analyzed_by} onDone={load} />
                     )}

@@ -1,7 +1,7 @@
 'use client'
 
 import { useRef, useState } from 'react'
-import { Paperclip, Loader2, X, FileText, Sparkles } from 'lucide-react'
+import { Paperclip, Loader2, X, FileText, Sparkles, Languages } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 
 export interface LogAttachment {
@@ -166,6 +166,60 @@ export function LogAiAnalysis({ scope, id, analysis, at, by, onDone }: {
         <div className="mt-2 rounded-lg border border-indigo-100 bg-indigo-50/40 p-3 text-xs sm:text-sm text-gray-800 whitespace-pre-wrap leading-relaxed">
           {analysis}
           {skipped.length > 0 && <div className="mt-2 text-[11px] text-amber-600">未納入分析：{skipped.join('、')}</div>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+const TR_LABEL: Record<string, { go: string; orig: string; show: string; busy: string }> = {
+  'zh-TW': { go: '翻成中文', orig: '看原文', show: '看中文', busy: '翻譯中…' },
+  vi: { go: 'Dịch sang tiếng Việt', orig: 'Xem bản gốc', show: 'Xem bản dịch', busy: 'Đang dịch…' },
+  en: { go: 'Translate to English', orig: 'Show original', show: 'Show translation', busy: 'Translating…' },
+}
+
+// 翻譯日誌標題與內容；日誌表裡的紀錄會快取，下次直接顯示
+export function LogTranslate({ scope, id, title, summary, target, cached }: {
+  scope: 'rd' | 'marketing'
+  id: string
+  title: string
+  summary: string
+  target: string
+  cached?: { title: string; summary: string } | null
+}) {
+  const lang = TR_LABEL[target] ? target : 'zh-TW'
+  const L = TR_LABEL[lang]
+  const [tr, setTr] = useState<{ title: string; summary: string } | null>(cached ?? null)
+  const [show, setShow] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+
+  const run = async () => {
+    if (tr) { setShow(v => !v); return }
+    setBusy(true); setErr('')
+    try {
+      const res = await fetch('/api/logs/translate', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scope, id, title, summary, target: lang }),
+      })
+      const j = await res.json().catch(() => ({}))
+      if (!res.ok) { setErr(j.error || '翻譯失敗'); return }
+      setTr({ title: j.title, summary: j.summary }); setShow(true)
+    } finally { setBusy(false) }
+  }
+
+  return (
+    <div className="mt-2">
+      <button type="button" onClick={run} disabled={busy}
+        className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md border border-emerald-200 bg-emerald-50 text-[11px] font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-50">
+        {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Languages className="h-3 w-3" />}
+        {busy ? L.busy : tr ? (show ? L.orig : L.show) : L.go}
+      </button>
+      {err && <span className="ml-2 text-[11px] text-red-500">{err}</span>}
+      {show && tr && (
+        <div className="mt-2 rounded-lg border border-emerald-100 bg-emerald-50/40 p-3 text-xs sm:text-sm text-gray-800 leading-relaxed">
+          {tr.title && <div className="font-semibold mb-1">{tr.title}</div>}
+          <div className="whitespace-pre-wrap">{tr.summary}</div>
         </div>
       )}
     </div>
