@@ -18,7 +18,9 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          # Node 22：內建原生 WebSocket，避免 @supabase/supabase-js 丟
+          # "Node.js detected but native WebSocket not found."
+          node-version: '22'
           cache: 'npm'
 
       - name: 安裝依賴
