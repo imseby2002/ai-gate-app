@@ -48,9 +48,10 @@ export default function AuditInspectionPage() {
   const [analysisResult, setAnalysisResult] = useState<any>(null)
 
   // 已上傳紀錄（錄影／照片，存於 Supabase Storage，稍後由排程搬到 Google Drive）
-  interface UploadedFile { name: string; path: string; url: string; thumbUrl: string; kind?: string; created_at?: string; uploader?: string }
+  interface UploadedFile { name: string; path: string; url: string; thumbUrl: string; kind?: string; created_at?: string; uploader?: string; store?: string }
   const [history, setHistory] = useState<UploadedFile[]>([])
   const [historyLoading, setHistoryLoading] = useState(false)
+  const [historyAll, setHistoryAll] = useState(false)
   const [deletingPath, setDeletingPath] = useState('')
   const [analyzingPath, setAnalyzingPath] = useState('')
   const [fileAnalysis, setFileAnalysis] = useState<Record<string, any>>({})
@@ -90,10 +91,10 @@ export default function AuditInspectionPage() {
   }, [])
 
   const loadHistory = async () => {
-    if (!store) return
+    if (!store && !historyAll) return
     setHistoryLoading(true)
     try {
-      const res = await fetch(`/api/audit/recordings?store=${encodeURIComponent(store)}`)
+      const res = await fetch(historyAll ? '/api/audit/recordings' : `/api/audit/recordings?store=${encodeURIComponent(store)}`)
       const d = await res.json().catch(() => ({}))
       setHistory(res.ok ? (d.files ?? []) : [])
     } catch {
@@ -102,7 +103,7 @@ export default function AuditInspectionPage() {
     setHistoryLoading(false)
   }
 
-  useEffect(() => { loadHistory() }, [store])
+  useEffect(() => { loadHistory() }, [store, historyAll])
 
   // 刪除一筆已上傳紀錄
   const deleteUpload = async (f: UploadedFile) => {
@@ -343,6 +344,10 @@ export default function AuditInspectionPage() {
         <div className="flex items-center gap-2">
           <FolderOpen className="h-4 w-4 text-muted-foreground shrink-0" />
           <span className="font-medium text-foreground">{t('historyTitle')}</span>
+          <label className="ml-2 flex items-center gap-1 text-xs text-muted-foreground cursor-pointer">
+            <input type="checkbox" checked={historyAll} onChange={e => setHistoryAll(e.target.checked)} />
+            全部門市
+          </label>
           <button onClick={loadHistory} className="ml-auto text-xs text-sky-600 hover:underline flex items-center gap-1">
             {historyLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
             {t('historyRefresh')}
@@ -356,6 +361,7 @@ export default function AuditInspectionPage() {
               <div key={f.path} className="border rounded-lg px-2 py-1.5 space-y-1.5">
                 <div className="flex items-center gap-2 text-xs">
                   {f.kind === 'photo' ? <ImageIcon className="h-3.5 w-3.5 text-muted-foreground shrink-0" /> : <Video className="h-3.5 w-3.5 text-muted-foreground shrink-0" />}
+                  {f.store && <span className="shrink-0 rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-medium text-sky-700">{storeList.find(x => x.code === f.store)?.name ?? f.store}</span>}
                   <span className="truncate flex-1 text-foreground">{f.name}</span>
                   <span className="text-muted-foreground shrink-0">{f.created_at ? new Date(f.created_at).toLocaleString() : ''}</span>
                 </div>
