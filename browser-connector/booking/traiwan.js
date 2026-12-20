@@ -365,7 +365,9 @@
         const r = await runReconcile(setStatus, 400);
         if (r.cancelled) { setStatus('已取消'); return; }
         const gap = r.soldGap || [];
-        const gapLine = `\nTRAIWAN有單系統沒有：${gap.length}${gap.length ? '（按「抓 TRAIWAN」匯入）\n  ' + gap.slice(0, 8).join('\n  ') + (gap.length > 8 ? `\n  …共 ${gap.length}` : '') : ''}`;
+        const gapLine = gap.length
+          ? `\n⚠ TRAIWAN有訂單、系統沒有：${gap.length} 晚（可能是斷線期間客人已取消的舊單，請人工到 TRAIWAN 確認後取消）\n  ` + gap.slice(0, 10).join('\n  ') + (gap.length > 10 ? `\n  …共 ${gap.length}` : '')
+          : '\nTRAIWAN有訂單、系統沒有：0';
         if (r.noop) { setStatus(`無需變更（已售不動 ${r.skippedSold}）${gapLine}`); return; }
         setStatus(`✅ 校正完成：設滿 ${r.full} 晚、開回 ${r.opened} 晚、已售不動 ${r.skippedSold}${gapLine}`);
       } catch (e) {
