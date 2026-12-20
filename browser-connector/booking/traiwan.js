@@ -166,8 +166,8 @@
     }
     return { map };
   }
-  async function closeRoomDates(roomDates) {
-    const body = 'action=CLOSE_ROOM&room_dates=' + encodeURIComponent(JSON.stringify(roomDates));
+  async function roomAction(action, roomDates) {
+    const body = `action=${action}&room_dates=` + encodeURIComponent(JSON.stringify(roomDates));
     const res = await fetch(ROOM_ACTION_URL, {
       method: 'POST', credentials: 'include',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Requested-With': 'XMLHttpRequest' },
@@ -176,50 +176,91 @@
     return res.json();
   }
 
-  async function runClose(onProgress) {
+  // 雙向同步：直客/客服訂房 → 鎖房；直客訂房取消（系統已無） → 把我方關過的房開回
+  async function runSync(onProgress) {
     const accommodation = detectAccommodation();
     if (!accommodation) throw new Error('找不到民宿代碼，請先開啟「訂房 → 房間管理」頁一次再按');
-    onProgress('向 AI-GATE 取得直客/客服訂房清單…');
-    const planResp = await chrome.runtime.sendMessage({ type: 'traiwan_close_plan' });
-    if (!planResp?.ok) throw new Error(planResp?.error || '取得關房清單失敗');
-    const plan = planResp.data?.plan || [];
-    if (!plan.length) return { closed: 0, skippedSold: 0, skippedClosed: 0, skippedNotOpen: 0, missing: 0, empty: true };
 
-    const from = planResp.data.from;
-    const allDates = plan.flatMap(p => p.dates);
-    const to = allDates.sort()[allDates.length - 1];
+    onProgress('向 AI-GATE 取得同步清單…');
+    const [closeResp, openResp] = await Promise.all([
+      chrome.runtime.sendMessage({ type: 'traiwan_close_plan' }),
+      chrome.runtime.sendMessage({ type: 'traiwan_open_plan' }),
+    ]);
+    if (!closeResp?.ok) throw new Error(closeResp?.error || '取得鎖房清單失敗');
+    if (!openResp?.ok) throw new Error(openResp?.error || '取得開房清單失敗');
+    const closePlan = closeResp.data?.plan || [];
+    const openPlan = openResp.data?.plan || [];
+    if (!closePlan.length && !openPlan.length) return { empty: true };
+
+    // 計算需載入的日期範圍（涵蓋鎖房＋開房兩清單）
+    const allDates = [...closePlan.flatMap(p => p.dates), ...openPlan.flatMap(p => p.dates)].sort();
+    const from = closeResp.data?.from || allDates[0];
+    const to = allDates[allDates.length - 1];
     const days = Math.max(1, Math.round((new Date(to + 'T00:00:00') - new Date(from + 'T00:00:00')) / 86400000) + 2);
 
     onProgress('讀取 TRAIWAN 房態…');
     const { map, error } = await fetchRoomsInfo(accommodation, from, days);
     if (error) throw new Error(error);
 
+    // 鎖房：我方佔用 且 TRAIWAN 開放中 → CLOSE_ROOM
     const toClose = [];
-    let skippedSold = 0, skippedClosed = 0, skippedNotOpen = 0, missing = 0;
-    for (const p of plan) {
+    let skippedSold = 0, skippedClosed = 0, missing = 0;
+    for (const p of closePlan) {
       for (const date of p.dates) {
         const cell = map.get(`${p.room_no}|${date}`);
-        if (!cell) { missing++; continue; }          // 房態未涵蓋（超出載入範圍/房號對不上）
-        if (cell.sold) { skippedSold++; continue; }   // 已有訂單 → 不動
-        if (!cell.open) { skippedClosed++; continue; }// 已鎖/滿/僅後台/未開放 → 已擋住，免動
-        toClose.push({ room: cell.room_id, room_name: cell.room_name, date });
+        if (!cell) { missing++; continue; }
+        if (cell.sold) { skippedSold++; continue; }
+        if (!cell.open) { skippedClosed++; continue; }
+        toClose.push({ room: cell.room_id, room_name: cell.room_name, date, room_no: p.room_no });
+      }
+    }
+    // 開房：我方曾關、系統已無訂房 → 若仍被我方鎖著(非開放、未售) 則 OPEN_ROOM；已開/已售則只清紀錄
+    const toOpen = [];          // 需實際送 OPEN_ROOM
+    const openedResolved = [];  // 要清掉的關房紀錄（含已開/已售）
+    let openMissing = 0;
+    for (const p of openPlan) {
+      for (const date of p.dates) {
+        const cell = map.get(`${p.room_no}|${date}`);
+        if (!cell) { openMissing++; continue; }            // 超出範圍 → 保留紀錄待下次
+        openedResolved.push({ room_no: p.room_no, date });
+        if (cell.open || cell.sold) continue;              // 已是開放或已被售出 → 不送 OPEN，只清紀錄
+        toOpen.push({ room: cell.room_id, room_name: cell.room_name, date, room_no: p.room_no });
       }
     }
 
-    if (!toClose.length) return { closed: 0, skippedSold, skippedClosed, skippedNotOpen, missing };
-
-    const preview = toClose.slice(0, 8).map(r => `${r.room_name} ${r.date}`).join('\n');
-    const ok = window.confirm(
-      `將在 TRAIWAN 鎖房 ${toClose.length} 晚（擋 OTA 超賣）：\n${preview}${toClose.length > 8 ? `\n…共 ${toClose.length} 晚` : ''}\n\n確定執行？`
-    );
-    if (!ok) return { cancelled: true };
-
-    onProgress(`鎖房中（${toClose.length} 晚）…`);
-    const resp = await closeRoomDates(toClose);
-    if ((resp?.result || '').toUpperCase() !== 'SUCCESS') {
-      throw new Error(resp?.error_message || '鎖房失敗');
+    if (!toClose.length && !toOpen.length && !openedResolved.length) {
+      return { closed: 0, opened: 0, skippedSold, skippedClosed, missing };
     }
-    return { closed: toClose.length, skippedSold, skippedClosed, skippedNotOpen, missing };
+
+    // 確認
+    const lines = [];
+    if (toClose.length) lines.push(`鎖房 ${toClose.length} 晚：\n  ` + toClose.slice(0, 6).map(r => `${r.room_name} ${r.date}`).join('\n  ') + (toClose.length > 6 ? `\n  …共 ${toClose.length}` : ''));
+    if (toOpen.length) lines.push(`開回 ${toOpen.length} 晚（訂房已取消）：\n  ` + toOpen.slice(0, 6).map(r => `${r.room_name} ${r.date}`).join('\n  ') + (toOpen.length > 6 ? `\n  …共 ${toOpen.length}` : ''));
+    if (lines.length) {
+      const ok = window.confirm(`TRAIWAN 同步：\n${lines.join('\n')}\n\n確定執行？`);
+      if (!ok) return { cancelled: true };
+    }
+
+    // 執行鎖房
+    if (toClose.length) {
+      onProgress(`鎖房中（${toClose.length} 晚）…`);
+      const r = await roomAction('CLOSE_ROOM', toClose.map(({ room, room_name, date }) => ({ room, room_name, date })));
+      if ((r?.result || '').toUpperCase() !== 'SUCCESS') throw new Error(r?.error_message || '鎖房失敗');
+    }
+    // 執行開房
+    if (toOpen.length) {
+      onProgress(`開回房間中（${toOpen.length} 晚）…`);
+      const r = await roomAction('OPEN_ROOM', toOpen.map(({ room, room_name, date }) => ({ room, room_name, date })));
+      if ((r?.result || '').toUpperCase() !== 'SUCCESS') throw new Error(r?.error_message || '開房失敗');
+    }
+
+    // 回報 AI-GATE 記錄：新關的寫入、已開回/已解除的清除
+    const closed = toClose.map(({ room_no, date }) => ({ room_no, date }));
+    if (closed.length || openedResolved.length) {
+      try { await chrome.runtime.sendMessage({ type: 'traiwan_record_locks', closed, opened: openedResolved }); } catch { /* 記錄失敗不影響平台狀態 */ }
+    }
+
+    return { closed: toClose.length, opened: toOpen.length, skippedSold, skippedClosed, missing };
   }
 
   // ── 浮動按鈕 UI ───────────────────────────────────────────────────────────
@@ -230,7 +271,7 @@
     btn.textContent = '抓 TRAIWAN → AI-GATE';
     btn.style.cssText = 'background:#49bbe0;color:#fff;border:none;border-radius:8px;padding:10px 14px;font-size:14px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.25);';
     const btnClose = document.createElement('button');
-    btnClose.textContent = '直客訂房 → TRAIWAN 鎖房';
+    btnClose.textContent = '同步 TRAIWAN（鎖房／開回）';
     btnClose.style.cssText = 'display:block;margin-top:8px;background:#e4485d;color:#fff;border:none;border-radius:8px;padding:10px 14px;font-size:14px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.25);';
     const status = document.createElement('div');
     status.style.cssText = 'margin-top:8px;max-width:260px;background:#fff;color:#333;border:1px solid #c9caca;border-radius:8px;padding:8px;font-size:12px;line-height:1.5;display:none;white-space:pre-wrap;';
@@ -243,17 +284,17 @@
       btnClose.disabled = true; btnClose.style.opacity = '0.6';
       try {
         setStatus('開始比對…');
-        const r = await runClose(setStatus);
+        const r = await runSync(setStatus);
         if (r.cancelled) { setStatus('已取消'); return; }
-        if (r.empty) { setStatus('沒有需要鎖房的直客/客服訂單'); return; }
+        if (r.empty) { setStatus('沒有需要同步的直客/客服訂房'); return; }
         setStatus(
-          `✅ 完成：鎖房 ${r.closed} 晚` +
+          `✅ 完成：鎖房 ${r.closed} 晚、開回 ${r.opened} 晚` +
           `\n略過：已售 ${r.skippedSold}、已鎖/滿 ${r.skippedClosed}` +
           (r.missing ? `、房態未涵蓋 ${r.missing}` : '')
         );
       } catch (e) {
         const s = String(e?.message || e);
-        setStatus(!extAlive() || /context invalidated|Extension context/i.test(s) ? `⚠ ${EXT_DEAD_MSG}` : `❌ 鎖房失敗：${s}`);
+        setStatus(!extAlive() || /context invalidated|Extension context/i.test(s) ? `⚠ ${EXT_DEAD_MSG}` : `❌ 同步失敗：${s}`);
       } finally {
         btnClose.disabled = false; btnClose.style.opacity = '1';
       }
