@@ -13,6 +13,7 @@
   const SHOW_ORDER_URL = `${BUTLER}/order/show_order/index.php`;
   const ROOMS_INFO_URL = 'https://pms.traiwan.com/library/jquery/mobile/mobile_room_mgt_table/ajax/get_rooms_info.php';
   const ROOM_ACTION_URL = 'https://pms.traiwan.com/library/jquery/mobile/mobile_room_action_panel/ajax/room_action.php';
+  const DELETE_ORDERS_URL = `${BUTLER}/order/order_list_template/ajax/delete_orders.php`;
 
   // 擴充功能被重新載入後，舊分頁殘留的 content script 會失去 chrome 連線（reading 'local' 之類錯誤）
   const extAlive = () => { try { return !!(chrome && chrome.runtime && chrome.runtime.id); } catch { return false; } };
@@ -162,7 +163,11 @@
           const status = room?.status || '';
           const open = status === 'OK_FOR_BOOKING';          // 開放給 OTA 訂
           const full = status === 'RESERVATION' || status === 'SYSTEM_RESERVATION'; // 已是「滿」
-          map.set(`${no}|${date}`, { room_id: room.id, room_name: room.name, open, sold, full, status });
+          const order = room?.room_reservation?.order || {};
+          map.set(`${no}|${date}`, {
+            room_id: room.id, room_name: room.name, open, sold, full, status,
+            order_id: order?.id || '', order_source: order?.source || '', person_name: order?.person?.name || '',
+          });
         }
       }
     }
@@ -338,6 +343,71 @@
     return { full: toFull.length, opened: toOpen.length, skippedSold, soldGap };
   }
 
+  async function deleteOrder(orderId) {
+    const body = 'orders_xml=' + encodeURIComponent(`<orders><order>${orderId}</order></orders>`);
+    const res = await fetch(DELETE_ORDERS_URL, {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Requested-With': 'XMLHttpRequest' },
+      body,
+    });
+    const text = await res.text();
+    const ok = /<result>\s*SUCCESS\s*<\/result>/i.test(text) || /"result"\s*:\s*"SUCCESS"/i.test(text);
+    return { ok, text };
+  }
+
+  // 批次取消「TRAIWAN 有訂單、系統沒有」的舊單（斷線期間客人已取消卻殘留者）。破壞性，執行前強提醒。
+  async function runCancelStale(onProgress, horizonDays) {
+    const accommodation = detectAccommodation();
+    if (!accommodation) throw new Error('找不到民宿代碼，請先開啟「訂房 → 房間管理」頁一次再按');
+
+    onProgress('向 AI-GATE 取得系統訂房…');
+    const closeResp = await chrome.runtime.sendMessage({ type: 'traiwan_close_plan' });
+    if (!closeResp?.ok) throw new Error(closeResp?.error || '取得訂房清單失敗');
+    const occupied = new Set();
+    for (const p of (closeResp.data?.plan || [])) for (const d of p.dates) occupied.add(`${p.room_no}|${d}`);
+
+    const from = closeResp.data?.from;
+    const days = Math.max(1, Math.min(500, horizonDays || 400));
+    onProgress(`讀取 TRAIWAN 房態（${days} 天）…`);
+    const { map, error } = await fetchRoomsInfo(accommodation, from, days);
+    if (error) throw new Error(error);
+
+    // 收集「TRAIWAN 已售、系統沒有」的訂單（以 order_id 去重，記錄房號/日期/來源/姓名）
+    const orders = new Map();  // order_id → { source, name, cells:[{room_no,date}] }
+    for (const [key, cell] of map) {
+      if (!cell.sold || !cell.order_id) continue;
+      if (occupied.has(key)) continue;                 // 系統也有 → 真訂單，略過
+      const [room_no] = key.split('|'); const date = key.slice(room_no.length + 1);
+      const o = orders.get(cell.order_id) || { source: cell.order_source, name: cell.person_name, cells: [] };
+      o.cells.push({ room_no, date }); orders.set(cell.order_id, o);
+    }
+    const list = [...orders.entries()];
+    if (!list.length) return { cancelled_orders: 0, empty: true };
+
+    // 強提醒確認
+    const preview = list.slice(0, 10).map(([id, o]) => {
+      const ds = o.cells.map(c => `${c.room_no} ${c.date}`).join('、');
+      return `${o.name || '-'}（${o.source || '?'}）${ds}`;
+    }).join('\n');
+    const ok = window.confirm(
+      `將在 TRAIWAN「取消訂單」${list.length} 筆（未來 ${days} 天內、TRAIWAN 有、系統沒有者）：\n${preview}${list.length > 10 ? `\n…共 ${list.length} 筆` : ''}\n\n` +
+      `⚠ 這是破壞性動作，會刪除 TRAIWAN 上的訂單。\n請先確認這些都是「客人已取消、斷線期間殘留」的舊單；\n若其中有真實有效訂單，取消將造成 no-show。\n\n確定全部取消？`
+    );
+    if (!ok) return { cancelled: true };
+
+    let done = 0, okCount = 0; const fails = [];
+    for (const [id, o] of list) {
+      done++;
+      onProgress(`取消訂單 ${done}/${list.length}…`);
+      try {
+        const r = await deleteOrder(id);
+        if (r.ok) okCount++;
+        else fails.push(`${o.name || id}（${o.source || '?'}）`);
+      } catch (e) { fails.push(`${o.name || id}：${String(e.message || e)}`); }
+    }
+    return { cancelled_orders: okCount, failed: fails };
+  }
+
   // ── 浮動按鈕 UI ───────────────────────────────────────────────────────────
   function ui() {
     const box = document.createElement('div');
@@ -351,11 +421,35 @@
     const btnReco = document.createElement('button');
     btnReco.textContent = '一次性校正（系統為準）';
     btnReco.style.cssText = 'display:block;margin-top:8px;background:#b8860b;color:#fff;border:none;border-radius:8px;padding:8px 14px;font-size:13px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.25);';
+    const btnCancel = document.createElement('button');
+    btnCancel.textContent = '批次取消舊單（TRAIWAN有·系統無）';
+    btnCancel.style.cssText = 'display:block;margin-top:8px;background:#7a1020;color:#fff;border:none;border-radius:8px;padding:8px 14px;font-size:12px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.25);';
     const status = document.createElement('div');
     status.style.cssText = 'margin-top:8px;max-width:260px;background:#fff;color:#333;border:1px solid #c9caca;border-radius:8px;padding:8px;font-size:12px;line-height:1.5;display:none;white-space:pre-wrap;';
     const setStatus = (m) => { status.style.display = 'block'; status.textContent = m; };
-    box.append(btn, btnClose, btnReco, status);
+    box.append(btn, btnClose, btnReco, btnCancel, status);
     document.body.appendChild(box);
+
+    btnCancel.onclick = async () => {
+      if (!extAlive()) { setStatus(`⚠ ${EXT_DEAD_MSG}`); return; }
+      btnCancel.disabled = true; btnCancel.style.opacity = '0.6';
+      try {
+        setStatus('比對舊單中…');
+        const r = await runCancelStale(setStatus, 400);
+        if (r.cancelled) { setStatus('已取消操作'); return; }
+        if (r.empty) { setStatus('沒有「TRAIWAN有、系統沒有」的訂單'); return; }
+        const fails = r.failed || [];
+        setStatus(
+          `✅ 已取消 ${r.cancelled_orders} 筆` +
+          (fails.length ? `\n⚠ ${fails.length} 筆取消失敗（可能受通路限制，需人工處理）：\n  ` + fails.slice(0, 6).join('\n  ') + (fails.length > 6 ? `\n  …共 ${fails.length}` : '') : '')
+        );
+      } catch (e) {
+        const s = String(e?.message || e);
+        setStatus(!extAlive() || /context invalidated|Extension context/i.test(s) ? `⚠ ${EXT_DEAD_MSG}` : `❌ 取消失敗：${s}`);
+      } finally {
+        btnCancel.disabled = false; btnCancel.style.opacity = '1';
+      }
+    };
 
     btnReco.onclick = async () => {
       if (!extAlive()) { setStatus(`⚠ ${EXT_DEAD_MSG}`); return; }
