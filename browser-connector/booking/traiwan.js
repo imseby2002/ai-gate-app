@@ -162,11 +162,7 @@
           const status = room?.status || '';
           const open = status === 'OK_FOR_BOOKING';          // 開放給 OTA 訂
           const full = status === 'RESERVATION' || status === 'SYSTEM_RESERVATION'; // 已是「滿」
-          const order = room?.room_reservation?.order || {};
-          map.set(`${no}|${date}`, {
-            room_id: room.id, room_name: room.name, open, sold, full, status,
-            order_source: order?.source || '', person_name: order?.person?.name || '',
-          });
+          map.set(`${no}|${date}`, { room_id: room.id, room_name: room.name, open, sold, full, status });
         }
       }
     }
@@ -269,135 +265,6 @@
     return { closed: toClose.length, opened: toOpen.length, skippedSold, skippedClosed, missing };
   }
 
-  // 臨時：以系統為準全面校正（遷移期用）。系統有的→滿；系統沒有且非售出→開回；已售一律不動。
-  async function runReconcile(onProgress, horizonDays) {
-    const accommodation = detectAccommodation();
-    if (!accommodation) throw new Error('找不到民宿代碼，請先開啟「訂房 → 房間管理」頁一次再按');
-
-    onProgress('向 AI-GATE 取得系統直客/客服訂房…');
-    const closeResp = await chrome.runtime.sendMessage({ type: 'traiwan_close_plan' });
-    if (!closeResp?.ok) throw new Error(closeResp?.error || '取得訂房清單失敗');
-    const occupied = new Set();
-    for (const p of (closeResp.data?.plan || [])) for (const d of p.dates) occupied.add(`${p.room_no}|${d}`);
-
-    const from = closeResp.data?.from;
-    const days = Math.max(1, Math.min(500, horizonDays || 400));
-
-    onProgress(`讀取 TRAIWAN 房態（${days} 天）…`);
-    const { map, error } = await fetchRoomsInfo(accommodation, from, days);
-    if (error) throw new Error(error);
-
-    const toFull = [], toOpen = [], lockClosed = [], lockOpened = [], soldGap = [];
-    let skippedSold = 0;
-    for (const [key, cell] of map) {
-      const [room_no] = key.split('|'); const date = key.slice(room_no.length + 1);
-      if (cell.sold) {                                        // TRAIWAN 已有訂單 → 絕不動
-        skippedSold++;
-        if (!occupied.has(key)) soldGap.push(`${cell.room_name} ${date}`); // TRAIWAN 佔著但系統沒有
-        continue;
-      }
-      if (occupied.has(key)) {
-        lockClosed.push({ room_no, date });
-        if (!cell.full) toFull.push({ room: cell.room_id, room_name: cell.room_name, date });  // 非滿 → 設滿
-      } else {
-        lockOpened.push({ room_no, date });
-        if (!cell.open) toOpen.push({ room: cell.room_id, room_name: cell.room_name, date });  // 非開放 → 開回
-      }
-    }
-    if (soldGap.length) console.log('[AI-GATE] TRAIWAN有訂單但系統沒有：', soldGap);
-
-    if (!toFull.length && !toOpen.length) return { full: 0, opened: 0, skippedSold, soldGap, noop: true };
-
-    const ok = window.confirm(
-      `【一次性校正・以系統為準】未來 ${days} 天：\n` +
-      `• 設為「滿」：${toFull.length} 晚（系統有直客/客服訂房）\n` +
-      `• 開回釋出：${toOpen.length} 晚（系統無訂房的鎖/滿）\n` +
-      `• 已售出不動：${skippedSold} 晚\n\n` +
-      `注意：會把 TRAIWAN 上「系統沒有、且未售出」的鎖房/滿全部開回。確定執行？`
-    );
-    if (!ok) return { cancelled: true };
-
-    // 分批送出（每批 200 晚，避免單次 payload 過大）
-    const chunk = (arr, n) => { const o = []; for (let i = 0; i < arr.length; i += n) o.push(arr.slice(i, i + n)); return o; };
-    if (toFull.length) {
-      let done = 0;
-      for (const part of chunk(toFull, 200)) {
-        onProgress(`設為滿 ${done}/${toFull.length}…`);
-        const r = await roomAction('ROOM_FULL', part);
-        if ((r?.result || '').toUpperCase() !== 'SUCCESS') throw new Error(r?.error_message || '設滿失敗');
-        done += part.length;
-      }
-    }
-    if (toOpen.length) {
-      let done = 0;
-      for (const part of chunk(toOpen, 200)) {
-        onProgress(`開回 ${done}/${toOpen.length}…`);
-        const r = await roomAction('OPEN_ROOM', part);
-        if ((r?.result || '').toUpperCase() !== 'SUCCESS') throw new Error(r?.error_message || '開房失敗');
-        done += part.length;
-      }
-    }
-
-    try { await chrome.runtime.sendMessage({ type: 'traiwan_record_locks', closed: lockClosed, opened: lockOpened }); } catch { /* 記錄失敗不影響平台 */ }
-    return { full: toFull.length, opened: toOpen.length, skippedSold, soldGap };
-  }
-
-  // 對帳表（唯讀）：列出兩個方向的落差，不改任何狀態
-  //  A 系統有佔、TRAIWAN 沒擋（未售且非滿）→ 有超賣風險
-  //  B TRAIWAN 有訂單、系統沒有（已售但系統無）→ 多為斷線期舊單/未匯入
-  async function runReconReport(onProgress, horizonDays) {
-    const accommodation = detectAccommodation();
-    if (!accommodation) throw new Error('找不到民宿代碼，請先開啟「訂房 → 房間管理」頁一次再按');
-
-    onProgress('向 AI-GATE 取得系統訂房…');
-    const closeResp = await chrome.runtime.sendMessage({ type: 'traiwan_close_plan' });
-    if (!closeResp?.ok) throw new Error(closeResp?.error || '取得訂房清單失敗');
-    const occupied = new Set();
-    for (const p of (closeResp.data?.plan || [])) for (const d of p.dates) occupied.add(`${p.room_no}|${d}`);
-
-    const from = closeResp.data?.from;
-    const days = Math.max(1, Math.min(500, horizonDays || 400));
-    onProgress(`讀取 TRAIWAN 房態（${days} 天）…`);
-    const { map, error } = await fetchRoomsInfo(accommodation, from, days);
-    if (error) throw new Error(error);
-
-    const sysNoTw = [];   // 系統有、TRAIWAN 沒擋
-    const twNoSys = [];   // TRAIWAN 有、系統沒有
-    const occSeen = new Set();
-    for (const [key, cell] of map) {
-      const [room_no] = key.split('|'); const date = key.slice(room_no.length + 1);
-      if (occupied.has(key)) {
-        occSeen.add(key);
-        if (!cell.sold && !cell.full) sysNoTw.push({ room_no, date, note: cell.open ? '開放中' : (cell.status || '') });
-      } else if (cell.sold) {
-        twNoSys.push({ room_no, date, source: cell.order_source || '', name: cell.person_name || '' });
-      }
-    }
-    // 系統佔用但 TRAIWAN 房態完全沒這格（超出載入範圍/房號對不上）
-    for (const key of occupied) {
-      if (!occSeen.has(key)) {
-        const [room_no] = key.split('|'); const date = key.slice(room_no.length + 1);
-        sysNoTw.push({ room_no, date, note: '房態未涵蓋' });
-      }
-    }
-    sysNoTw.sort((a, b) => (a.room_no + a.date).localeCompare(b.room_no + b.date));
-    twNoSys.sort((a, b) => (a.room_no + a.date).localeCompare(b.room_no + b.date));
-    return { sysNoTw, twNoSys, days };
-  }
-
-  function downloadCsv(filename, rows) {
-    const csv = rows.map(r => r.map(v => {
-      const s = String(v ?? '');
-      return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
-    }).join(',')).join('\n');
-    const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url; a.download = filename;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
-  }
-
   // ── 浮動按鈕 UI ───────────────────────────────────────────────────────────
   function ui() {
     const box = document.createElement('div');
@@ -408,63 +275,11 @@
     const btnClose = document.createElement('button');
     btnClose.textContent = '同步 TRAIWAN（滿／開回）';
     btnClose.style.cssText = 'display:block;margin-top:8px;background:#e4485d;color:#fff;border:none;border-radius:8px;padding:10px 14px;font-size:14px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.25);';
-    const btnReco = document.createElement('button');
-    btnReco.textContent = '一次性校正（系統為準）';
-    btnReco.style.cssText = 'display:block;margin-top:8px;background:#b8860b;color:#fff;border:none;border-radius:8px;padding:8px 14px;font-size:13px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.25);';
-    const btnRecon = document.createElement('button');
-    btnRecon.textContent = '對帳表（系統↔TRAIWAN，下載CSV）';
-    btnRecon.style.cssText = 'display:block;margin-top:8px;background:#3b5566;color:#fff;border:none;border-radius:8px;padding:8px 14px;font-size:12px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.25);';
     const status = document.createElement('div');
     status.style.cssText = 'margin-top:8px;max-width:260px;background:#fff;color:#333;border:1px solid #c9caca;border-radius:8px;padding:8px;font-size:12px;line-height:1.5;display:none;white-space:pre-wrap;';
     const setStatus = (m) => { status.style.display = 'block'; status.textContent = m; };
-    box.append(btn, btnClose, btnReco, btnRecon, status);
+    box.append(btn, btnClose, status);
     document.body.appendChild(box);
-
-    btnRecon.onclick = async () => {
-      if (!extAlive()) { setStatus(`⚠ ${EXT_DEAD_MSG}`); return; }
-      btnRecon.disabled = true; btnRecon.style.opacity = '0.6';
-      try {
-        setStatus('對帳比對中…');
-        const r = await runReconReport(setStatus, 400);
-        const rows = [['方向', '房號', '日期', '來源/狀態', '訂房人']];
-        for (const x of r.sysNoTw) rows.push(['系統有·TRAIWAN沒擋', x.room_no, x.date, x.note || '', '']);
-        for (const x of r.twNoSys) rows.push(['TRAIWAN有·系統沒有', x.room_no, x.date, x.source || '', x.name || '']);
-        const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
-        if (rows.length > 1) downloadCsv(`traiwan對帳_${stamp}.csv`, rows);
-        setStatus(
-          `✅ 對帳完成（未來 ${r.days} 天）\n` +
-          `系統有·TRAIWAN沒擋：${r.sysNoTw.length}\n` +
-          `TRAIWAN有·系統沒有：${r.twNoSys.length}` +
-          (rows.length > 1 ? '\n已下載 CSV 對照表' : '\n兩邊一致，無落差')
-        );
-      } catch (e) {
-        const s = String(e?.message || e);
-        setStatus(!extAlive() || /context invalidated|Extension context/i.test(s) ? `⚠ ${EXT_DEAD_MSG}` : `❌ 對帳失敗：${s}`);
-      } finally {
-        btnRecon.disabled = false; btnRecon.style.opacity = '1';
-      }
-    };
-
-    btnReco.onclick = async () => {
-      if (!extAlive()) { setStatus(`⚠ ${EXT_DEAD_MSG}`); return; }
-      btnReco.disabled = true; btnReco.style.opacity = '0.6';
-      try {
-        setStatus('全面校正比對中…');
-        const r = await runReconcile(setStatus, 400);
-        if (r.cancelled) { setStatus('已取消'); return; }
-        const gap = r.soldGap || [];
-        const gapLine = gap.length
-          ? `\n⚠ TRAIWAN有訂單、系統沒有：${gap.length} 晚（可能是斷線期間客人已取消的舊單，請人工到 TRAIWAN 確認後取消）\n  ` + gap.slice(0, 10).join('\n  ') + (gap.length > 10 ? `\n  …共 ${gap.length}` : '')
-          : '\nTRAIWAN有訂單、系統沒有：0';
-        if (r.noop) { setStatus(`無需變更（已售不動 ${r.skippedSold}）${gapLine}`); return; }
-        setStatus(`✅ 校正完成：設滿 ${r.full} 晚、開回 ${r.opened} 晚、已售不動 ${r.skippedSold}${gapLine}`);
-      } catch (e) {
-        const s = String(e?.message || e);
-        setStatus(!extAlive() || /context invalidated|Extension context/i.test(s) ? `⚠ ${EXT_DEAD_MSG}` : `❌ 校正失敗：${s}`);
-      } finally {
-        btnReco.disabled = false; btnReco.style.opacity = '1';
-      }
-    };
 
     btnClose.onclick = async () => {
       if (!extAlive()) { setStatus(`⚠ ${EXT_DEAD_MSG}`); return; }
