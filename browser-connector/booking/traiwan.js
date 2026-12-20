@@ -14,6 +14,10 @@
   const ROOMS_INFO_URL = 'https://pms.traiwan.com/library/jquery/mobile/mobile_room_mgt_table/ajax/get_rooms_info.php';
   const ROOM_ACTION_URL = 'https://pms.traiwan.com/library/jquery/mobile/mobile_room_action_panel/ajax/room_action.php';
 
+  // 擴充功能被重新載入後，舊分頁殘留的 content script 會失去 chrome 連線（reading 'local' 之類錯誤）
+  const extAlive = () => { try { return !!(chrome && chrome.runtime && chrome.runtime.id); } catch { return false; } };
+  const EXT_DEAD_MSG = '擴充功能已更新，請重新整理此 TRAIWAN 分頁後再操作。';
+
   const pad = n => String(n).padStart(2, '0');
   function todayTW() {
     // 以本機時間當作台灣日期（使用者就在台灣登入）
@@ -233,6 +237,7 @@
     document.body.appendChild(box);
 
     btnClose.onclick = async () => {
+      if (!extAlive()) { setStatus(`⚠ ${EXT_DEAD_MSG}`); return; }
       btnClose.disabled = true; btnClose.style.opacity = '0.6';
       try {
         setStatus('開始比對…');
@@ -245,13 +250,15 @@
           (r.missing ? `、房態未涵蓋 ${r.missing}` : '')
         );
       } catch (e) {
-        setStatus(`❌ 鎖房失敗：${String(e.message || e)}`);
+        const s = String(e?.message || e);
+        setStatus(!extAlive() || /context invalidated|Extension context/i.test(s) ? `⚠ ${EXT_DEAD_MSG}` : `❌ 鎖房失敗：${s}`);
       } finally {
         btnClose.disabled = false; btnClose.style.opacity = '1';
       }
     };
 
     btn.onclick = async () => {
+      if (!extAlive()) { setStatus(`⚠ ${EXT_DEAD_MSG}`); return; }
       btn.disabled = true; btn.style.opacity = '0.6';
       try {
         const s = await chrome.storage.local.get(['traiwanDays']);
@@ -271,7 +278,8 @@
           setStatus(`❌ 推送失敗：${resp?.error || '未知錯誤'}`);
         }
       } catch (e) {
-        setStatus(`❌ 發生錯誤：${String(e)}`);
+        const s = String(e?.message || e);
+        setStatus(!extAlive() || /context invalidated|Extension context/i.test(s) ? `⚠ ${EXT_DEAD_MSG}` : `❌ 發生錯誤：${s}`);
       } finally {
         btn.disabled = false; btn.style.opacity = '1';
       }
