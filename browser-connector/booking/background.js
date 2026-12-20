@@ -122,14 +122,15 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   return true; // async
 });
 
-// 保活：定時叫 content.js 重新整理列表（溫和保活，不狂刷）
+// 保活 + TRAIWAN 定時自動同步
 async function setupAlarm() {
-  const { keepAliveMin } = await cfg();
-  chrome.alarms.create('keepAlive', { periodInMinutes: Math.max(5, keepAliveMin) });
+  const s = await chrome.storage.local.get(['keepAliveMin', 'traiwanAutoMin']);
+  chrome.alarms.create('keepAlive', { periodInMinutes: Math.max(5, s.keepAliveMin || 10) });
+  chrome.alarms.create('traiwanAuto', { periodInMinutes: Math.max(5, s.traiwanAutoMin || 15) });
 }
 chrome.runtime.onInstalled.addListener(setupAlarm);
 chrome.runtime.onStartup.addListener(setupAlarm);
-chrome.storage.onChanged.addListener(c => { if (c.keepAliveMin) setupAlarm(); });
+chrome.storage.onChanged.addListener(c => { if (c.keepAliveMin || c.traiwanAutoMin) setupAlarm(); });
 
 const OTA_TAB_URLS = [
   'https://admin.booking.com/*',
@@ -139,11 +140,22 @@ const OTA_TAB_URLS = [
   'https://*.asiayo.com/*',
   'https://*.expediapartnercentral.com/*',
 ];
+const TRAIWAN_TAB_URLS = ['https://pms.traiwan.com/*'];
 
 chrome.alarms.onAlarm.addListener(async alarm => {
-  if (alarm.name !== 'keepAlive') return;
-  const tabs = await chrome.tabs.query({ url: OTA_TAB_URLS });
-  for (const tab of tabs) {
-    if (tab.id != null) chrome.tabs.sendMessage(tab.id, { type: 'keep_alive' }).catch(() => {});
+  if (alarm.name === 'keepAlive') {
+    const { otaEnabled } = await chrome.storage.local.get(['otaEnabled']);
+    if (otaEnabled === false) return;   // 關閉各大平台抓單 → 不保活刷新
+    const tabs = await chrome.tabs.query({ url: OTA_TAB_URLS });
+    for (const tab of tabs) {
+      if (tab.id != null) chrome.tabs.sendMessage(tab.id, { type: 'keep_alive' }).catch(() => {});
+    }
+  } else if (alarm.name === 'traiwanAuto') {
+    const { traiwanAutoEnabled } = await chrome.storage.local.get(['traiwanAutoEnabled']);
+    if (traiwanAutoEnabled !== true) return;   // 預設關；使用者在設定頁開啟才自動同步
+    const tabs = await chrome.tabs.query({ url: TRAIWAN_TAB_URLS });
+    // 只對第一個已開啟的 TRAIWAN 分頁觸發，避免重複
+    const tab = tabs[0];
+    if (tab?.id != null) chrome.tabs.sendMessage(tab.id, { type: 'traiwan_auto_run' }).catch(() => {});
   }
 });

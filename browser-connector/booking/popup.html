@@ -26,6 +26,18 @@
   <label>保活間隔（分，≥5）</label>
   <input id="keepAliveMin" type="number" min="5" value="10" />
 
+  <hr />
+
+  <label style="color:#1f2937;font-weight:600;margin-bottom:6px">功能開關</label>
+  <label style="display:flex;align-items:center;gap:8px;margin:6px 0;color:#1f2937">
+    <input id="otaEnabled" type="checkbox" style="width:auto" /> 各大平台抓單（OTA → 系統）
+  </label>
+  <label style="display:flex;align-items:center;gap:8px;margin:6px 0;color:#1f2937">
+    <input id="traiwanAutoEnabled" type="checkbox" style="width:auto" /> TRAIWAN 自動同步（抓取＋滿/開回，定時）
+  </label>
+  <label>TRAIWAN 自動同步間隔（分，≥5）</label>
+  <input id="traiwanAutoMin" type="number" min="5" value="15" />
+
   <button id="save">儲存設定</button>
 
   <hr />
