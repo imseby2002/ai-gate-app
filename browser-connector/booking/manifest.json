@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AI-GATE 讀後台連接器",
-  "version": "0.6.3",
+  "version": "0.6.4",
   "description": "讀取已登入的 OTA 後台（Booking.com / Agoda / Trip.com / AsiaYo / Expedia）與 TRAIWAN PMS 的訂單資料，把新訂單/取消推送到 AI-GATE；並可將我方直客/客服訂房在 TRAIWAN 鎖房以擋 OTA 超賣（皆由使用者按鈕觸發、鎖房前再確認）。",
   "icons": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
   "permissions": ["storage", "alarms", "notifications", "tabs"],

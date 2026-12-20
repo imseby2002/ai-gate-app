@@ -149,11 +149,13 @@
     const resp = await getJson(ROOMS_INFO_URL, { accommodation, beginning_date: from, days: String(days) });
     const map = new Map();
     if ((resp?.result || '').toUpperCase() !== 'SUCCESS') return { map, error: resp?.message || '讀取房態失敗' };
-    const roomTypes = resp?.data?.room_types || [];
+    // TRAIWAN 這些集合可能是陣列或以 id/index 為鍵的物件（後端用 $.each 走訪），統一轉成陣列
+    const vals = (x) => Array.isArray(x) ? x : (x && typeof x === 'object' ? Object.values(x) : []);
+    const roomTypes = vals(resp?.data?.room_types);
     for (const rt of roomTypes) {
       const dates = rt?.dates || {};
       for (const date of Object.keys(dates)) {
-        for (const room of (dates[date]?.rooms || [])) {
+        for (const room of vals(dates[date]?.rooms)) {
           const no = String(room?.name || '').match(/\d{3}/)?.[0];
           if (!no) continue;
           const sold = !!(room?.room_reservation?.id);
