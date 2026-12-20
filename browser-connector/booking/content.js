@@ -14,6 +14,13 @@ function detectPlatform() {
 }
 const PLATFORM = detectPlatform();
 
+// 各大平台抓單開關（預設開）；關閉時停止自動推送/自動載入，手動擷取仍可用
+let OTA_ENABLED = true;
+try {
+  chrome.storage.local.get(['otaEnabled']).then(s => { OTA_ENABLED = s.otaEnabled !== false; }).catch(() => {});
+  chrome.storage.onChanged.addListener((c, area) => { if (area === 'local' && c.otaEnabled) OTA_ENABLED = c.otaEnabled.newValue !== false; });
+} catch (e) {}
+
 // 注入頁面環境攔截器
 try {
   const s = document.createElement('script');
@@ -215,6 +222,7 @@ function scheduleParse() {
 function alive() { try { return !!chrome.runtime?.id } catch { return false } }
 function pushNew(force) {
   if (!alive()) return 0;
+  if (!force && !OTA_ENABLED) return 0;   // 自動推送：關閉抓單時停止（手動 force 仍可）
   try {
     const all = extractAll();
     chrome.storage.local.set({ [`parsed_${PLATFORM}`]: all.length, [`parsedAt_${PLATFORM}`]: Date.now() }).catch(() => {});
@@ -439,8 +447,8 @@ async function autoLoadOrders(tries = 12) {
   }
   return haveOrdersLoaded();
 }
-// 頁面載入後自動跑一次（SPA 需等按鈕渲染出來）
-setTimeout(() => { autoLoadOrders().catch(() => {}); }, 3000);
+// 頁面載入後自動跑一次（SPA 需等按鈕渲染出來）；關閉抓單時不自動載入
+setTimeout(() => { if (OTA_ENABLED) autoLoadOrders().catch(() => {}); }, 3000);
 
 // ───────── 與 popup 溝通：手動擷取 / 翻頁擷取 / 匯出樣本 / 保活 ─────────
 chrome.runtime.onMessage.addListener((msg, _s, send) => {
@@ -478,6 +486,7 @@ chrome.runtime.onMessage.addListener((msg, _s, send) => {
     const requests = reqBuffer.slice(-40).map(r => ({ url: r.url, method: r.method, body: r.body }));
     send?.({ ok: true, platform: PLATFORM, parsed: extractAll().length, sample: sample.slice(0, 80), requests });
   } else if (msg?.type === 'keep_alive') {
+    if (!OTA_ENABLED) { send?.({ ok: true, skipped: true }); return true; }  // 關閉抓單時不保活刷新
     loadRules();
     if (!looksLoggedOut()) location.reload();
     send?.({ ok: true });

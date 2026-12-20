@@ -178,8 +178,9 @@
     return res.json();
   }
 
-  // 雙向同步：直客/客服訂房 → 鎖房；直客訂房取消（系統已無） → 把我方關過的房開回
-  async function runSync(onProgress) {
+  // 雙向同步：直客/客服訂房 → 設滿；直客訂房取消（系統已無） → 把我方關過的房開回
+  // opts.silent：自動模式不跳確認框
+  async function runSync(onProgress, opts = {}) {
     const accommodation = detectAccommodation();
     if (!accommodation) throw new Error('找不到民宿代碼，請先開啟「訂房 → 房間管理」頁一次再按');
 
@@ -238,7 +239,7 @@
     const lines = [];
     if (toClose.length) lines.push(`設為「滿」 ${toClose.length} 晚：\n  ` + toClose.slice(0, 6).map(r => `${r.room_name} ${r.date}`).join('\n  ') + (toClose.length > 6 ? `\n  …共 ${toClose.length}` : ''));
     if (toOpen.length) lines.push(`開回 ${toOpen.length} 晚（訂房已取消）：\n  ` + toOpen.slice(0, 6).map(r => `${r.room_name} ${r.date}`).join('\n  ') + (toOpen.length > 6 ? `\n  …共 ${toOpen.length}` : ''));
-    if (lines.length) {
+    if (lines.length && !opts.silent) {
       const ok = window.confirm(`TRAIWAN 同步：\n${lines.join('\n')}\n\n確定執行？`);
       if (!ok) return { cancelled: true };
     }
@@ -265,71 +266,86 @@
     return { closed: toClose.length, opened: toOpen.length, skippedSold, skippedClosed, missing };
   }
 
+  // 抓取 OTA 訂單並寫入系統（各大平台 → 系統，TRAIWAN 為主）
+  async function runIngest(onProgress) {
+    const s = await chrome.storage.local.get(['traiwanDays']);
+    const days = Math.min(400, Math.max(1, parseInt(s.traiwanDays, 10) || 150));
+    onProgress('擷取 TRAIWAN 訂單…');
+    const records = await run(days, onProgress);
+    if (!records.length) return { empty: true };
+    onProgress(`整理完成 ${records.length} 筆，推送中…`);
+    const resp = await chrome.runtime.sendMessage({ type: 'traiwan_ingest', records });
+    if (!resp?.ok) throw new Error(resp?.error || '推送失敗');
+    return resp.data || {};
+  }
+
+  // 合併：先抓取 OTA 訂單入系統，再把系統直客/客服訂房同步到 TRAIWAN（設滿／開回）
+  async function runFull(onProgress, opts = {}) {
+    const ing = await runIngest(onProgress);
+    const syn = await runSync(onProgress, opts);
+    return { ing, syn };
+  }
+
+  function summarize({ ing, syn }) {
+    const lines = [];
+    if (ing?.empty) lines.push('抓取：無訂單');
+    else lines.push(`抓取：新增 ${ing?.created ?? 0}、補齊 ${ing?.updated ?? 0}、略過 ${ing?.skipped ?? 0}` + ((ing?.errors?.length) ? `、失敗 ${ing.errors.length}` : ''));
+    if (syn?.cancelled) lines.push('同步：已取消');
+    else if (syn?.empty) lines.push('同步：無直客/客服訂房');
+    else lines.push(`同步：設滿 ${syn?.closed ?? 0}、開回 ${syn?.opened ?? 0}（略過已售 ${syn?.skippedSold ?? 0}、已滿 ${syn?.skippedClosed ?? 0}）`);
+    return lines.join('\n');
+  }
+
   // ── 浮動按鈕 UI ───────────────────────────────────────────────────────────
+  let setStatusGlobal = () => {};
   function ui() {
     const box = document.createElement('div');
     box.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;font-family:"微軟正黑體",sans-serif;';
     const btn = document.createElement('button');
-    btn.textContent = '抓 TRAIWAN → AI-GATE';
+    btn.textContent = 'TRAIWAN 立即同步（抓取＋滿/開回）';
     btn.style.cssText = 'background:#49bbe0;color:#fff;border:none;border-radius:8px;padding:10px 14px;font-size:14px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.25);';
-    const btnClose = document.createElement('button');
-    btnClose.textContent = '同步 TRAIWAN（滿／開回）';
-    btnClose.style.cssText = 'display:block;margin-top:8px;background:#e4485d;color:#fff;border:none;border-radius:8px;padding:10px 14px;font-size:14px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.25);';
     const status = document.createElement('div');
-    status.style.cssText = 'margin-top:8px;max-width:260px;background:#fff;color:#333;border:1px solid #c9caca;border-radius:8px;padding:8px;font-size:12px;line-height:1.5;display:none;white-space:pre-wrap;';
+    status.style.cssText = 'margin-top:8px;max-width:280px;background:#fff;color:#333;border:1px solid #c9caca;border-radius:8px;padding:8px;font-size:12px;line-height:1.5;display:none;white-space:pre-wrap;';
     const setStatus = (m) => { status.style.display = 'block'; status.textContent = m; };
-    box.append(btn, btnClose, status);
+    setStatusGlobal = setStatus;
+    box.append(btn, status);
     document.body.appendChild(box);
-
-    btnClose.onclick = async () => {
-      if (!extAlive()) { setStatus(`⚠ ${EXT_DEAD_MSG}`); return; }
-      btnClose.disabled = true; btnClose.style.opacity = '0.6';
-      try {
-        setStatus('開始比對…');
-        const r = await runSync(setStatus);
-        if (r.cancelled) { setStatus('已取消'); return; }
-        if (r.empty) { setStatus('沒有需要同步的直客/客服訂房'); return; }
-        setStatus(
-          `✅ 完成：設滿 ${r.closed} 晚、開回 ${r.opened} 晚` +
-          `\n略過：已售 ${r.skippedSold}、已滿 ${r.skippedClosed}` +
-          (r.missing ? `、房態未涵蓋 ${r.missing}` : '')
-        );
-      } catch (e) {
-        const s = String(e?.message || e);
-        setStatus(!extAlive() || /context invalidated|Extension context/i.test(s) ? `⚠ ${EXT_DEAD_MSG}` : `❌ 同步失敗：${s}`);
-      } finally {
-        btnClose.disabled = false; btnClose.style.opacity = '1';
-      }
-    };
 
     btn.onclick = async () => {
       if (!extAlive()) { setStatus(`⚠ ${EXT_DEAD_MSG}`); return; }
       btn.disabled = true; btn.style.opacity = '0.6';
       try {
-        const s = await chrome.storage.local.get(['traiwanDays']);
-        const days = Math.min(400, Math.max(1, parseInt(s.traiwanDays, 10) || 150));
-        setStatus('開始擷取…');
-        const records = await run(days, setStatus);
-        if (!records.length) { setStatus('沒有讀到訂單（可能尚未登入或無資料）'); return; }
-        setStatus(`整理完成 ${records.length} 筆，推送中…`);
-        const resp = await chrome.runtime.sendMessage({ type: 'traiwan_ingest', records });
-        if (resp?.ok) {
-          const d = resp.data || {};
-          const errs = Array.isArray(d.errors) ? d.errors : [];
-          let msg = `✅ 完成：新增 ${d.created ?? 0}、補齊 ${d.updated ?? 0}、略過 ${d.skipped ?? 0}`;
-          if (errs.length) msg += `\n⚠ ${errs.length} 筆寫入失敗：\n${errs.slice(0, 3).join('\n')}`;
-          setStatus(msg);
-        } else {
-          setStatus(`❌ 推送失敗：${resp?.error || '未知錯誤'}`);
-        }
+        setStatus('開始同步…');
+        const r = await runFull(setStatus);
+        setStatus('✅ 完成\n' + summarize(r));
       } catch (e) {
         const s = String(e?.message || e);
-        setStatus(!extAlive() || /context invalidated|Extension context/i.test(s) ? `⚠ ${EXT_DEAD_MSG}` : `❌ 發生錯誤：${s}`);
+        setStatus(!extAlive() || /context invalidated|Extension context/i.test(s) ? `⚠ ${EXT_DEAD_MSG}` : `❌ 同步失敗：${s}`);
       } finally {
         btn.disabled = false; btn.style.opacity = '1';
       }
     };
   }
+
+  // 自動同步：由背景定時觸發（使用者在設定頁開啟後），不跳確認框
+  let autoRunning = false;
+  chrome.runtime.onMessage.addListener((msg, _s, send) => {
+    if (msg?.type === 'traiwan_auto_run') {
+      if (autoRunning) { send?.({ ok: true, busy: true }); return true; }
+      autoRunning = true;
+      (async () => {
+        try {
+          const r = await runFull((m) => setStatusGlobal(`（自動）${m}`), { silent: true });
+          setStatusGlobal(`✅ 自動同步 ${new Date().toLocaleTimeString()}\n` + summarize(r));
+          send?.({ ok: true });
+        } catch (e) {
+          setStatusGlobal(`⚠ 自動同步失敗：${String(e?.message || e)}`);
+          send?.({ ok: false, error: String(e?.message || e) });
+        } finally { autoRunning = false; }
+      })();
+      return true;
+    }
+  });
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ui);
   else ui();
