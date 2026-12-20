@@ -1,7 +1,8 @@
 // TRAIWAN 雙向同步（我方 → TRAIWAN）共用邏輯。
-// 「佔用房晚」= 我方非 OTA 直客/客服訂單（bookings platform=manual/direct 且 source 非 ical/email/traiwan/connector，
+// 「佔用房晚」= 我方系統內**所有**有效訂單（bookings 任何平台/來源，含 Trip/Agoda 等經未接 TRAIWAN 的通路進來者，
 // 以及 public_bookings）在 pending/confirmed、未退房狀態下佔用的房號+日期。
-// close-plan 用它算「該關的」，open-plan 用它算「已不再佔用、可開回」的我方關房紀錄。
+// 關鍵：只要系統有、而 TRAIWAN 該格尚未是「已售訂單」，就要在 TRAIWAN 佔位（設滿），避免超賣；
+// TRAIWAN 自己已有的訂單（該格已售）由連接器端的 sold 判斷略過，不重複。
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 const pad = (n: number) => String(n).padStart(2, '0')
@@ -44,10 +45,10 @@ export async function computeOccupiedNights(
     if (!nameByRoomNo.has(m[1])) nameByRoomNo.set(m[1], p.name)
   }
 
+  // 系統內所有有效訂單（任何平台/來源）：只要系統有、TRAIWAN 該格未售，就要佔位設滿，避免超賣
   const { data: directRows } = await admin.from('bookings')
     .select('property_id, check_in, check_out, source')
     .eq('user_id', userId)
-    .in('platform', ['manual', 'direct'])
     .in('status', ['pending', 'confirmed'])
     .gt('check_out', today)
   const { data: publicRows } = await admin.from('public_bookings')
@@ -69,8 +70,6 @@ export async function computeOccupiedNights(
   }
 
   for (const r of (directRows ?? []) as Array<{ property_id: string | null; check_in: string; check_out: string; source: string | null }>) {
-    const src = (r.source || '').toLowerCase()
-    if (src === 'ical' || src === 'email' || src === 'traiwan' || src === 'connector') continue
     add(r.property_id, r.check_in, r.check_out)
   }
   for (const r of (publicRows ?? []) as Array<{ property_id: string | null; check_in: string; check_out: string }>) {
