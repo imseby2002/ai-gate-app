@@ -11,6 +11,8 @@
   const BUTLER = 'https://pms.traiwan.com/place/accommodation/butler';
   const SOLD_LIST_URL = `${BUTLER}/reservation/calendar_reservation/butler_side/ajax/get_room_sold_list.php`;
   const SHOW_ORDER_URL = `${BUTLER}/order/show_order/index.php`;
+  const ROOMS_INFO_URL = 'https://pms.traiwan.com/library/jquery/mobile/mobile_room_mgt_table/ajax/get_rooms_info.php';
+  const ROOM_ACTION_URL = 'https://pms.traiwan.com/library/jquery/mobile/mobile_room_action_panel/ajax/room_action.php';
 
   const pad = n => String(n).padStart(2, '0');
   function todayTW() {
@@ -110,6 +112,110 @@
     return records;
   }
 
+  // ── 外推關房（我方直客/客服訂房 → TRAIWAN 鎖房，擋 OTA 超賣）─────────────────
+  function getCookie(name) {
+    for (const part of document.cookie.split(';')) {
+      const [k, ...v] = part.trim().split('=');
+      if (k === name) return decodeURIComponent(v.join('='));
+    }
+    return '';
+  }
+  // 取得目前民宿 place-id（房間管理頁的 cookie；否則由頁面連結推出 butler_admin 再讀 cookie）
+  function detectAccommodation() {
+    const sel = document.querySelector('#accommodation_selector_accommodation_selector');
+    if (sel && sel.value) return sel.value;
+    const link = document.querySelector('a[href*="user=user-"]');
+    const butler = (link?.href.match(/user=(user-[0-9a-f]+)/) || [])[1] || '';
+    if (butler) {
+      const c = getCookie('mobile_room_mgt_table_current_accommodation_' + butler);
+      if (c) return c;
+    }
+    return '';
+  }
+  async function getJson(url, form) {
+    const qs = new URLSearchParams(form).toString();
+    const res = await fetch(`${url}?${qs}`, {
+      method: 'GET', credentials: 'include',
+      headers: { 'X-Requested-With': 'XMLHttpRequest' },
+    });
+    return res.json();
+  }
+  // 讀 TRAIWAN 房態 → map: `${room_no}|${date}` → { room_id, open, sold }
+  async function fetchRoomsInfo(accommodation, from, days) {
+    const resp = await getJson(ROOMS_INFO_URL, { accommodation, beginning_date: from, days: String(days) });
+    const map = new Map();
+    if ((resp?.result || '').toUpperCase() !== 'SUCCESS') return { map, error: resp?.message || '讀取房態失敗' };
+    const roomTypes = resp?.data?.room_types || [];
+    for (const rt of roomTypes) {
+      const dates = rt?.dates || {};
+      for (const date of Object.keys(dates)) {
+        for (const room of (dates[date]?.rooms || [])) {
+          const no = String(room?.name || '').match(/\d{3}/)?.[0];
+          if (!no) continue;
+          const sold = !!(room?.room_reservation?.id);
+          const open = room?.status === 'OK_FOR_BOOKING';   // 開放給 OTA 訂 → 可鎖
+          map.set(`${no}|${date}`, { room_id: room.id, room_name: room.name, open, sold });
+        }
+      }
+    }
+    return { map };
+  }
+  async function closeRoomDates(roomDates) {
+    const body = 'action=CLOSE_ROOM&room_dates=' + encodeURIComponent(JSON.stringify(roomDates));
+    const res = await fetch(ROOM_ACTION_URL, {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Requested-With': 'XMLHttpRequest' },
+      body,
+    });
+    return res.json();
+  }
+
+  async function runClose(onProgress) {
+    const accommodation = detectAccommodation();
+    if (!accommodation) throw new Error('找不到民宿代碼，請先開啟「訂房 → 房間管理」頁一次再按');
+    onProgress('向 AI-GATE 取得直客/客服訂房清單…');
+    const planResp = await chrome.runtime.sendMessage({ type: 'traiwan_close_plan' });
+    if (!planResp?.ok) throw new Error(planResp?.error || '取得關房清單失敗');
+    const plan = planResp.data?.plan || [];
+    if (!plan.length) return { closed: 0, skippedSold: 0, skippedClosed: 0, skippedNotOpen: 0, missing: 0, empty: true };
+
+    const from = planResp.data.from;
+    const allDates = plan.flatMap(p => p.dates);
+    const to = allDates.sort()[allDates.length - 1];
+    const days = Math.max(1, Math.round((new Date(to + 'T00:00:00') - new Date(from + 'T00:00:00')) / 86400000) + 2);
+
+    onProgress('讀取 TRAIWAN 房態…');
+    const { map, error } = await fetchRoomsInfo(accommodation, from, days);
+    if (error) throw new Error(error);
+
+    const toClose = [];
+    let skippedSold = 0, skippedClosed = 0, skippedNotOpen = 0, missing = 0;
+    for (const p of plan) {
+      for (const date of p.dates) {
+        const cell = map.get(`${p.room_no}|${date}`);
+        if (!cell) { missing++; continue; }          // 房態未涵蓋（超出載入範圍/房號對不上）
+        if (cell.sold) { skippedSold++; continue; }   // 已有訂單 → 不動
+        if (!cell.open) { skippedClosed++; continue; }// 已鎖/滿/僅後台/未開放 → 已擋住，免動
+        toClose.push({ room: cell.room_id, room_name: cell.room_name, date });
+      }
+    }
+
+    if (!toClose.length) return { closed: 0, skippedSold, skippedClosed, skippedNotOpen, missing };
+
+    const preview = toClose.slice(0, 8).map(r => `${r.room_name} ${r.date}`).join('\n');
+    const ok = window.confirm(
+      `將在 TRAIWAN 鎖房 ${toClose.length} 晚（擋 OTA 超賣）：\n${preview}${toClose.length > 8 ? `\n…共 ${toClose.length} 晚` : ''}\n\n確定執行？`
+    );
+    if (!ok) return { cancelled: true };
+
+    onProgress(`鎖房中（${toClose.length} 晚）…`);
+    const resp = await closeRoomDates(toClose);
+    if ((resp?.result || '').toUpperCase() !== 'SUCCESS') {
+      throw new Error(resp?.error_message || '鎖房失敗');
+    }
+    return { closed: toClose.length, skippedSold, skippedClosed, skippedNotOpen, missing };
+  }
+
   // ── 浮動按鈕 UI ───────────────────────────────────────────────────────────
   function ui() {
     const box = document.createElement('div');
@@ -117,11 +223,33 @@
     const btn = document.createElement('button');
     btn.textContent = '抓 TRAIWAN → AI-GATE';
     btn.style.cssText = 'background:#49bbe0;color:#fff;border:none;border-radius:8px;padding:10px 14px;font-size:14px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.25);';
+    const btnClose = document.createElement('button');
+    btnClose.textContent = '直客訂房 → TRAIWAN 鎖房';
+    btnClose.style.cssText = 'display:block;margin-top:8px;background:#e4485d;color:#fff;border:none;border-radius:8px;padding:10px 14px;font-size:14px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.25);';
     const status = document.createElement('div');
     status.style.cssText = 'margin-top:8px;max-width:260px;background:#fff;color:#333;border:1px solid #c9caca;border-radius:8px;padding:8px;font-size:12px;line-height:1.5;display:none;white-space:pre-wrap;';
     const setStatus = (m) => { status.style.display = 'block'; status.textContent = m; };
-    box.append(btn, status);
+    box.append(btn, btnClose, status);
     document.body.appendChild(box);
+
+    btnClose.onclick = async () => {
+      btnClose.disabled = true; btnClose.style.opacity = '0.6';
+      try {
+        setStatus('開始比對…');
+        const r = await runClose(setStatus);
+        if (r.cancelled) { setStatus('已取消'); return; }
+        if (r.empty) { setStatus('沒有需要鎖房的直客/客服訂單'); return; }
+        setStatus(
+          `✅ 完成：鎖房 ${r.closed} 晚` +
+          `\n略過：已售 ${r.skippedSold}、已鎖/滿 ${r.skippedClosed}` +
+          (r.missing ? `、房態未涵蓋 ${r.missing}` : '')
+        );
+      } catch (e) {
+        setStatus(`❌ 鎖房失敗：${String(e.message || e)}`);
+      } finally {
+        btnClose.disabled = false; btnClose.style.opacity = '1';
+      }
+    };
 
     btn.onclick = async () => {
       btn.disabled = true; btn.style.opacity = '0.6';

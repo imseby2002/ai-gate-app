@@ -79,6 +79,20 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         await chrome.storage.local.set({ lastError: String(e), lastErrorAt: Date.now() });
         sendResponse({ ok: false, error: String(e) });
       }
+    } else if (msg?.type === 'traiwan_close_plan') {
+      // 外推關房：向 AI-GATE 取「我方直客/客服訂單」佔用房號+日期（唯讀，實際關房在 TRAIWAN 同源由 content script 執行）
+      const { apiBase, token } = await cfg();
+      if (!apiBase || !token) { sendResponse({ ok: false, error: '尚未設定 API 位址或配對 token' }); return; }
+      try {
+        const res = await fetch(`${apiBase.replace(/\/$/, '')}/api/connector/traiwan/close-plan`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) { sendResponse({ ok: false, error: data.error || `HTTP ${res.status}` }); }
+        else { sendResponse({ ok: true, data }); }
+      } catch (e) {
+        sendResponse({ ok: false, error: String(e) });
+      }
     } else if (msg?.type === 'logged_out') {
       const p = msg.platform || '平台';
       notify('後台已登出', `連接器偵測到 ${p} 後台已登出，請手動重新登入以繼續同步。`);
