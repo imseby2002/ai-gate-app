@@ -283,11 +283,15 @@
     const { map, error } = await fetchRoomsInfo(accommodation, from, days);
     if (error) throw new Error(error);
 
-    const toFull = [], toOpen = [], lockClosed = [], lockOpened = [];
+    const toFull = [], toOpen = [], lockClosed = [], lockOpened = [], soldGap = [];
     let skippedSold = 0;
     for (const [key, cell] of map) {
-      if (cell.sold) { skippedSold++; continue; }            // OTA/真訂單 → 絕不動
       const [room_no] = key.split('|'); const date = key.slice(room_no.length + 1);
+      if (cell.sold) {                                        // TRAIWAN 已有訂單 → 絕不動
+        skippedSold++;
+        if (!occupied.has(key)) soldGap.push(`${cell.room_name} ${date}`); // TRAIWAN 佔著但系統沒有
+        continue;
+      }
       if (occupied.has(key)) {
         lockClosed.push({ room_no, date });
         if (!cell.full) toFull.push({ room: cell.room_id, room_name: cell.room_name, date });  // 非滿 → 設滿
@@ -296,8 +300,9 @@
         if (!cell.open) toOpen.push({ room: cell.room_id, room_name: cell.room_name, date });  // 非開放 → 開回
       }
     }
+    if (soldGap.length) console.log('[AI-GATE] TRAIWAN有訂單但系統沒有：', soldGap);
 
-    if (!toFull.length && !toOpen.length) return { full: 0, opened: 0, skippedSold, noop: true };
+    if (!toFull.length && !toOpen.length) return { full: 0, opened: 0, skippedSold, soldGap, noop: true };
 
     const ok = window.confirm(
       `【一次性校正・以系統為準】未來 ${days} 天：\n` +
@@ -330,7 +335,7 @@
     }
 
     try { await chrome.runtime.sendMessage({ type: 'traiwan_record_locks', closed: lockClosed, opened: lockOpened }); } catch { /* 記錄失敗不影響平台 */ }
-    return { full: toFull.length, opened: toOpen.length, skippedSold };
+    return { full: toFull.length, opened: toOpen.length, skippedSold, soldGap };
   }
 
   // ── 浮動按鈕 UI ───────────────────────────────────────────────────────────
@@ -359,8 +364,10 @@
         setStatus('全面校正比對中…');
         const r = await runReconcile(setStatus, 400);
         if (r.cancelled) { setStatus('已取消'); return; }
-        if (r.noop) { setStatus(`無需變更（已售不動 ${r.skippedSold}）`); return; }
-        setStatus(`✅ 校正完成：設滿 ${r.full} 晚、開回 ${r.opened} 晚、已售不動 ${r.skippedSold}`);
+        const gap = r.soldGap || [];
+        const gapLine = `\nTRAIWAN有單系統沒有：${gap.length}${gap.length ? '（按「抓 TRAIWAN」匯入）\n  ' + gap.slice(0, 8).join('\n  ') + (gap.length > 8 ? `\n  …共 ${gap.length}` : '') : ''}`;
+        if (r.noop) { setStatus(`無需變更（已售不動 ${r.skippedSold}）${gapLine}`); return; }
+        setStatus(`✅ 校正完成：設滿 ${r.full} 晚、開回 ${r.opened} 晚、已售不動 ${r.skippedSold}${gapLine}`);
       } catch (e) {
         const s = String(e?.message || e);
         setStatus(!extAlive() || /context invalidated|Extension context/i.test(s) ? `⚠ ${EXT_DEAD_MSG}` : `❌ 校正失敗：${s}`);
