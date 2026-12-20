@@ -41,6 +41,9 @@ jobs:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           TRAIWAN_USER_ID: ${{ secrets.TRAIWAN_USER_ID }}
+          # 出站同步（系統 → TRAIWAN 設滿／開回）：預設不啟用；穩定後設 repo variable TRAIWAN_OUTBOUND_SYNC=true 才會跑
+          TRAIWAN_OUTBOUND_SYNC: ${{ vars.TRAIWAN_OUTBOUND_SYNC }}
+          TRAIWAN_MINSU: ${{ vars.TRAIWAN_MINSU }}
           DISPLAY: ':99'
         run: |
           Xvfb :99 -screen 0 1280x800x24 &
