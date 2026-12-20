@@ -79,13 +79,30 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         await chrome.storage.local.set({ lastError: String(e), lastErrorAt: Date.now() });
         sendResponse({ ok: false, error: String(e) });
       }
-    } else if (msg?.type === 'traiwan_close_plan') {
-      // 外推關房：向 AI-GATE 取「我方直客/客服訂單」佔用房號+日期（唯讀，實際關房在 TRAIWAN 同源由 content script 執行）
+    } else if (msg?.type === 'traiwan_close_plan' || msg?.type === 'traiwan_open_plan') {
+      // 外推同步：向 AI-GATE 取「該鎖的」或「該開回的」房號+日期（唯讀，實際操作在 TRAIWAN 同源由 content script 執行）
+      const path = msg.type === 'traiwan_close_plan' ? 'close-plan' : 'open-plan';
       const { apiBase, token } = await cfg();
       if (!apiBase || !token) { sendResponse({ ok: false, error: '尚未設定 API 位址或配對 token' }); return; }
       try {
-        const res = await fetch(`${apiBase.replace(/\/$/, '')}/api/connector/traiwan/close-plan`, {
+        const res = await fetch(`${apiBase.replace(/\/$/, '')}/api/connector/traiwan/${path}`, {
           headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) { sendResponse({ ok: false, error: data.error || `HTTP ${res.status}` }); }
+        else { sendResponse({ ok: true, data }); }
+      } catch (e) {
+        sendResponse({ ok: false, error: String(e) });
+      }
+    } else if (msg?.type === 'traiwan_record_locks') {
+      // 記錄連接器實際在 TRAIWAN 做過的鎖房/開房，供日後撤銷關房判斷
+      const { apiBase, token } = await cfg();
+      if (!apiBase || !token) { sendResponse({ ok: false, error: '尚未設定 API 位址或配對 token' }); return; }
+      try {
+        const res = await fetch(`${apiBase.replace(/\/$/, '')}/api/connector/traiwan/record-locks`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ closed: msg.closed || [], opened: msg.opened || [] }),
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) { sendResponse({ ok: false, error: data.error || `HTTP ${res.status}` }); }
