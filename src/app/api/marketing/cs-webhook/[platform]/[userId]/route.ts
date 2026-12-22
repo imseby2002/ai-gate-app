@@ -2478,7 +2478,16 @@ async function enforceNoFabricatedReveal(
   const balanceMatches = [...reply.matchAll(BALANCE_REVEAL_RE)]
   if (!idMatches.length && !balanceMatches.length) return reply
   const priorAssistantText = history.filter(m => m.role === 'assistant').map(m => m.content).join('\n')
-  const backedByQuery = (v: string) => externalDataSection.includes(v) || priorAssistantText.includes(v)
+  // 真實案例：訂單號碼、價格等欄位本來就會出現一長串數字，裡面可能剛好包含客人要的
+  // 密碼/房號長度的子字串（例如訂單號「M261221-1977」尾段剛好是 1977）——舊版用
+  // String.includes 做子字串比對，AI 把這種「剛好出現在資料裡但其實是別的欄位」的數字
+  // 當密碼講出去也會被誤判為「有憑有據」而放行。一律改成要求前後都不是英數字的完整
+  // token 比對，不能只是被包在更長數字裡的一段。
+  const hasToken = (text: string, v: string) => {
+    const esc = v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    return new RegExp(`(?<![A-Za-z0-9])${esc}(?![A-Za-z0-9])`).test(text)
+  }
+  const backedByQuery = (v: string) => hasToken(externalDataSection, v) || hasToken(priorAssistantText, v)
   // 真實案例：查無資料的情況下，AI 還是自己編了一個「房號：201」——201 剛好也出現在
   // 知識庫的房型介紹清單裡（房型列表本來就會列出全部房號），舊版邏輯把「知識庫裡有出現
   // 這個字串」當成有憑有據，結果知識庫的房型清單反而變成 AI 捏造房號時的擋箭牌。
@@ -2491,10 +2500,15 @@ async function enforceNoFabricatedReveal(
   // 或先前回覆中同樣標示為「房門密碼」的同一組數字。
   const hasUnbackedId = idMatches.some(([, label, value]) => {
     if (/^(房門|房間)/.test(label)) {
-      const sameLabel = new RegExp(`(房門|房間)密碼[：:是為]?\\s*${value.replace(/[^A-Za-z0-9]/g, '')}`)
+      const esc = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const sameLabel = new RegExp(`(房門|房間)密碼[：:是為]?\\s*${esc}(?![A-Za-z0-9])`)
       if (sameLabel.test(externalDataSection) || sameLabel.test(priorAssistantText)) return false
-      // 密碼表（Google Sheets 等）欄位名稱不一定叫「房門密碼」：資料裡完全沒有這個標籤時才退回只比對數字
-      return /房門密碼/.test(externalDataSection) || !externalDataSection.includes(value)
+      // 這輪根本沒有任何查詢結果（externalDataSection 裡可能只有贈品代碼、行李寄放提示等
+      // 跟密碼無關的系統提示），不能拿裡面剛好出現的數字當密碼的根據。
+      if (!hasLookupResult) return true
+      // 密碼表（Google Sheets 等）欄位名稱不一定叫「房門密碼」：資料裡完全沒有這個標籤時才退回只比對數字，
+      // 但仍要求是完整 token，不能只是被包在訂單號碼等更長數字裡的一小段。
+      return /房門密碼/.test(externalDataSection) || !hasToken(externalDataSection, value)
     }
     if (backedByQuery(value)) return false
     if (label === '房號') return true
