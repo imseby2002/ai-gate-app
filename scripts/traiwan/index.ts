@@ -32,6 +32,7 @@ const LOGIN_URL = `${BASE}/account/login.php`
 const CALENDAR_URL = `${BASE}/reservation/calendar_reservation/butler_side/index.php`
 const SOLD_LIST_URL = `${BASE}/reservation/calendar_reservation/butler_side/ajax/get_room_sold_list.php`
 const SHOW_ORDER_URL = `${BASE}/order/show_order/index.php`
+const ROOM_MGT_URL = `${BASE}/reservation/room_management/index.php`
 const ROOMS_INFO_URL = 'https://pms.traiwan.com/library/jquery/mobile/mobile_room_mgt_table/ajax/get_rooms_info.php'
 const ROOM_ACTION_URL = 'https://pms.traiwan.com/library/jquery/mobile/mobile_room_action_panel/ajax/room_action.php'
 const SCREENSHOT_DIR = path.join(process.cwd(), 'tmp', 'traiwan-screenshots')
@@ -180,6 +181,21 @@ async function postInPage(page: Page, url: string, form: Record<string, string>)
     })
     return await res.text()
   }, { url, form })
+}
+
+// 偵測目前民宿 place-id（與連接器 detectAccommodation 同邏輯：房間管理頁下拉值，或 cookie）
+async function detectAccommodation(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const sel = document.querySelector('#accommodation_selector_accommodation_selector') as HTMLInputElement | null
+    if (sel && sel.value) return sel.value
+    const link = document.querySelector('a[href*="user=user-"]') as HTMLAnchorElement | null
+    const butler = (link?.href.match(/user=(user-[0-9a-f]+)/) || [])[1] || ''
+    if (butler) {
+      const m = document.cookie.match(new RegExp('mobile_room_mgt_table_current_accommodation_' + butler + '=([^;]+)'))
+      if (m) return decodeURIComponent(m[1])
+    }
+    return ''
+  }).catch(() => '')
 }
 
 async function getInPage(page: Page, url: string): Promise<string> {
@@ -331,7 +347,16 @@ async function outboundSync(page: Page, minsuId: string) {
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
   const userId = process.env.TRAIWAN_USER_ID
   if (!supabaseUrl || !serviceKey || !userId) { console.log('⚠ 出站同步缺 Supabase 設定，略過'); return }
-  if (!minsuId) { console.log('⚠ 找不到民宿代碼（可設 TRAIWAN_MINSU），略過出站'); return }
+
+  // 民宿代碼：env > 訂單詳情抓到的 minsuId > 進房間管理頁偵測（下拉值／cookie）
+  let accommodation = process.env.TRAIWAN_MINSU || minsuId || ''
+  if (!accommodation) {
+    await page.goto(ROOM_MGT_URL, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => {})
+    await page.waitForTimeout(1500)
+    accommodation = await detectAccommodation(page)
+  }
+  if (!accommodation) { console.log('⚠ 找不到民宿代碼（可設 TRAIWAN_MINSU），略過出站'); return }
+  console.log(`🏠 民宿代碼：${accommodation}`)
   const admin = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } })
 
   // 系統佔用（所有有效訂單 + 官網訂房）與我方關房（owner_block），以房號+日期為鍵
@@ -340,7 +365,7 @@ async function outboundSync(page: Page, minsuId: string) {
 
   // 讀 TRAIWAN 房態（未來 DAYS_AHEAD+ 天）
   const days = Math.max(DAYS_AHEAD + 5, 60)
-  const raw = await getInPage(page, `${ROOMS_INFO_URL}?accommodation=${encodeURIComponent(minsuId)}&beginning_date=${TODAY}&days=${days}`)
+  const raw = await getInPage(page, `${ROOMS_INFO_URL}?accommodation=${encodeURIComponent(accommodation)}&beginning_date=${TODAY}&days=${days}`)
   let resp: any
   try { resp = JSON.parse(raw) } catch { console.log('⚠ 房態回應非 JSON，略過出站'); return }
   if ((resp?.result || '').toUpperCase() !== 'SUCCESS') { console.log(`⚠ 房態讀取失敗：${resp?.message || ''}，略過出站`); return }
