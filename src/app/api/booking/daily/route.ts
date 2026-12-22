@@ -17,74 +17,6 @@ function generateDailyOrderNumber(dateStr: string): string {
   return `M${datePart}-${randPart}`
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function resolvePasswordsForDate(
-  supabase: any,
-  userId: string,
-  targetDate: string,
-  propNames: string[]
-): Promise<{ gatePassword: string | null; roomPasswords: Record<string, string | null> }> {
-  // 1. 大門密碼：優先找 <= targetDate 最近一筆非空密碼（全棟共用）
-  const { data: latestGate } = await supabase
-    .from('bnb_daily_records')
-    .select('gate_password')
-    .eq('user_id', userId)
-    .lte('date', targetDate)
-    .not('gate_password', 'is', null)
-    .neq('gate_password', '')
-    .order('date', { ascending: false })
-    .limit(1)
-    .maybeSingle()
-
-  let gatePassword = latestGate?.gate_password ? latestGate.gate_password.trim() : null
-  if (!gatePassword) {
-    const { data: anyGate } = await supabase
-      .from('bnb_daily_records')
-      .select('gate_password')
-      .eq('user_id', userId)
-      .not('gate_password', 'is', null)
-      .neq('gate_password', '')
-      .order('date', { ascending: false })
-      .limit(1)
-      .maybeSingle()
-    gatePassword = anyGate?.gate_password ? anyGate.gate_password.trim() : null
-  }
-
-  // 2. 各房間獨立密碼：優先找 <= targetDate 該房間最近一筆非空密碼
-  const roomPasswords: Record<string, string | null> = {}
-  for (const name of propNames) {
-    const { data: latestRoom } = await supabase
-      .from('bnb_daily_records')
-      .select('room_password')
-      .eq('user_id', userId)
-      .eq('room_name', name)
-      .lte('date', targetDate)
-      .not('room_password', 'is', null)
-      .neq('room_password', '')
-      .order('date', { ascending: false })
-      .limit(1)
-      .maybeSingle()
-
-    let roomPwd = latestRoom?.room_password ? latestRoom.room_password.trim() : null
-    if (!roomPwd) {
-      const { data: anyRoom } = await supabase
-        .from('bnb_daily_records')
-        .select('room_password')
-        .eq('user_id', userId)
-        .eq('room_name', name)
-        .not('room_password', 'is', null)
-        .neq('room_password', '')
-        .order('date', { ascending: false })
-        .limit(1)
-        .maybeSingle()
-      roomPwd = anyRoom?.room_password ? anyRoom.room_password.trim() : null
-    }
-    roomPasswords[name] = roomPwd
-  }
-
-  return { gatePassword, roomPasswords }
-}
-
 // GET /api/booking/daily?date=2026-05-30
 export async function GET(req: NextRequest) {
   const supabase = await createClient()
@@ -131,9 +63,7 @@ export async function GET(req: NextRequest) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const bookingList: any[] = todayBookings ?? []
 
-  // 取得該日期應對應的密碼（若該日未填或中斷，自動回溯繼承最近設定，絕不遺失）
   const validNames = new Set(propList.map(p => p.name as string))
-  const resolvedPw = await resolvePasswordsForDate(supabase, ctx.ownerId, date, Array.from(validNames))
 
   // 清理不再 properties 的無效空白記錄（已刪除房型且完全無實質資料者；有資料或密碼的保留）
   const stale = existingList.filter(r => !validNames.has(r.room_name))
@@ -147,24 +77,8 @@ export async function GET(req: NextRequest) {
 
   const existingNames = new Set(cleanList.map(r => r.room_name as string))
 
-  // 自動修復既有記錄中遺失的密碼（若為空則套用回溯密碼，並背景持久化）
-  for (const rec of cleanList) {
-    let pwChanged = false
-    const pwPatch: Record<string, string> = {}
-    if (!rec.gate_password && resolvedPw.gatePassword) {
-      rec.gate_password = resolvedPw.gatePassword
-      pwPatch.gate_password = resolvedPw.gatePassword
-      pwChanged = true
-    }
-    if (!rec.room_password && resolvedPw.roomPasswords[rec.room_name]) {
-      rec.room_password = resolvedPw.roomPasswords[rec.room_name]
-      pwPatch.room_password = resolvedPw.roomPasswords[rec.room_name]
-      pwChanged = true
-    }
-    if (pwChanged) {
-      await writer.from('bnb_daily_records').update({ ...pwPatch, updated_at: new Date().toISOString() }).eq('id', rec.id)
-    }
-  }
+  // 密碼欄位一律只信任當天這筆記錄自己的值，絕不自動套用其他日期（例如前一組已退房
+  // 客人）的舊密碼——當天沒填就是沒填，必須由民宿主親自為這一天設定。
 
   // 今日訂單依 property_id 分組（排除已取消，取消的訂單不該再被拿來自動帶入每日入住）
   const bookingByPropId: Record<string, { id: string; guest_name: string; platform_booking_id: string; total_price: number | null; platform: string | null; deposit_amount: number | null; is_paid: boolean }> = {}
@@ -257,8 +171,8 @@ export async function GET(req: NextRequest) {
         user_id: ctx.ownerId,
         date,
         room_name: p.name,
-        room_password: resolvedPw.roomPasswords[p.name] ?? null,
-        gate_password: resolvedPw.gatePassword ?? null,
+        room_password: null,
+        gate_password: null,
         order_number: booking?.platform_booking_id ?? null,
         guest_name: booking?.guest_name ?? null,
         price_total: booking?.total_price ?? null,
@@ -375,9 +289,9 @@ export async function PATCH(req: NextRequest) {
 
   const body = await req.json()
 
-  // 密碼向後套用：更新該用戶 date >= from_date 的記錄（含當天）。
+  // 密碼向後套用：更新該用戶 date >= from_date 的既有記錄（含當天）。
   // 大門密碼(gate_password)套用到所有房間；房門密碼(room_password)只套用同一房間。
-  // 之後新建日期由 GET 的「昨日密碼繼承」自動延續。
+  // 僅更新「已存在」的記錄；尚未建立的未來日期不會自動繼承密碼，須待民宿主當天逐一設定。
   if (body.forward && body.from_date && (body.field === 'gate_password' || body.field === 'room_password')) {
     let q = supabase
       .from('bnb_daily_records')
