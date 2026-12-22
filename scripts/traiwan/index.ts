@@ -207,7 +207,7 @@ async function getInPage(page: Page, url: string): Promise<string> {
 
 // ─── 擷取 ────────────────────────────────────────────────────────────────────
 
-async function scrape(): Promise<{ records: TraiwanBooking[]; okDays: number }> {
+async function scrape(): Promise<{ records: TraiwanBooking[]; okDays: number; outDiag: OutDiag }> {
   const browser = await chromium.launch({
     headless: false,
     args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-blink-features=AutomationControlled', '--disable-dev-shm-usage'],
@@ -301,25 +301,26 @@ async function scrape(): Promise<{ records: TraiwanBooking[]; okDays: number }> 
     }
 
     // 出站同步（系統直客/客服訂房 → TRAIWAN 設滿／取消開回）。預設不啟用，設 TRAIWAN_OUTBOUND_SYNC=true 才跑。
-    try { await outboundSync(page, minsuId || process.env.TRAIWAN_MINSU || '') }
-    catch (e) { console.log(`⚠ 出站同步失敗：${e instanceof Error ? e.message : String(e)}`) }
+    let outDiag: OutDiag = {}
+    try { outDiag = await outboundSync(page, minsuId || process.env.TRAIWAN_MINSU || '') }
+    catch (e) { outDiag = { skip: 'exception', error: e instanceof Error ? e.message : String(e) }; console.log(`⚠ 出站同步失敗：${outDiag.error}`) }
 
-    return { records: out, okDays }
+    return { records: out, okDays, outDiag }
   } finally {
     await browser.close()
   }
 }
 
 // ─── 入站取消：TRAIWAN 已取消的 OTA 單 → 系統同步取消（房間開回）（#2）─────────────
-async function cancelDisappeared(aliveOrders: Set<string>, okDays: number) {
-  if (process.env.TRAIWAN_OUTBOUND_SYNC !== 'true') return  // 與雙向同步同一開關
+async function cancelDisappeared(aliveOrders: Set<string>, okDays: number): Promise<number> {
+  if (process.env.TRAIWAN_OUTBOUND_SYNC !== 'true') return 0  // 與雙向同步同一開關
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
   const userId = process.env.TRAIWAN_USER_ID
-  if (!supabaseUrl || !serviceKey || !userId) return
+  if (!supabaseUrl || !serviceKey || !userId) return 0
   // 掃描若大半失敗，不可據此判定取消，避免誤殺
   if (okDays < Math.max(1, Math.floor(DAYS_AHEAD / 2))) {
-    console.log(`↩ 掃描成功天數不足（${okDays}/${DAYS_AHEAD}），略過入站取消`); return
+    console.log(`↩ 掃描成功天數不足（${okDays}/${DAYS_AHEAD}），略過入站取消`); return 0
   }
   const admin = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } })
   const windowEnd = addDaysTW(TODAY, DAYS_AHEAD)   // 掃描涵蓋 [TODAY, windowEnd)
@@ -338,24 +339,58 @@ async function cancelDisappeared(aliveOrders: Set<string>, okDays: number) {
     else { cancelled++; console.log(`🗑 TRAIWAN 已取消 → 系統取消：${r.guest_name ?? ''} ${r.check_in}~${r.check_out}`) }
   }
   console.log(`📥 入站取消：${cancelled} 筆`)
+  return cancelled
 }
 
-// ─── 出站同步：系統 → TRAIWAN（設滿／開回）─────────────────────────────────────
-async function outboundSync(page: Page, minsuId: string) {
-  if (process.env.TRAIWAN_OUTBOUND_SYNC !== 'true') { console.log('↩ 出站同步未啟用（TRAIWAN_OUTBOUND_SYNC≠true），略過'); return }
+// ─── 寫入同步診斷到 Supabase（繞過讀不到 Actions log）────────────────────────────
+async function writeSyncLog(okDays: number, cancelled: number, outDiag: OutDiag) {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
   const userId = process.env.TRAIWAN_USER_ID
-  if (!supabaseUrl || !serviceKey || !userId) { console.log('⚠ 出站同步缺 Supabase 設定，略過'); return }
+  if (!supabaseUrl || !serviceKey || !userId) return
+  const admin = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } })
+  const { error } = await admin.from('traiwan_sync_log').insert({
+    user_id: userId, ok_days: okDays,
+    accommodation: (outDiag.accommodation as string) ?? null,
+    detail: { ...outDiag, cancelled },
+  })
+  if (error) console.log(`⚠ sync log 寫入失敗：${error.message}`)
+}
 
-  // 民宿代碼：env > 訂單詳情抓到的 minsuId > 進房間管理頁偵測（下拉值／cookie）
+// ─── 出站同步：系統 → TRAIWAN（設滿／開回）─────────────────────────────────────
+type OutDiag = Record<string, unknown>
+async function outboundSync(page: Page, minsuId: string): Promise<OutDiag> {
+  const diag: OutDiag = {}
+  if (process.env.TRAIWAN_OUTBOUND_SYNC !== 'true') { console.log('↩ 出站未啟用'); return { skip: 'disabled' } }
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
+  const userId = process.env.TRAIWAN_USER_ID
+  if (!supabaseUrl || !serviceKey || !userId) { console.log('⚠ 出站缺 Supabase'); return { skip: 'no_supabase' } }
+
+  // 民宿代碼偵測：env > 訂單詳情 minsuId > 進房間管理頁（帶 butler ?user=，攔截頁面自身的 get_rooms_info 請求，再退回 DOM/cookie）
   let accommodation = process.env.TRAIWAN_MINSU || minsuId || ''
+  diag.acc_from = accommodation ? (process.env.TRAIWAN_MINSU ? 'env' : 'order') : ''
   if (!accommodation) {
-    await page.goto(ROOM_MGT_URL, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => {})
-    await page.waitForTimeout(1500)
-    accommodation = await detectAccommodation(page)
+    const butler = await page.evaluate(() =>
+      (document.querySelector('a[href*="user=user-"]') as HTMLAnchorElement | null)?.href.match(/user=(user-[0-9a-f]+)/)?.[1]
+      || (location.href.match(/user=(user-[0-9a-f]+)/) || [])[1] || '').catch(() => '')
+    diag.butler = butler || null
+    let captured = ''
+    const onReq = (req: { url(): string }) => {
+      const m = req.url().match(/get_rooms_info\.php\?[^#]*?[?&]accommodation=([^&]+)/)
+      if (m && !captured) captured = decodeURIComponent(m[1])
+    }
+    page.on('request', onReq as any)
+    const mgtUrl = butler ? `${ROOM_MGT_URL}?user=${butler}` : ROOM_MGT_URL
+    await page.goto(mgtUrl, { waitUntil: 'networkidle', timeout: 30_000 }).catch(() => {})
+    await page.waitForTimeout(2500)
+    page.off('request', onReq as any)
+    accommodation = captured || await detectAccommodation(page)
+    diag.acc_from = captured ? 'intercept' : (accommodation ? 'dom' : '')
+    diag.mgt_url = mgtUrl
   }
-  if (!accommodation) { console.log('⚠ 找不到民宿代碼（可設 TRAIWAN_MINSU），略過出站'); return }
+  diag.accommodation = accommodation || null
+  if (!accommodation) { console.log('⚠ 找不到民宿代碼'); return { ...diag, skip: 'no_accommodation' } }
   console.log(`🏠 民宿代碼：${accommodation}`)
   const admin = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } })
 
@@ -367,8 +402,8 @@ async function outboundSync(page: Page, minsuId: string) {
   const days = Math.max(DAYS_AHEAD + 5, 60)
   const raw = await getInPage(page, `${ROOMS_INFO_URL}?accommodation=${encodeURIComponent(accommodation)}&beginning_date=${TODAY}&days=${days}`)
   let resp: any
-  try { resp = JSON.parse(raw) } catch { console.log('⚠ 房態回應非 JSON，略過出站'); return }
-  if ((resp?.result || '').toUpperCase() !== 'SUCCESS') { console.log(`⚠ 房態讀取失敗：${resp?.message || ''}，略過出站`); return }
+  try { resp = JSON.parse(raw) } catch { console.log('⚠ 房態非 JSON'); return { ...diag, skip: 'rooms_not_json', raw_head: raw.slice(0, 200) } }
+  if ((resp?.result || '').toUpperCase() !== 'SUCCESS') { console.log(`⚠ 房態讀取失敗：${resp?.message || ''}`); return { ...diag, skip: 'rooms_not_success', message: resp?.message ?? null } }
 
   const vals = (x: any) => Array.isArray(x) ? x : (x && typeof x === 'object' ? Object.values(x) : [])
   type Cell = { room_id: string; room_name: string; open: boolean; sold: boolean; full: boolean; backend: boolean }
@@ -447,6 +482,16 @@ async function outboundSync(page: Page, minsuId: string) {
     await admin.from('traiwan_locks').delete().eq('user_id', userId).eq('room_no', o.room_no).eq('date', o.date)
   }
   console.log(`📤 出站同步：設滿 ${toFull.length}、僅後台 ${toBackend.length}、開回 ${toOpen.length}`)
+  // 佔用但在房態 map 找不到對應格的鍵（診斷房號/日期對不上）
+  const missed = [...keys].filter(k => !map.has(k)).slice(0, 8)
+  return {
+    ...diag,
+    occupied: keys.size, blocks: blockKeys.size, cells: map.size,
+    toFull: toFull.length, toBackend: toBackend.length, toOpen: toOpen.length,
+    sample_full: toFull.slice(0, 5).map(x => `${x.room_name}|${x.date}`),
+    missed_keys: missed,
+    sample_cell_keys: [...map.keys()].slice(0, 5),
+  }
 }
 
 // ─── 寫入 bookings ───────────────────────────────────────────────────────────
@@ -495,10 +540,11 @@ async function main() {
   const missing = ['TRAIWAN_USERNAME', 'TRAIWAN_PASSWORD', 'GMAIL_IMAP_USER', 'GMAIL_APP_PASSWORD'].filter(k => !process.env[k])
   if (missing.length) { console.error(`❌ 缺少環境變數：${missing.join(', ')}`); process.exit(1) }
 
-  const { records, okDays } = await scrape()
+  const { records, okDays, outDiag } = await scrape()
   await writeBookings(records)
   await writeDailyRecords(records)
-  await cancelDisappeared(new Set(records.map(r => r.traiwan_order)), okDays)
+  const cancelled = await cancelDisappeared(new Set(records.map(r => r.traiwan_order)), okDays)
+  await writeSyncLog(okDays, cancelled, outDiag)
   console.log('\n✅ 完成\n')
 }
 
