@@ -52,6 +52,24 @@ export async function PUT(req: NextRequest) {
   return NextResponse.json({ setting: data })
 }
 
+// 批量開關：一次啟用/停用此帳號所有 iCal 匯入（TRAIWAN 接手 OTA 時可整批關閉）
+export async function PATCH(req: NextRequest) {
+  const supabase = await createClient()
+  const ctx = await getBnbContext(supabase)
+  if (!ctx) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+
+  const { sync_enabled } = await req.json()
+  if (typeof sync_enabled !== 'boolean') return NextResponse.json({ error: 'sync_enabled 必填(boolean)' }, { status: 400 })
+
+  const { data, error } = await supabase
+    .from('ical_settings')
+    .update({ sync_enabled, updated_at: new Date().toISOString() })
+    .eq('user_id', ctx.ownerId)
+    .select('id')
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+  return NextResponse.json({ ok: true, count: data?.length ?? 0, sync_enabled })
+}
+
 export async function DELETE(req: NextRequest) {
   const supabase = await createClient()
   const ctx = await getBnbContext(supabase)
