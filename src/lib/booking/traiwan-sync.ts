@@ -78,3 +78,28 @@ export async function computeOccupiedNights(
 
   return { keys, byRoom, nameByRoomNo }
 }
+
+// 我方「關房」房晚（blocked_dates 的 owner_block；OTA iCal 封鎖 reason='booking' 不算）。
+// 用於出站把關房的房晚在 TRAIWAN 設「僅供後台」。回傳 `${room_no}|${date}`。
+export async function computeOwnerBlockNights(
+  admin: SupabaseClient, userId: string,
+): Promise<Set<string>> {
+  const today = todayYmdTW()
+  const { data: props } = await admin.from('properties')
+    .select('id, name').eq('user_id', userId).eq('status', 'active')
+  const roomNoById = new Map<string, string>()
+  for (const p of (props ?? []) as Array<{ id: string; name: string }>) {
+    const m = p.name.match(/^(\d{3})/)
+    if (m) roomNoById.set(p.id, m[1])
+  }
+  const { data: blocks } = await admin.from('blocked_dates')
+    .select('property_id, date')
+    .eq('user_id', userId).eq('reason', 'owner_block').gte('date', today)
+  const keys = new Set<string>()
+  for (const b of (blocks ?? []) as Array<{ property_id: string | null; date: string }>) {
+    if (!b.property_id) continue
+    const no = roomNoById.get(b.property_id)
+    if (no && typeof b.date === 'string') keys.add(`${no}|${b.date}`)
+  }
+  return keys
+}
