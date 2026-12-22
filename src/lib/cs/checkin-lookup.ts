@@ -370,62 +370,17 @@ export function formatExpiredBookingPrompt(
   return lines.join('\n')
 }
 
-// 輔助函式：取得房型與大門密碼。若當日記錄尚未產生（或欄位為空），依系統「延續之後日期」原則，
-// 自動回退尋找該房型最近一次設定過的有效密碼，避免因當日尚未開啟管理後台而誤報「尚未設定」。
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function resolveRoomAndGatePassword(
-  supabase: any,
-  userId: string,
-  roomName: string,
+// 房門／大門密碼一律只採用「每日入住」當天該房間自己填寫的值——這是民宿主每天逐一設定
+// 的真實資料，絕不回溯沿用其他日期（哪怕是同一房間前一天）的舊密碼，避免把已經退房的
+// 前一組客人（例如昨天入住的 YANIS）的舊密碼誤發給今天的新客人。當天沒填就一律回報
+// 「尚未設定，請聯繫工作人員」，而不是悄悄套用一個可能早就失效的密碼。
+function resolveRoomAndGatePassword(
   currentRoomPwd?: string | null,
   currentGatePwd?: string | null,
-  referenceDate?: string
-): Promise<{ room_password: string; gate_password: string }> {
-  let roomPwd = currentRoomPwd?.trim() || ''
-  let gatePwd = currentGatePwd?.trim() || ''
-
-  const todayStr = referenceDate || new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' })
-
-  if (!roomPwd || !gatePwd) {
-    const { data: latest } = await supabase
-      .from('bnb_daily_records')
-      .select('room_password, gate_password')
-      .eq('user_id', userId)
-      .eq('room_name', roomName)
-      .lte('date', todayStr)
-      .not('room_password', 'is', null)
-      .neq('room_password', '')
-      .order('date', { ascending: false })
-      .limit(1)
-      .maybeSingle()
-
-    if (latest) {
-      if (!roomPwd && latest.room_password) roomPwd = latest.room_password.trim()
-      if (!gatePwd && latest.gate_password) gatePwd = latest.gate_password.trim()
-    }
-  }
-
-  // 大門密碼若仍為空，從全館任一有設定大門密碼的最近記錄繼承（全棟共用）
-  if (!gatePwd) {
-    const { data: latestGate } = await supabase
-      .from('bnb_daily_records')
-      .select('gate_password')
-      .eq('user_id', userId)
-      .lte('date', todayStr)
-      .not('gate_password', 'is', null)
-      .neq('gate_password', '')
-      .order('date', { ascending: false })
-      .limit(1)
-      .maybeSingle()
-
-    if (latestGate?.gate_password) {
-      gatePwd = latestGate.gate_password.trim()
-    }
-  }
-
+): { room_password: string; gate_password: string } {
   return {
-    room_password: roomPwd || '（尚未設定，請聯繫工作人員）',
-    gate_password: gatePwd || '（尚未設定，請聯繫工作人員）',
+    room_password: currentRoomPwd?.trim() || '（尚未設定，請聯繫工作人員）',
+    gate_password: currentGatePwd?.trim() || '（尚未設定，請聯繫工作人員）',
   }
 }
 
@@ -438,8 +393,15 @@ async function resolveEarlyGatePassword(supabase: any, userId: string, roomName:
   // 大門密碼也要等到入住當天的開放時間（民宿後台自訂，預設 08:00）才給；真實案例：凌晨 00:32 就要給大門密碼
   const from = /^\d{2}:\d{2}/.test(String(profile.early_gate_from ?? '')) ? String(profile.early_gate_from).slice(0, 5) : '08:00'
   if (nowHHMM < from) return { opensAt: from }
-  const { gate_password } = await resolveRoomAndGatePassword(supabase, userId, roomName, null, null, todayDate)
-  return gate_password.startsWith('（尚未設定') ? null : { password: gate_password }
+  const { data: daily } = await supabase
+    .from('bnb_daily_records')
+    .select('gate_password')
+    .eq('user_id', userId)
+    .eq('date', todayDate)
+    .eq('room_name', roomName)
+    .maybeSingle()
+  const gatePwd = daily?.gate_password?.trim()
+  return gatePwd ? { password: gatePwd } : null
 }
 
 // 依訂單號碼從「訂單系統」(bookings → bnb_daily_records) 查入住資訊與門鎖密碼。
@@ -529,14 +491,7 @@ export async function queryBnbCheckin(supabase: any, userId: string, orderNum: s
     // 已到入住時間，可提供密碼（凌晨抵達的客人用昨晚那一天的紀錄）
     const night = currentStayNight(checkIn, todayDate, nowHHMM, checkinTime)
     const todayDaily = dailyRows.find((r: any) => r.date === night) || dailyRows[dailyRows.length - 1]
-    const pw = await resolveRoomAndGatePassword(
-      supabase,
-      userId,
-      todayDaily.room_name,
-      todayDaily.room_password,
-      todayDaily.gate_password,
-      night
-    )
+    const pw = resolveRoomAndGatePassword(todayDaily.room_password, todayDaily.gate_password)
 
     const lines = [
       `【入住資訊查詢結果】`,
@@ -598,7 +553,7 @@ async function formatBookingsWithPassword(supabase: any, userId: string, rows: M
           .eq('date', night)
           .eq('room_name', prop.name)
           .maybeSingle()
-        const pw = await resolveRoomAndGatePassword(supabase, userId, prop.name, daily?.room_password, daily?.gate_password, night)
+        const pw = resolveRoomAndGatePassword(daily?.room_password, daily?.gate_password)
         lines.push(`　房門密碼：${pw.room_password}`)
         lines.push(`　大門密碼：${pw.gate_password}`)
       } else {
@@ -951,7 +906,7 @@ export async function queryBookingByGuestName(supabase: any, userId: string, can
         for (const r of rowsToShow) {
           const roomName = r.room_name || '（尚未設定，請聯繫工作人員）'
           lines.push(`・房間：${roomName}`)
-          const pw = await resolveRoomAndGatePassword(supabase, userId, r.room_name ?? '', r.room_password, r.gate_password, r.date)
+          const pw = resolveRoomAndGatePassword(r.room_password, r.gate_password)
           lines.push(`　房門密碼：${pw.room_password}`)
           lines.push(`　大門密碼：${pw.gate_password}`)
         }

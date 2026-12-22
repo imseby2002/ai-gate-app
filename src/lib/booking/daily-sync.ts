@@ -32,37 +32,6 @@ function getStayDates(checkIn: string, checkOut?: string | null): string[] {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function resolveLatestPasswords(supabase: any, userId: string, roomName: string, targetDate: string) {
-  const { data: latestRoom } = await supabase
-    .from('bnb_daily_records')
-    .select('room_password')
-    .eq('user_id', userId)
-    .eq('room_name', roomName)
-    .lte('date', targetDate)
-    .not('room_password', 'is', null)
-    .neq('room_password', '')
-    .order('date', { ascending: false })
-    .limit(1)
-    .maybeSingle()
-
-  const { data: latestGate } = await supabase
-    .from('bnb_daily_records')
-    .select('gate_password')
-    .eq('user_id', userId)
-    .lte('date', targetDate)
-    .not('gate_password', 'is', null)
-    .neq('gate_password', '')
-    .order('date', { ascending: false })
-    .limit(1)
-    .maybeSingle()
-
-  return {
-    roomPassword: latestRoom?.room_password?.trim() || null,
-    gatePassword: latestGate?.gate_password?.trim() || null,
-  }
-}
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function clearRecord(supabase: any, recordId: string) {
   await supabase.from('bnb_daily_records').update({
     order_number: null, guest_name: null, price_total: null, platform: null,
@@ -140,14 +109,12 @@ export async function syncDailyRecordForBooking(
           updated_at: new Date().toISOString(),
         }).eq('id', rec.id)
       } else {
-        // 尚未建立當天記錄：繼承密碼並自動建立，填入訂單資料
-        const pw = await resolveLatestPasswords(supabase, userId, prop.name, d)
+        // 尚未建立當天記錄：自動建立並填入訂單資料，密碼留空——
+        // 絕不沿用其他日期的舊密碼，由民宿主在「每日入住」頁逐日親自設定。
         await supabase.from('bnb_daily_records').upsert({
           user_id: userId,
           date: d,
           room_name: prop.name,
-          room_password: pw.roomPassword,
-          gate_password: pw.gatePassword,
           order_number: booking.platform_booking_id ?? null,
           guest_name: booking.guest_name ?? null,
           price_total: booking.total_price ?? null,
