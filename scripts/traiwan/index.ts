@@ -23,6 +23,7 @@ import { createClient } from '@supabase/supabase-js'
 import * as fs from 'fs'
 import * as path from 'path'
 import { mapTraiwanPlatform, upsertTraiwanBookings, type TraiwanRecord } from '../../src/lib/booking/traiwan-ingest'
+import { computeOccupiedNights } from '../../src/lib/booking/traiwan-sync'
 
 // ─── 設定 ───────────────────────────────────────────────────────────────────
 
@@ -31,6 +32,8 @@ const LOGIN_URL = `${BASE}/account/login.php`
 const CALENDAR_URL = `${BASE}/reservation/calendar_reservation/butler_side/index.php`
 const SOLD_LIST_URL = `${BASE}/reservation/calendar_reservation/butler_side/ajax/get_room_sold_list.php`
 const SHOW_ORDER_URL = `${BASE}/order/show_order/index.php`
+const ROOMS_INFO_URL = 'https://pms.traiwan.com/library/jquery/mobile/mobile_room_mgt_table/ajax/get_rooms_info.php'
+const ROOM_ACTION_URL = 'https://pms.traiwan.com/library/jquery/mobile/mobile_room_action_panel/ajax/room_action.php'
 const SCREENSHOT_DIR = path.join(process.cwd(), 'tmp', 'traiwan-screenshots')
 
 const TZ = 'Asia/Taipei'
@@ -179,6 +182,13 @@ async function postInPage(page: Page, url: string, form: Record<string, string>)
   }, { url, form })
 }
 
+async function getInPage(page: Page, url: string): Promise<string> {
+  return page.evaluate(async (url) => {
+    const res = await fetch(url, { headers: { 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'include' })
+    return await res.text()
+  }, url)
+}
+
 // ─── 擷取 ────────────────────────────────────────────────────────────────────
 
 async function scrape(): Promise<TraiwanBooking[]> {
@@ -246,6 +256,7 @@ async function scrape(): Promise<TraiwanBooking[]> {
     // 逐筆補詳情（通路訂單編號、入住人數、特殊需求）
     const out: TraiwanBooking[] = []
     let dumped = false
+    let minsuId = ''   // 民宿 place id（出站同步 get_rooms_info 需要）
     for (const acc of byOrder.values()) {
       const dates = [...acc.dates].sort()
       const check_in = dates[0]
@@ -254,6 +265,7 @@ async function scrape(): Promise<TraiwanBooking[]> {
       try {
         const html = await postInPage(page, SHOW_ORDER_URL, { order: acc.traiwan_order })
         if (!dumped) { await dumpHtml('order-detail-sample', html); dumped = true }
+        if (!minsuId) minsuId = (html.match(/<belong_to>[\s\S]*?<id>(place-[0-9a-f]+)/i) ?? [])[1] ?? ''
         const text = stripTags(html)
         channel_id = (text.match(/通路訂單編號\s*([0-9]{5,})/) ?? [])[1] ?? ''
         const pax = text.match(/入住旅客[：:]\s*(\d+)\s*位/)
@@ -269,10 +281,101 @@ async function scrape(): Promise<TraiwanBooking[]> {
         check_in, check_out, channel_id, num_guests, special,
       })
     }
+
+    // 出站同步（系統直客/客服訂房 → TRAIWAN 設滿／取消開回）。預設不啟用，設 TRAIWAN_OUTBOUND_SYNC=true 才跑。
+    try { await outboundSync(page, minsuId || process.env.TRAIWAN_MINSU || '') }
+    catch (e) { console.log(`⚠ 出站同步失敗：${e instanceof Error ? e.message : String(e)}`) }
+
     return out
   } finally {
     await browser.close()
   }
+}
+
+// ─── 出站同步：系統 → TRAIWAN（設滿／開回）─────────────────────────────────────
+async function outboundSync(page: Page, minsuId: string) {
+  if (process.env.TRAIWAN_OUTBOUND_SYNC !== 'true') { console.log('↩ 出站同步未啟用（TRAIWAN_OUTBOUND_SYNC≠true），略過'); return }
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
+  const userId = process.env.TRAIWAN_USER_ID
+  if (!supabaseUrl || !serviceKey || !userId) { console.log('⚠ 出站同步缺 Supabase 設定，略過'); return }
+  if (!minsuId) { console.log('⚠ 找不到民宿代碼（可設 TRAIWAN_MINSU），略過出站'); return }
+  const admin = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } })
+
+  // 系統佔用（所有有效訂單 + 官網訂房），以房號+日期為鍵
+  const { keys } = await computeOccupiedNights(admin, userId)
+
+  // 讀 TRAIWAN 房態（未來 DAYS_AHEAD+ 天）
+  const days = Math.max(DAYS_AHEAD + 5, 60)
+  const raw = await getInPage(page, `${ROOMS_INFO_URL}?accommodation=${encodeURIComponent(minsuId)}&beginning_date=${TODAY}&days=${days}`)
+  let resp: any
+  try { resp = JSON.parse(raw) } catch { console.log('⚠ 房態回應非 JSON，略過出站'); return }
+  if ((resp?.result || '').toUpperCase() !== 'SUCCESS') { console.log(`⚠ 房態讀取失敗：${resp?.message || ''}，略過出站`); return }
+
+  const vals = (x: any) => Array.isArray(x) ? x : (x && typeof x === 'object' ? Object.values(x) : [])
+  type Cell = { room_id: string; room_name: string; open: boolean; sold: boolean; full: boolean }
+  const map = new Map<string, Cell>()
+  for (const rt of vals(resp?.data?.room_types)) {
+    const dates = (rt as any)?.dates || {}
+    for (const date of Object.keys(dates)) {
+      for (const room of vals(dates[date]?.rooms)) {
+        const r: any = room
+        const no = String(r?.name || '').match(/\d{3}/)?.[0]
+        if (!no) continue
+        const status = r?.status || ''
+        map.set(`${no}|${date}`, {
+          room_id: r.id, room_name: r.name,
+          open: status === 'OK_FOR_BOOKING', sold: !!(r?.room_reservation?.id),
+          full: status === 'RESERVATION' || status === 'SYSTEM_RESERVATION',
+        })
+      }
+    }
+  }
+
+  // 我方關房紀錄（今天以後）
+  const { data: locks } = await admin.from('traiwan_locks').select('room_no, date').eq('user_id', userId).gte('date', TODAY)
+
+  const toFull: Array<{ room: string; room_name: string; date: string }> = []
+  const toOpen: Array<{ room: string; room_name: string; date: string }> = []
+  const lockClosed: Array<{ user_id: string; room_no: string; date: string }> = []
+  const lockOpened: Array<{ room_no: string; date: string }> = []
+
+  // 系統有佔 且 未售 且 非滿 → 設滿；記錄
+  for (const key of keys) {
+    const cell = map.get(key)
+    if (!cell || cell.sold) continue
+    const [room_no] = key.split('|'); const date = key.slice(room_no.length + 1)
+    lockClosed.push({ user_id: userId, room_no, date })
+    if (!cell.full) toFull.push({ room: cell.room_id, room_name: cell.room_name, date })
+  }
+  // 我方關過、系統已無佔用 → 開回（非開放非售出者）；清紀錄
+  for (const l of (locks ?? []) as Array<{ room_no: string; date: string }>) {
+    const key = `${l.room_no}|${l.date}`
+    if (keys.has(key)) continue
+    const cell = map.get(key)
+    lockOpened.push({ room_no: l.room_no, date: l.date })
+    if (cell && !cell.open && !cell.sold) toOpen.push({ room: cell.room_id, room_name: cell.room_name, date: l.date })
+  }
+
+  const roomAction = async (action: string, list: Array<{ room: string; room_name: string; date: string }>) => {
+    for (let i = 0; i < list.length; i += 200) {
+      const part = list.slice(i, i + 200)
+      const r = await postInPage(page, ROOM_ACTION_URL, { action, room_dates: JSON.stringify(part) })
+      if (!/"result"\s*:\s*"SUCCESS"/i.test(r)) throw new Error(`${action} 失敗：${r.slice(0, 120)}`)
+    }
+  }
+  if (toFull.length) await roomAction('ROOM_FULL', toFull)
+  if (toOpen.length) await roomAction('OPEN_ROOM', toOpen)
+
+  // 記錄關房／清除開回
+  if (lockClosed.length) {
+    const { error } = await admin.from('traiwan_locks').upsert(lockClosed, { onConflict: 'user_id,room_no,date', ignoreDuplicates: true })
+    if (error) console.log(`⚠ 關房紀錄寫入失敗：${error.message}`)
+  }
+  for (const o of lockOpened) {
+    await admin.from('traiwan_locks').delete().eq('user_id', userId).eq('room_no', o.room_no).eq('date', o.date)
+  }
+  console.log(`📤 出站同步：設滿 ${toFull.length}、開回 ${toOpen.length}`)
 }
 
 // ─── 寫入 bookings ───────────────────────────────────────────────────────────
