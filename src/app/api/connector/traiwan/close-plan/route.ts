@@ -4,7 +4,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { requireBookingDevice } from '@/lib/connector/booking-auth'
-import { computeOccupiedNights, todayYmdTW } from '@/lib/booking/traiwan-sync'
+import { computeOccupiedNights, computeOwnerBlockNights, todayYmdTW } from '@/lib/booking/traiwan-sync'
 
 export async function GET(req: NextRequest) {
   const auth = await requireBookingDevice(req)
@@ -12,17 +12,31 @@ export async function GET(req: NextRequest) {
   const userId = auth.device.userId
 
   const admin = createAdminClient()
-  const { byRoom, nameByRoomNo } = await computeOccupiedNights(admin, userId)
+  const { byRoom, nameByRoomNo, keys } = await computeOccupiedNights(admin, userId)
+  const blockKeys = await computeOwnerBlockNights(admin, userId)
 
-  const plan = [...byRoom.entries()]
+  // 關房(owner_block) 且非訂單佔用 → 僅供後台
+  const backendByRoom = new Map<string, Set<string>>()
+  for (const key of blockKeys) {
+    if (keys.has(key)) continue
+    const [room_no] = key.split('|'); const date = key.slice(room_no.length + 1)
+    let set = backendByRoom.get(room_no)
+    if (!set) { set = new Set(); backendByRoom.set(room_no, set) }
+    set.add(date)
+  }
+
+  const toPlan = (m: Map<string, Set<string>>) => [...m.entries()]
     .map(([room_no, set]) => ({ room_no, property_name: nameByRoomNo.get(room_no) || room_no, dates: [...set].sort() }))
     .filter(p => p.dates.length)
     .sort((a, b) => a.room_no.localeCompare(b.room_no))
 
-  const allDates = plan.flatMap(p => p.dates).sort()
+  const full = toPlan(byRoom)          // 訂單佔用 → ROOM_FULL（設滿）
+  const backend = toPlan(backendByRoom) // 關房 → BACKEND_ONLY（僅供後台）
+  const allDates = [...full, ...backend].flatMap(p => p.dates).sort()
   const today = todayYmdTW()
   return NextResponse.json({
-    plan,
+    full, backend,
+    plan: full, // 相容舊版連接器（舊版只讀 plan 當設滿）
     from: today,
     to: allDates.length ? allDates[allDates.length - 1] : today,
     total_nights: allDates.length,
