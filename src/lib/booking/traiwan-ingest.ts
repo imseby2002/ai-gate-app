@@ -85,9 +85,21 @@ export async function upsertTraiwanBookings(
         .maybeSingle()
       existing = data ?? null
     }
-    // 通路號抓不到時的防重：同房＋完全相同日期＋姓名正規化相同的既有非 traiwan 單 → 視為同一筆，補欄位不新增
+    const norm = (s: string) => s.toUpperCase().replace(/[\s\-\u00B7.,/_]/g, '')
+    // 殘單防復活：系統已有「同房＋相同日期＋同名」的已取消單 → TRAIWAN 尚未同步取消的 OTA 殘單，跳過不新增
     if (!existing && propertyId && r.guest_name) {
-      const norm = (s: string) => s.toUpperCase().replace(/[\s\-\u00B7.,/_]/g, '')
+      const want = norm(r.guest_name)
+      const { data: cxl } = await admin.from('bookings')
+        .select('guest_name')
+        .eq('user_id', userId).eq('property_id', propertyId)
+        .eq('check_in', r.check_in).eq('check_out', r.check_out)
+        .eq('status', 'cancelled')
+      if ((cxl ?? []).some((c: { guest_name: string | null }) => c.guest_name != null && norm(c.guest_name) === want)) {
+        result.skipped++; continue
+      }
+    }
+    // 通路號抓不到時的防重：同房＋完全相同日期＋姓名正規化相同的既有非 traiwan 有效單 → 視為同一筆，補欄位不新增
+    if (!existing && propertyId && r.guest_name) {
       const want = norm(r.guest_name)
       const { data: cands } = await admin.from('bookings')
         .select('id, num_guests, guest_phone, total_price, notes, guest_name')
