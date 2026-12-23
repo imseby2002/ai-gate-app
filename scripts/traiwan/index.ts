@@ -256,10 +256,12 @@ async function scrape(): Promise<{ records: TraiwanBooking[]; okDays: number; ou
         const priceStr = tag(b, 'room_price').replace(/[^\d.]/g, '')
         const payment = tag(b, 'payment')
 
-        const prev = byOrder.get(order)
+        // 多房一張訂單：以 訂單+房型 聚合，避免同單多房只留第一間
+        const key = `${order}|${roomName}`
+        const prev = byOrder.get(key)
         if (prev) { prev.dates.add(date) }
         else {
-          byOrder.set(order, {
+          byOrder.set(key, {
             traiwan_order: order, room_name: roomName, guest_name: guest, guest_phone: phone,
             source, platform: mapTraiwanPlatform(source),
             room_price: priceStr ? Number(priceStr) : null,
@@ -271,16 +273,19 @@ async function scrape(): Promise<{ records: TraiwanBooking[]; okDays: number; ou
     }
     console.log(`📊 掃描 ${DAYS_AHEAD} 天，聚合到 ${byOrder.size} 筆訂單`)
 
-    // 逐筆補詳情（通路訂單編號、入住人數、特殊需求）
+    // 逐筆補詳情（通路訂單編號、入住人數、特殊需求）；同一訂單多房共用一次詳情，快取避免重複請求
     const out: TraiwanBooking[] = []
     let dumped = false
     let minsuId = ''   // 民宿 place id（出站同步 get_rooms_info 需要）
+    const detailCache = new Map<string, { channel_id: string; num_guests: number | null; special: string }>()
     for (const acc of byOrder.values()) {
       const dates = [...acc.dates].sort()
       const check_in = dates[0]
       const check_out = addDays(dates[dates.length - 1], 1)
       let channel_id = '', num_guests: number | null = null, special = ''
-      try {
+      const cached = detailCache.get(acc.traiwan_order)
+      if (cached) { channel_id = cached.channel_id; num_guests = cached.num_guests; special = cached.special }
+      else try {
         const html = await postInPage(page, SHOW_ORDER_URL, { order: acc.traiwan_order })
         if (!dumped) { await dumpHtml('order-detail-sample', html); dumped = true }
         if (!minsuId) minsuId = (html.match(/<belong_to>[\s\S]*?<id>(place-[0-9a-f]+)/i) ?? [])[1] ?? ''
@@ -290,6 +295,7 @@ async function scrape(): Promise<{ records: TraiwanBooking[]; okDays: number; ou
         num_guests = pax ? Number(pax[1]) : null
         const note = text.match(/備註\s*(.{0,120}?)\s*(?:入住旅客|後台備註|若想以 ?Email|Agoda|訂單資訊|$)/)
         special = (note?.[1] ?? '').trim()
+        detailCache.set(acc.traiwan_order, { channel_id, num_guests, special })
       } catch { /* 詳情失敗仍保留基本資料 */ }
 
       out.push({

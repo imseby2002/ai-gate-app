@@ -67,23 +67,31 @@ export async function upsertTraiwanBookings(
     const platform = r.platform || mapTraiwanPlatform(r.source)
     const kw = traiwanRoomKeyword(r.room_name)
     const propertyId = kw ? propByKeyword(kw) : null
-    const confId = r.channel_id || `traiwan_${r.traiwan_order}`
+    // 多房一張訂單：confId 以房型區分，避免同單多房共用同一 id 互相覆蓋
+    const roomTag = kw || (r.room_name ? r.room_name.replace(/\s+/g, '').slice(0, 16) : 'x')
+    const confId = r.channel_id ? `${r.channel_id}` : `traiwan_${r.traiwan_order}_${roomTag}`
 
-    // 既有同通路訂單 → 補齊缺的欄位，不重建
+    // 既有同通路訂單（同房）→ 補齊缺的欄位，不重建
     let existing: { id: string; num_guests: number | null; guest_phone: string | null; total_price: number | null; notes: string | null } | null = null
     if (r.channel_id) {
-      const { data } = await admin.from('bookings')
+      let q = admin.from('bookings')
         .select('id, num_guests, guest_phone, total_price, notes')
         .eq('user_id', userId).eq('platform', platform).eq('platform_booking_id', r.channel_id)
-        .neq('status', 'cancelled').maybeSingle()
-      existing = data ?? null
+        .neq('status', 'cancelled')
+      if (propertyId) q = q.eq('property_id', propertyId)
+      const { data } = await q.limit(1)
+      existing = data?.[0] ?? null
     }
+    // 既有同一張 traiwan 訂單同一房（以 訂單id＋房型 對應，多房不混）
     if (!existing) {
-      const { data } = await admin.from('bookings')
+      let q = admin.from('bookings')
         .select('id, num_guests, guest_phone, total_price, notes')
-        .eq('user_id', userId).eq('source', 'traiwan').eq('platform_booking_id', confId)
-        .maybeSingle()
-      existing = data ?? null
+        .eq('user_id', userId).eq('source', 'traiwan')
+        .eq('raw_data->>traiwan_order', r.traiwan_order)
+      if (propertyId) q = q.eq('property_id', propertyId)
+      else q = q.eq('platform_booking_id', confId)
+      const { data } = await q.limit(1)
+      existing = data?.[0] ?? null
     }
     const norm = (s: string) => s.toUpperCase().replace(/[\s\-\u00B7.,/_]/g, '')
     // 殘單防復活：系統已有「同房＋相同日期＋同名」的已取消單 → TRAIWAN 尚未同步取消的 OTA 殘單，跳過不新增
