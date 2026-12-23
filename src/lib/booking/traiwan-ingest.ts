@@ -93,7 +93,8 @@ export async function upsertTraiwanBookings(
       const { data } = await q.limit(1)
       existing = data?.[0] ?? null
     }
-    const norm = (s: string) => s.toUpperCase().replace(/[\s\-\u00B7.,/_]/g, '')
+    // 字序無關正規化：拆成英數單詞/中文單字後排序再接合，讓「玉華胡」=「胡玉華」、「XIE JIACHUN」=「JIACHUN XIE」
+    const norm = (s: string) => ((s.toUpperCase().match(/[A-Z0-9]+|[\u4e00-\u9fff]/g) ?? []).sort().join(''))
     // 殘單防復活：系統已有「同房＋相同日期＋同名」的已取消單 → TRAIWAN 尚未同步取消的 OTA 殘單，跳過不新增
     if (!existing && propertyId && r.guest_name) {
       const want = norm(r.guest_name)
