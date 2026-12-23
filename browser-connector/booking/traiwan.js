@@ -162,7 +162,8 @@
           const status = room?.status || '';
           const open = status === 'OK_FOR_BOOKING';          // 開放給 OTA 訂
           const full = status === 'RESERVATION' || status === 'SYSTEM_RESERVATION'; // 已是「滿」
-          map.set(`${no}|${date}`, { room_id: room.id, room_name: room.name, open, sold, full, status });
+          const backend = status === 'LIMITED_BOOKING'; // 已是「僅供後台」
+          map.set(`${no}|${date}`, { room_id: room.id, room_name: room.name, open, sold, full, backend, status });
         }
       }
     }
@@ -191,12 +192,13 @@
     ]);
     if (!closeResp?.ok) throw new Error(closeResp?.error || '取得鎖房清單失敗');
     if (!openResp?.ok) throw new Error(openResp?.error || '取得開房清單失敗');
-    const closePlan = closeResp.data?.plan || [];
+    const fullPlan = closeResp.data?.full || closeResp.data?.plan || [];   // 訂單佔用 → 設滿
+    const backendPlan = closeResp.data?.backend || [];                     // 關房 → 僅供後台
     const openPlan = openResp.data?.plan || [];
-    if (!closePlan.length && !openPlan.length) return { empty: true };
+    if (!fullPlan.length && !backendPlan.length && !openPlan.length) return { empty: true };
 
-    // 計算需載入的日期範圍（涵蓋鎖房＋開房兩清單）
-    const allDates = [...closePlan.flatMap(p => p.dates), ...openPlan.flatMap(p => p.dates)].sort();
+    // 計算需載入的日期範圍（涵蓋設滿＋僅後台＋開房三清單）
+    const allDates = [...fullPlan.flatMap(p => p.dates), ...backendPlan.flatMap(p => p.dates), ...openPlan.flatMap(p => p.dates)].sort();
     const from = closeResp.data?.from || allDates[0];
     const to = allDates[allDates.length - 1];
     const days = Math.max(1, Math.round((new Date(to + 'T00:00:00') - new Date(from + 'T00:00:00')) / 86400000) + 2);
@@ -205,16 +207,26 @@
     const { map, error } = await fetchRoomsInfo(accommodation, from, days);
     if (error) throw new Error(error);
 
-    // 佔位：我方佔用 且 尚未是「滿」 → ROOM_FULL（含把舊的鎖房轉成滿）
-    const toClose = [];
+    // 佔位：訂單佔用 且 未售 且 尚未是「滿」 → ROOM_FULL
+    const toClose = [], toBackend = [];
     let skippedSold = 0, skippedClosed = 0, missing = 0;
-    for (const p of closePlan) {
+    for (const p of fullPlan) {
       for (const date of p.dates) {
         const cell = map.get(`${p.room_no}|${date}`);
         if (!cell) { missing++; continue; }
         if (cell.sold) { skippedSold++; continue; }   // 已有訂單 → 不動
         if (cell.full) { skippedClosed++; continue; } // 已是滿 → 免動
         toClose.push({ room: cell.room_id, room_name: cell.room_name, date, room_no: p.room_no });
+      }
+    }
+    // 關房：owner_block 且 未售 且 尚非「僅供後台」 → BACKEND_ONLY
+    for (const p of backendPlan) {
+      for (const date of p.dates) {
+        const cell = map.get(`${p.room_no}|${date}`);
+        if (!cell) { missing++; continue; }
+        if (cell.sold) { skippedSold++; continue; }
+        if (cell.backend) { skippedClosed++; continue; }
+        toBackend.push({ room: cell.room_id, room_name: cell.room_name, date, room_no: p.room_no });
       }
     }
     // 開房：我方曾關、系統已無訂房 → 若仍被我方鎖著(非開放、未售) 則 OPEN_ROOM；已開/已售則只清紀錄
@@ -231,14 +243,15 @@
       }
     }
 
-    if (!toClose.length && !toOpen.length && !openedResolved.length) {
-      return { closed: 0, opened: 0, skippedSold, skippedClosed, missing };
+    if (!toClose.length && !toBackend.length && !toOpen.length && !openedResolved.length) {
+      return { closed: 0, backend: 0, opened: 0, skippedSold, skippedClosed, missing };
     }
 
     // 確認
     const lines = [];
     if (toClose.length) lines.push(`設為「滿」 ${toClose.length} 晚：\n  ` + toClose.slice(0, 6).map(r => `${r.room_name} ${r.date}`).join('\n  ') + (toClose.length > 6 ? `\n  …共 ${toClose.length}` : ''));
-    if (toOpen.length) lines.push(`開回 ${toOpen.length} 晚（訂房已取消）：\n  ` + toOpen.slice(0, 6).map(r => `${r.room_name} ${r.date}`).join('\n  ') + (toOpen.length > 6 ? `\n  …共 ${toOpen.length}` : ''));
+    if (toBackend.length) lines.push(`設為「僅供後台」 ${toBackend.length} 晚（關房）：\n  ` + toBackend.slice(0, 6).map(r => `${r.room_name} ${r.date}`).join('\n  ') + (toBackend.length > 6 ? `\n  …共 ${toBackend.length}` : ''));
+    if (toOpen.length) lines.push(`開回 ${toOpen.length} 晚（訂房已取消/取消關房）：\n  ` + toOpen.slice(0, 6).map(r => `${r.room_name} ${r.date}`).join('\n  ') + (toOpen.length > 6 ? `\n  …共 ${toOpen.length}` : ''));
     if (lines.length && !opts.silent) {
       const ok = window.confirm(`TRAIWAN 同步：\n${lines.join('\n')}\n\n確定執行？`);
       if (!ok) return { cancelled: true };
@@ -250,6 +263,12 @@
       const r = await roomAction('ROOM_FULL', toClose.map(({ room, room_name, date }) => ({ room, room_name, date })));
       if ((r?.result || '').toUpperCase() !== 'SUCCESS') throw new Error(r?.error_message || '設滿失敗');
     }
+    // 執行關房（僅供後台）
+    if (toBackend.length) {
+      onProgress(`設為僅供後台（${toBackend.length} 晚）…`);
+      const r = await roomAction('BACKEND_ONLY', toBackend.map(({ room, room_name, date }) => ({ room, room_name, date })));
+      if ((r?.result || '').toUpperCase() !== 'SUCCESS') throw new Error(r?.error_message || '僅供後台設定失敗');
+    }
     // 執行開房
     if (toOpen.length) {
       onProgress(`開回房間中（${toOpen.length} 晚）…`);
@@ -257,13 +276,13 @@
       if ((r?.result || '').toUpperCase() !== 'SUCCESS') throw new Error(r?.error_message || '開房失敗');
     }
 
-    // 回報 AI-GATE 記錄：新關的寫入、已開回/已解除的清除
-    const closed = toClose.map(({ room_no, date }) => ({ room_no, date }));
+    // 回報 AI-GATE 記錄：新關的(設滿＋僅後台)寫入、已開回/已解除的清除
+    const closed = [...toClose, ...toBackend].map(({ room_no, date }) => ({ room_no, date }));
     if (closed.length || openedResolved.length) {
       try { await chrome.runtime.sendMessage({ type: 'traiwan_record_locks', closed, opened: openedResolved }); } catch { /* 記錄失敗不影響平台狀態 */ }
     }
 
-    return { closed: toClose.length, opened: toOpen.length, skippedSold, skippedClosed, missing };
+    return { closed: toClose.length, backend: toBackend.length, opened: toOpen.length, skippedSold, skippedClosed, missing };
   }
 
   // 抓取 OTA 訂單並寫入系統（各大平台 → 系統，TRAIWAN 為主）

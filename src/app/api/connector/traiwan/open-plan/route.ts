@@ -4,7 +4,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { requireBookingDevice } from '@/lib/connector/booking-auth'
-import { computeOccupiedNights, todayYmdTW } from '@/lib/booking/traiwan-sync'
+import { computeOccupiedNights, computeOwnerBlockNights, todayYmdTW } from '@/lib/booking/traiwan-sync'
 
 export async function GET(req: NextRequest) {
   const auth = await requireBookingDevice(req)
@@ -15,14 +15,17 @@ export async function GET(req: NextRequest) {
   const today = todayYmdTW()
 
   const { keys } = await computeOccupiedNights(admin, userId)
+  const blockKeys = await computeOwnerBlockNights(admin, userId)
+  // 訂單佔用 或 房東關房(owner_block) 都算「仍需關著」，不可開回
+  const held = new Set<string>([...keys, ...blockKeys])
 
   // 我方關房紀錄（今天以後）
   const { data: locks } = await admin.from('traiwan_locks')
     .select('room_no, date').eq('user_id', userId).gte('date', today)
 
-  // 已不再被任何直客/客服訂單佔用 → 可開回
+  // 已不再被任何訂單佔用且非房東關房 → 可開回
   const toOpen = ((locks ?? []) as Array<{ room_no: string; date: string }>)
-    .filter(l => !keys.has(`${l.room_no}|${l.date}`))
+    .filter(l => !held.has(`${l.room_no}|${l.date}`))
 
   // 整理成 room_no → 排序日期
   const byRoom = new Map<string, string[]>()
