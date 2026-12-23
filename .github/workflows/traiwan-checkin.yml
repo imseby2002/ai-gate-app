@@ -2,8 +2,8 @@ name: TRAIWAN 每日入住名單擷取
 
 on:
   schedule:
-    # 每天台灣時間 14:30 = UTC 06:30
-    - cron: '30 6 * * *'
+    # 每兩小時跑一次（整點，UTC；對應台灣每兩小時）
+    - cron: '0 */2 * * *'
   workflow_dispatch:  # 允許手動觸發（測試用）
 
 jobs:
