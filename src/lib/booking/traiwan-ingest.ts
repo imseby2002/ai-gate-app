@@ -85,6 +85,18 @@ export async function upsertTraiwanBookings(
         .maybeSingle()
       existing = data ?? null
     }
+    // 通路號抓不到時的防重：同房＋完全相同日期＋姓名正規化相同的既有非 traiwan 單 → 視為同一筆，補欄位不新增
+    if (!existing && propertyId && r.guest_name) {
+      const norm = (s: string) => s.toUpperCase().replace(/[\s\-\u00B7.,/_]/g, '')
+      const want = norm(r.guest_name)
+      const { data: cands } = await admin.from('bookings')
+        .select('id, num_guests, guest_phone, total_price, notes, guest_name')
+        .eq('user_id', userId).eq('property_id', propertyId)
+        .eq('check_in', r.check_in).eq('check_out', r.check_out)
+        .neq('status', 'cancelled').neq('source', 'traiwan')
+      const hit = (cands ?? []).find((c: { guest_name: string | null }) => c.guest_name != null && norm(c.guest_name) === want)
+      if (hit) { const { guest_name: _g, ...rest } = hit as Record<string, unknown>; existing = rest as typeof existing }
+    }
 
     if (existing) {
       const patch: Record<string, unknown> = {}
