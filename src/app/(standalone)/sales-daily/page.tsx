@@ -1,7 +1,7 @@
 'use client'
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
-import { Loader2, KeyRound, Copy, Check, Store, RefreshCw, ChevronDown, ChevronRight, AlertTriangle, Plug, Trophy } from 'lucide-react'
+import { Loader2, KeyRound, Copy, Check, Store, RefreshCw, ChevronDown, ChevronRight, AlertTriangle, Plug, Trophy, Download } from 'lucide-react'
 
 interface Row {
   sales_date: string; store_uid: string; store_name: string; store_code: string | null
@@ -56,6 +56,24 @@ function ItemRanking({ stores, latest }: { stores: { code: string; name: string 
   const total = list.reduce((a, i) => a + Number(i[sortBy] || 0), 0)
   const presets: [string, number][] = [['1 天', 0], ['7 天', 6], ['30 天', 29]]
 
+  const exportExcel = async () => {
+    const XLSX = await import('xlsx')
+    const storeLabel = store ? `${store}・${stores.find(s => s.code === store)?.name ?? ''}` : '全部門市'
+    const rows = list.map((i, idx) => ({
+      排名: idx + 1, 品項代碼: i.item_id, 品項: i.item_name, 類型: i.item_type ?? '', 分類: i.item_class ?? '', 單位: i.unit_name ?? '',
+      數量: Number(i.quantity), 'Gross': Math.round(Number(i.revenue_gross)), 'Net': Math.round(Number(i.revenue_net)),
+      '佔比(%)': total ? Number(((Number(i[sortBy]) / total) * 100).toFixed(2)) : 0, 門市數: Number(i.stores),
+    }))
+    const ws = XLSX.utils.aoa_to_sheet([
+      [`品項排行 ${from} ～ ${to}`], [`門市：${storeLabel}　類型：${type || '全部'}　排序：${sortBy === 'revenue_net' ? '營收（Net）' : '數量'}${hideFree ? '　已隱藏 0 元選項' : ''}`], [],
+    ])
+    XLSX.utils.sheet_add_json(ws, rows, { origin: 'A4' })
+    ws['!cols'] = [6, 12, 36, 16, 12, 8, 10, 14, 14, 9, 8].map(w => ({ wch: w }))
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, '品項排行')
+    XLSX.writeFile(wb, `品項排行_${from}_${to}${store ? `_${store}` : ''}.xlsx`)
+  }
+
   return (
     <div className="rounded-xl border border-gray-200 bg-white p-4 space-y-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -86,6 +104,8 @@ function ItemRanking({ stores, latest }: { stores: { code: string; name: string 
         </select>
         <label className="flex items-center gap-1"><input type="checkbox" checked={hideFree} onChange={e => setHideFree(e.target.checked)} />隱藏 0 元選項（糖、冰等）</label>
         {loading && <Loader2 className="h-3.5 w-3.5 animate-spin text-gray-400" />}
+        <button onClick={exportExcel} disabled={loading || list.length === 0}
+          className="ml-auto h-7 px-2 rounded border border-gray-200 flex items-center gap-1 disabled:opacity-40"><Download className="h-3.5 w-3.5" />匯出 Excel</button>
       </div>
       {err ? <p className="text-xs text-red-500">{err}</p> : list.length === 0 ? <p className="text-xs text-gray-400 py-4 text-center">{loading ? '讀取中…' : '這段期間沒有品項資料'}</p> : (
         <>
