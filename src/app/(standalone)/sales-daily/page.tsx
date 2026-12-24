@@ -1,7 +1,7 @@
 'use client'
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
-import { Loader2, KeyRound, Copy, Check, Store, RefreshCw, ChevronDown, ChevronRight, AlertTriangle, Plug } from 'lucide-react'
+import { Loader2, KeyRound, Copy, Check, Store, RefreshCw, ChevronDown, ChevronRight, AlertTriangle, Plug, Trophy } from 'lucide-react'
 
 interface Row {
   sales_date: string; store_uid: string; store_name: string; store_code: string | null
@@ -15,6 +15,107 @@ interface Data {
   stores: { code: string; name: string }[]
   rows: Row[]
   today: string
+}
+
+interface Item {
+  item_id: string; item_name: string; item_type: string | null; item_class: string | null; unit_name: string | null
+  quantity: number; revenue_net: number; revenue_gross: number; stores: number
+}
+const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400_000).toISOString().slice(0, 10)
+
+function ItemRanking({ stores, latest }: { stores: { code: string; name: string }[]; latest: string }) {
+  const [to, setTo] = useState(latest)
+  const [from, setFrom] = useState(addDays(latest, -6))
+  const [store, setStore] = useState('')
+  const [type, setType] = useState('')
+  const [sortBy, setSortBy] = useState<'revenue_net' | 'quantity'>('revenue_net')
+  const [hideFree, setHideFree] = useState(true)
+  const [limit, setLimit] = useState(30)
+  const [res, setRes] = useState<{ key: string; items: Item[]; err: string } | null>(null)
+  const qkey = `${from}|${to}|${store}`
+  const loading = res?.key !== qkey
+  const items = res?.items ?? null
+  const err = loading ? '' : res?.err ?? ''
+
+  useEffect(() => {
+    let alive = true
+    fetch(`/api/sales-daily?view=items&from=${from}&to=${to}&store=${encodeURIComponent(store)}`)
+      .then(async r => {
+        const j = await r.json().catch(() => ({}))
+        if (alive) setRes({ key: `${from}|${to}|${store}`, items: r.ok ? j.items ?? [] : [], err: r.ok ? '' : j.error || '讀取失敗' })
+      })
+      .catch(() => { if (alive) setRes({ key: `${from}|${to}|${store}`, items: [], err: '讀取失敗' }) })
+    return () => { alive = false }
+  }, [from, to, store])
+
+  const types = useMemo(() => Array.from(new Set((items ?? []).map(i => i.item_type || '（未分類）'))).sort(), [items])
+  const list = useMemo(() => {
+    const l = (items ?? []).filter(i => (!hideFree || Number(i.revenue_net) !== 0) && (!type || (i.item_type || '（未分類）') === type))
+    return l.sort((a, b) => Number(b[sortBy]) - Number(a[sortBy]))
+  }, [items, hideFree, type, sortBy])
+  const total = list.reduce((a, i) => a + Number(i[sortBy] || 0), 0)
+  const presets: [string, number][] = [['1 天', 0], ['7 天', 6], ['30 天', 29]]
+
+  return (
+    <div className="rounded-xl border border-gray-200 bg-white p-4 space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Trophy className="h-4 w-4 text-amber-500" />
+        <h2 className="font-semibold text-sm">品項排行</h2>
+        <div className="ml-auto flex flex-wrap items-center gap-2 text-xs">
+          {presets.map(([label, n]) => (
+            <button key={label} onClick={() => { setTo(latest); setFrom(addDays(latest, -n)) }}
+              className={`h-7 px-2 rounded border ${to === latest && from === addDays(latest, -n) ? 'border-emerald-500 bg-emerald-50 text-emerald-700' : 'border-gray-200'}`}>近 {label}</button>
+          ))}
+          <input type="date" value={from} max={to} onChange={e => e.target.value && setFrom(e.target.value)} className="h-7 rounded border border-gray-200 px-1" />
+          <span>～</span>
+          <input type="date" value={to} min={from} onChange={e => e.target.value && setTo(e.target.value)} className="h-7 rounded border border-gray-200 px-1" />
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <select value={store} onChange={e => setStore(e.target.value)} className="h-7 rounded border border-gray-200 px-1">
+          <option value="">全部門市</option>
+          {stores.map(s => <option key={s.code} value={s.code}>{s.code}・{s.name}</option>)}
+        </select>
+        <select value={type} onChange={e => setType(e.target.value)} className="h-7 rounded border border-gray-200 px-1">
+          <option value="">全部類型</option>
+          {types.map(t => <option key={t} value={t}>{t}</option>)}
+        </select>
+        <select value={sortBy} onChange={e => setSortBy(e.target.value as 'revenue_net' | 'quantity')} className="h-7 rounded border border-gray-200 px-1">
+          <option value="revenue_net">依營收（Net）</option>
+          <option value="quantity">依數量</option>
+        </select>
+        <label className="flex items-center gap-1"><input type="checkbox" checked={hideFree} onChange={e => setHideFree(e.target.checked)} />隱藏 0 元選項（糖、冰等）</label>
+        {loading && <Loader2 className="h-3.5 w-3.5 animate-spin text-gray-400" />}
+      </div>
+      {err ? <p className="text-xs text-red-500">{err}</p> : list.length === 0 ? <p className="text-xs text-gray-400 py-4 text-center">{loading ? '讀取中…' : '這段期間沒有品項資料'}</p> : (
+        <>
+          <table className="w-full text-xs">
+            <thead className="text-gray-500"><tr>
+              <th className="text-left py-1 w-8">#</th><th className="text-left">品項</th><th className="text-left hidden sm:table-cell">類型</th>
+              <th className="text-right">數量</th><th className="text-right">Net</th><th className="text-right">佔比</th><th className="text-right hidden sm:table-cell">門市數</th>
+            </tr></thead>
+            <tbody>
+              {list.slice(0, limit).map((i, idx) => (
+                <tr key={i.item_id} className="border-t">
+                  <td className="py-1.5 text-gray-400">{idx + 1}</td>
+                  <td>{i.item_name}<span className="ml-1 text-gray-400">{i.item_id}</span></td>
+                  <td className="hidden sm:table-cell text-gray-500">{i.item_type || '—'}</td>
+                  <td className="text-right">{fmt(i.quantity)}{i.unit_name ? <span className="text-gray-400"> {i.unit_name}</span> : null}</td>
+                  <td className="text-right font-medium">{fmt(i.revenue_net)}</td>
+                  <td className="text-right text-gray-500">{total ? `${((Number(i[sortBy]) / total) * 100).toFixed(1)}%` : '—'}</td>
+                  <td className="text-right hidden sm:table-cell text-gray-500">{i.stores}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="flex items-center justify-between text-xs text-gray-500">
+            <span>共 {list.length} 個品項；{sortBy === 'revenue_net' ? `Net 合計 ${fmt(total)}` : `數量合計 ${fmt(total)}`}</span>
+            {list.length > limit && <button onClick={() => setLimit(limit + 50)} className="text-emerald-700 hover:underline">顯示更多</button>}
+          </div>
+        </>
+      )}
+    </div>
+  )
 }
 
 const fmt = (n: number) => Math.round(Number(n) || 0).toLocaleString('vi-VN')
@@ -157,6 +258,8 @@ export default function SalesDailyPage() {
           </div>
         </div>
       )}
+
+      {byDate.length > 0 && <ItemRanking stores={data.stores} latest={byDate[0][0]} />}
 
       <div className="rounded-xl border border-gray-200 bg-white">
         {byDate.length === 0 ? <p className="p-8 text-center text-sm text-gray-400">尚無資料。安裝並設定連接器後，會在越南時間 23:20 自動匯入。</p> : (
