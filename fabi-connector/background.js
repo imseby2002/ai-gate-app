@@ -104,6 +104,7 @@ async function run(trigger) {
     const dates = plan.dates || []
     if (!dates.length) { await setStatus(`${trigger}：沒有需要抓的日期`, true); return { ok: true } }
 
+    await setStatus(`${trigger}執行中：共 ${dates.length} 天（${dates[0]}～${dates[dates.length - 1]}），請勿關閉 FABI 分頁`, true)
     const auth = await ensureFabiAuth(false)
     const done = []
     try {
@@ -111,6 +112,7 @@ async function run(trigger) {
         const r = await fetchDay(auth, date)
         const res = await appFetch(app, cfg.key, '/api/connector/pos/ingest', { method: 'POST', body: JSON.stringify(r) })
         done.push(`${date}：${res.stores} 店 / Net ${Math.round(res.net).toLocaleString('vi-VN')}${res.unmapped?.length ? `（${res.unmapped.length} 店未對應）` : ''}`)
+        await setStatus(`${trigger}執行中：已完成 ${done.length}/${dates.length} 天（最新 ${date}），請勿關閉 FABI 分頁`, true)
       }
     } finally {
       if (auth.createdTab) chrome.tabs.remove(auth.tabId).catch(() => {})
