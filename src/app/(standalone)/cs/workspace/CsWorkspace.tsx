@@ -1701,28 +1701,54 @@ function Unit12CustomerService({
   // around：從搜尋結果開啟時，載入符合訊息的前後一段
   // 最後一次要求載入的對話；切換對話後，舊對話晚到的回應一律丟掉，避免畫面顯示別的客人的訊息
   const threadRequestKey = useRef<string | null>(null)
+  // 看過的對話先暫存：切回來立刻顯示，再於背景更新（真實案例：每次切換客戶都要等很久）
+  const threadCache = useRef(new Map<string, { bubbles: typeof threadBubbles; hasOlder: boolean; hasNewer: boolean; profile: ThreadProfile | null }>())
   async function loadThreadBubbles(platform: string, to: string, around?: string | null) {
     const key = `${platform}:${to}`
-    if (threadRequestKey.current !== key) { setThreadProfile(null); setSummaryOpen(false) }
+    const switching = threadRequestKey.current !== key
     threadRequestKey.current = key
-    setThreadLoading(true)
+    const cached = around ? undefined : threadCache.current.get(key)
+    if (switching) {
+      setSummaryOpen(false)
+      setThreadProfile(cached?.profile ?? null)
+      setThreadBubbles(cached?.bubbles ?? [])
+      setThreadHasOlder(cached?.hasOlder ?? false)
+      setThreadHasNewer(cached?.hasNewer ?? false)
+    }
+    setThreadLoading(!cached)
+    const base = `/api/marketing/cs-thread?to=${encodeURIComponent(to)}&platform=${encodeURIComponent(platform)}`
     try {
-      const res = await fetch(`/api/marketing/cs-thread?to=${encodeURIComponent(to)}&platform=${encodeURIComponent(platform)}${around ? `&around=${encodeURIComponent(around)}` : ''}`)
+      // 先只抓對話（lite：不查訂房／預約／CRM），畫面先出來；客戶資料下面另外補
+      const res = await fetch(`${base}&lite=1${around ? `&around=${encodeURIComponent(around)}` : ''}`)
       const d = await res.json()
       if (threadRequestKey.current !== key) return
       if (d.bubbles) {
         setThreadBubbles(d.bubbles)
         setThreadHasOlder(!!d.hasOlder)
         setThreadHasNewer(!!d.hasNewer)
-        setThreadProfile({ summary: d.summary ?? null, booking: d.booking ?? null, reservation: d.reservation ?? null, crmContactId: d.crmContactId ?? null })
+        setThreadProfile(prev => ({ booking: null, reservation: null, crmContactId: null, ...(prev ?? {}), summary: d.summary ?? null }))
+        if (!around) threadCache.current.set(key, { bubbles: d.bubbles, hasOlder: !!d.hasOlder, hasNewer: !!d.hasNewer, profile: threadCache.current.get(key)?.profile ?? null })
       }
       if (typeof d.takeover === 'boolean') {
         setActiveConvo(prev => prev && prev.from_id === to ? { ...prev, takeover: d.takeover, alert: d.alert ?? null } : prev)
         setInboxConvos(prev => prev.map(c => c.platform === platform && c.from_id === to ? { ...c, alert: d.alert ?? null } : c))
       }
     } finally {
-      setThreadLoading(false)
+      if (threadRequestKey.current === key) setThreadLoading(false)
     }
+    // 訂房／預約／CRM 另外補上，不擋對話顯示
+    void (async () => {
+      try {
+        const pr = await fetch(`${base}&part=profile`).then(r => r.json())
+        if (threadRequestKey.current !== key) return
+        setThreadProfile(prev => {
+          const next = { summary: prev?.summary ?? null, booking: pr.booking ?? null, reservation: pr.reservation ?? null, crmContactId: pr.crmContactId ?? null }
+          const c = threadCache.current.get(key)
+          if (c) c.profile = next
+          return next
+        })
+      } catch { /* 客戶資料補不到不影響對話 */ }
+    })()
   }
 
   // 收件匣名單自動更新：原本只在打開頁面時讀一次，新傳訊息的客人不會出現在名單上，只能用搜尋找
