@@ -816,6 +816,11 @@ export default function FinancePage() {
         </div>
 
         <div className="flex items-center gap-2">
+          <Link href="/sales-daily">
+            <Button variant="outline" size="sm" className="h-8 text-xs gap-1.5">
+              <BarChart3 className="h-3.5 w-3.5" />POS 每日營收
+            </Button>
+          </Link>
           {finAreas.expenses && <Link href="/store-expenses">
             <Button variant="outline" size="sm" className="h-8 text-xs gap-1.5">
               <Store className="h-3.5 w-3.5" />{t('cf.tabStoreExpenses')}
