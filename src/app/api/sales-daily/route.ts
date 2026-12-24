@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getUnitContextAny } from '@/lib/auth/unit-access'
 import { generatePosKey, sha256, rollupMonth, vnDate } from '@/lib/pos-daily/fabi'
+import { FABI_CONNECTOR_VERSION } from '@/lib/pos-daily/version'
 
 const ctx = () => getUnitContextAny(['finance', 'store'])
 const deny = (status: number) => NextResponse.json({ error: status === 401 ? 'Unauthorized' : 'Forbidden' }, { status })
@@ -14,7 +15,7 @@ export async function GET(req: NextRequest) {
 
   const [keys, maps, pnl, daily] = await Promise.all([
     c.isAdmin
-      ? c.admin.from('pos_connector_keys').select('id, name, created_at, last_seen_at, last_status, revoked_at').eq('owner_id', c.ownerId).order('created_at', { ascending: false })
+      ? c.admin.from('pos_connector_keys').select('id, name, created_at, last_seen_at, last_status, revoked_at, connector_version').eq('owner_id', c.ownerId).order('created_at', { ascending: false })
       : Promise.resolve({ data: [] }),
     c.admin.from('pos_store_map').select('store_uid, store_name, store_code').eq('owner_id', c.ownerId).eq('source', 'fabi').order('store_name'),
     c.admin.from('pnl_stores').select('code, name').eq('owner_id', c.ownerId).eq('archived', false).eq('kind', 'store').order('sort'),
@@ -23,7 +24,7 @@ export async function GET(req: NextRequest) {
       .eq('owner_id', c.ownerId).eq('source', 'fabi').gte('sales_date', from).order('sales_date', { ascending: false }).limit(5000),
   ])
   return NextResponse.json({
-    isAdmin: c.isAdmin, keys: keys.data ?? [], maps: maps.data ?? [], stores: pnl.data ?? [], rows: daily.data ?? [], today: vnDate(),
+    latestVersion: FABI_CONNECTOR_VERSION, isAdmin: c.isAdmin, keys: keys.data ?? [], maps: maps.data ?? [], stores: pnl.data ?? [], rows: daily.data ?? [], today: vnDate(),
   })
 }
 

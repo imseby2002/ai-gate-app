@@ -9,7 +9,8 @@ interface Row {
 }
 interface Data {
   isAdmin: boolean
-  keys: { id: string; name: string; created_at: string; last_seen_at: string | null; last_status: string | null; revoked_at: string | null }[]
+  latestVersion: string
+  keys: { id: string; name: string; created_at: string; last_seen_at: string | null; last_status: string | null; revoked_at: string | null; connector_version: string | null }[]
   maps: { store_uid: string; store_name: string; store_code: string | null }[]
   stores: { code: string; name: string }[]
   rows: Row[]
@@ -95,7 +96,7 @@ export default function SalesDailyPage() {
             </button>
           </div>
           <ol className="text-xs text-gray-600 list-decimal pl-5 space-y-0.5">
-            <li>下載 <a href="/connector/fabi-connector.zip" className="text-emerald-700 underline">fabi-connector.zip</a>，解壓縮到固定資料夾。</li>
+            <li>下載 <a href={`/connector/fabi-connector.zip?v=${data.latestVersion}`} className="text-emerald-700 underline">fabi-connector.zip</a>（最新版 v{data.latestVersion}），解壓縮到固定資料夾；更新時覆蓋舊資料夾後，到擴充功能頁按「重新載入」。</li>
             <li>Edge 開 <code>edge://extensions</code>（Chrome 為 <code>chrome://extensions</code>），打開「開發人員模式」→「載入解壓縮」選該資料夾。</li>
             <li>按右上「產生連接器金鑰」，點擴充套件圖示貼上金鑰與系統網址後儲存。</li>
             <li>在同一個瀏覽器登入 fabi.ipos.vn 一次，按擴充套件的「立即執行」測試。之後每天越南時間 23:20 自動執行。</li>
@@ -112,11 +113,14 @@ export default function SalesDailyPage() {
           )}
           {data.keys.length === 0 ? <p className="text-xs text-gray-400">尚未建立連接器。</p> : (
             <table className="w-full text-xs">
-              <thead><tr className="text-gray-500 text-left"><th className="py-1">名稱</th><th>建立</th><th>最後連線</th><th>最後狀態</th><th /></tr></thead>
+              <thead><tr className="text-gray-500 text-left"><th className="py-1">名稱</th><th>版本</th><th>建立</th><th>最後連線</th><th>最後狀態</th><th /></tr></thead>
               <tbody>
                 {data.keys.map(k => (
                   <tr key={k.id} className="border-t">
                     <td className="py-1.5">{k.name}{k.revoked_at && <span className="ml-1 text-red-500">（已停用）</span>}</td>
+                    <td className={k.connector_version && k.connector_version !== data.latestVersion ? 'text-amber-600' : ''}>
+                      {k.connector_version ? `v${k.connector_version}` : '—'}{k.connector_version && k.connector_version !== data.latestVersion ? '（請更新）' : ''}
+                    </td>
                     <td>{when(k.created_at)}</td>
                     <td>{when(k.last_seen_at)}</td>
                     <td className="max-w-[260px] truncate" title={k.last_status ?? ''}>{k.last_status ?? '—'}</td>

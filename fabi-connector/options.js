@@ -1,6 +1,7 @@
 const $ = (id) => document.getElementById(id)
 
 async function refresh() {
+  $('ver').textContent = `v${chrome.runtime.getManifest().version}`
   const s = await chrome.storage.local.get(['appUrl', 'key', 'lastStatus', 'lastStatusAt', 'lastOk', 'company_uid', 'tokenAt'])
   $('appUrl').value = s.appUrl || 'https://feelingtea.im-tourist.com'
   $('key').value = s.key || ''

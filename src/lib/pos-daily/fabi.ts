@@ -10,14 +10,15 @@ export const sha256 = (v: string) => createHash('sha256').update(v).digest('hex'
 export const generatePosKey = () => `posk_${randomBytes(32).toString('base64url')}`
 
 /** 驗證連接器金鑰（Authorization: Bearer posk_...），回傳所屬公司 owner */
-export async function requirePosKey(req: NextRequest): Promise<{ admin: Admin; ownerId: string; keyId: string } | null> {
+export async function requirePosKey(req: NextRequest): Promise<{ admin: Admin; ownerId: string; keyId: string; version: string | null } | null> {
   const auth = req.headers.get('authorization') ?? ''
   const key = auth.replace(/^Bearer\s+/i, '').trim()
   if (!key.startsWith('posk_')) return null
   const admin = createAdminClient()
   const { data } = await admin.from('pos_connector_keys').select('id, owner_id, revoked_at').eq('key_hash', sha256(key)).maybeSingle()
   if (!data || data.revoked_at) return null
-  return { admin, ownerId: data.owner_id, keyId: data.id }
+  const version = (req.headers.get('x-connector-version') ?? '').replace(/[^0-9.]/g, '').slice(0, 20) || null
+  return { admin, ownerId: data.owner_id, keyId: data.id, version }
 }
 
 /** 越南時間的日期字串 YYYY-MM-DD */
