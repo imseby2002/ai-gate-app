@@ -16,9 +16,24 @@ export async function GET(req: NextRequest) {
     const to = re.test(sp.get('to') ?? '') ? String(sp.get('to')) : vnDate()
     const from = re.test(sp.get('from') ?? '') ? String(sp.get('from')) : to
     const store = (sp.get('store') ?? '').trim() || null
-    const { data, error } = await c.admin.rpc('pos_item_ranking', { p_owner: c.ownerId, p_from: from, p_to: to, p_store: store })
+    const [rank, matrix] = await Promise.all([
+      c.admin.rpc('pos_item_ranking', { p_owner: c.ownerId, p_from: from, p_to: to, p_store: store }),
+      sp.get('matrix') === '1' ? (async () => {
+        // PostgREST 每次最多回 1000 列，分頁取完
+        const all: unknown[] = []
+        for (let off = 0; off < 50000; off += 1000) {
+          const r = await c.admin.rpc('pos_item_store_matrix', { p_owner: c.ownerId, p_from: from, p_to: to })
+            .order('item_id').order('store_code').range(off, off + 999)
+          if (r.error) return { data: null, error: r.error }
+          all.push(...(r.data ?? []))
+          if (!r.data || r.data.length < 1000) break
+        }
+        return { data: all, error: null }
+      })() : Promise.resolve({ data: null, error: null }),
+    ])
+    const error = rank.error || matrix.error
     if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-    return NextResponse.json({ from, to, store, items: data ?? [] })
+    return NextResponse.json({ from, to, store, items: rank.data ?? [], matrix: matrix.data ?? null })
   }
   const days = Math.min(120, Math.max(1, Number(new URL(req.url).searchParams.get('days')) || 31))
   const from = new Date(Date.parse(`${vnDate()}T00:00:00Z`) - days * 86400_000).toISOString().slice(0, 10)
