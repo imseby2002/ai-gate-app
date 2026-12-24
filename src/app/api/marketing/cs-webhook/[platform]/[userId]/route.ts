@@ -1871,10 +1871,21 @@ async function buildSalesContext(
     if (properties?.length) {
       const today = new Date().toISOString().slice(0, 10)
       const future = new Date(Date.now() + 90 * 86400000).toISOString().slice(0, 10)
-      const { data: bookings } = await supabase
-        .from('bookings').select('property_id, guest_name, check_in, check_out, status, num_guests')
-        .eq('user_id', userId).in('status', ['confirmed', 'pending'])
-        .gte('check_out', today).lte('check_in', future)
+      const [{ data: bookings }, { data: blockedRows }] = await Promise.all([
+        supabase.from('bookings').select('property_id, guest_name, check_in, check_out, status, num_guests')
+          .eq('user_id', userId).in('status', ['confirmed', 'pending'])
+          .gte('check_out', today).lte('check_in', future),
+        supabase.from('blocked_dates').select('property_id, date')
+          .eq('user_id', userId).gte('date', today).lte('date', future),
+      ])
+      // 關房/平台鎖房的夜晚（owner_block 或 OTA iCal 封鎖）→ 同樣不可售
+      const closedByProp = new Map<string, Set<string>>()
+      for (const b of (blockedRows ?? []) as Array<{ property_id: string | null; date: string }>) {
+        if (!b.property_id) continue
+        let set = closedByProp.get(b.property_id)
+        if (!set) { set = new Set(); closedByProp.set(b.property_id, set) }
+        set.add(b.date)
+      }
       const lines = ['【房源與價目／訂單狀況（系統即時資料，報價一律以此為準）】']
       for (const p of properties) {
         const feeNote = p.extra_guest_fee ? `，超過加收 $${Number(p.extra_guest_fee).toLocaleString()}/人/晚` : ''
@@ -1882,12 +1893,13 @@ async function buildSalesContext(
         const dynNote = p.dynamic_pricing_enabled ? '（假日/特定日期價格另計，請客人提供入住日期以精算實際房價）' : ''
         lines.push(`\n▸ ${p.name}${p.description ? `（${p.description}）` : ''}，最多 ${p.max_guests ?? '—'} 人，基本價 $${p.base_price ?? '—'}/晚${feeNote}${bedNote}${dynNote}`)
         const pB = (bookings ?? []).filter(b => b.property_id === p.id)
-        if (!pB.length) lines.push('  近90天無訂單，全部可訂')
+        const closed = [...(closedByProp.get(p.id) ?? [])].sort()
+        if (!pB.length && !closed.length) lines.push('  近90天無訂單，全部可訂')
         else {
           // 展開成「已佔用的每一晚」清單，而不是丟原始 check_in~check_out 區間讓 AI 自己判斷
           // 重疊——退房當天算不算佔用是常見的邊界誤判，曾經導致 AI 把當天退房的空房誤判成
           // 已訂滿、把真正入住中的房間誤判成空房，直接讓客人跑掉。
-          lines.push('  已佔用的夜晚（退房當天不算佔用，當天仍可入住新客）：')
+          lines.push('  已佔用/關閉的夜晚（退房當天不算佔用，當天仍可入住新客）：')
           pB.forEach(b => {
             const nights: string[] = []
             const d = new Date(`${b.check_in}T00:00:00`)
@@ -1895,9 +1907,10 @@ async function buildSalesContext(
             while (d < end) { nights.push(d.toISOString().slice(0, 10)); d.setDate(d.getDate() + 1) }
             lines.push(`    ${nights.join('、')}（${b.guest_name}，${b.num_guests}人，${b.status}）`)
           })
+          if (closed.length) lines.push(`    ${closed.join('、')}（房東關房／平台鎖房，不可售）`)
         }
       }
-      lines.push('\n判斷是否可訂：只要客人詢問的每一晚住宿日期，都沒有出現在該房型上方的「已佔用的夜晚」清單裡，就可以接受；只要有任一晚出現在清單裡，該房型當次就不可訂。不要自己判斷日期區間是否重疊，直接比對日期是否在清單中即可。')
+      lines.push('\n判斷是否可訂：只要客人詢問的每一晚住宿日期，都沒有出現在該房型上方的「已佔用/關閉的夜晚」清單裡，就可以接受；只要有任一晚出現在清單裡（含關房），該房型當次就不可訂。不要自己判斷日期區間是否重疊，直接比對日期是否在清單中即可。')
       lines.push('若所詢問日期可訂，主動說「目前還有空房，假日訂單通常很快就滿，需要的話可以先幫您確認」以製造溫和緊迫感。')
       sections.push(lines.join('\n'))
     }

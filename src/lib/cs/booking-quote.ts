@@ -37,12 +37,21 @@ export async function buildBookingModuleQuote(
   const properties = (props ?? []) as PropRow[]
   if (!properties.length) return ''
 
+  // 給小模型明確的相對日期錨點，避免「明天」被算成過去或錯誤日期
+  const addDaysIso = (iso: string, n: number) => {
+    const d = new Date(`${iso}T00:00:00Z`)
+    if (isNaN(d.getTime())) return iso
+    return new Date(d.getTime() + n * 86400000).toISOString().slice(0, 10)
+  }
+  const tomorrowIso = addDaysIso(todayIso, 1)
+  const dayAfterIso = addDaysIso(todayIso, 2)
+
   let extracted
   try {
     const { object } = await generateObject({
       model,
       schema: ExtractSchema,
-      prompt: `今天是 ${todayIso}（Asia/Taipei）。請從客服對話抽取訂房參數，並將相對日期（如「這週末」「住兩晚」）換算為西元 YYYY-MM-DD。\n可選房型：${properties.map(p => p.name).join('、')}\n\n對話：\n${conversationText.slice(-2000)}\n\n規則：只要有 roomName 與 checkIn 即可算 enough=true；若未提及退房日或住幾晚，預設住 1 晚（即 checkOut 為 checkIn 的隔日）。roomName 請對應上面房型原文。`,
+      prompt: `日期錨點（Asia/Taipei，務必嚴格依此換算，不可自行加減）：今天=${todayIso}、明天=${tomorrowIso}、後天=${dayAfterIso}。\n請從客服對話抽取訂房參數，並將相對日期（如「這週末」「住兩晚」）換算為西元 YYYY-MM-DD。\n可選房型：${properties.map(p => p.name).join('、')}\n\n對話：\n${conversationText.slice(-2000)}\n\n規則：只要有 roomName 與 checkIn 即可算 enough=true；若未提及退房日或住幾晚，預設住 1 晚（即 checkOut 為 checkIn 的隔日）。checkIn 不可早於今天 ${todayIso}。roomName 請對應上面房型原文。`,
     })
     extracted = object
   } catch {
@@ -60,6 +69,8 @@ export async function buildBookingModuleQuote(
     }
   }
   if (!checkOut) return ''
+  // 抽到過去日期 → 多半是相對日期換算錯誤（真實案例：「明天」被算成已過的日期，查到過去空房誤報有房），不報價
+  if (checkIn < todayIso) return ''
 
   const target = norm(extracted.roomName)
   let prop = properties.find(p => norm(p.name) === target)
