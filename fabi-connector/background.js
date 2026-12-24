@@ -10,22 +10,39 @@ const VN_OFFSET_MS = 7 * 3600_000
 const RUN_HOUR_VN = 23, RUN_MIN_VN = 20
 
 // ── 取得 FABI 網頁自己的登入狀態 ─────────────────────────────
+// 只採用「FABI 回應成功」的請求所帶的登入碼，避免存到過期或錯誤的登入碼
+const pending = new Map()
 chrome.webRequest.onBeforeSendHeaders.addListener(
   (d) => {
-    const h = (d.requestHeaders || []).find(x => x.name.toLowerCase() === 'access_token')
+    if (d.method !== 'GET') return
     const u = new URL(d.url)
-    const company = u.searchParams.get('company_uid')
+    if (/\/auth\//.test(u.pathname)) return
+    const h = (d.requestHeaders || []).find(x => x.name.toLowerCase() === 'access_token')
+    if (!h?.value) return
     const brand = u.searchParams.get('brand_uid') || u.searchParams.get('list_brand_uid')
-    const patch = {}
-    // 刷新登入的請求帶的是舊 token，不採用
-    if (h?.value && !/\/auth\//.test(u.pathname)) { patch.token = h.value; patch.tokenAt = Date.now() }
-    if (company) patch.company_uid = company
-    if (brand && /^[0-9a-f-]{36}$/i.test(brand)) patch.brand_uid = brand
-    if (Object.keys(patch).length) chrome.storage.local.set(patch)
+    pending.set(d.requestId, {
+      token: h.value,
+      company_uid: u.searchParams.get('company_uid'),
+      brand_uid: brand && /^[0-9a-f-]{36}$/i.test(brand) ? brand : null,
+    })
+    if (pending.size > 200) pending.delete(pending.keys().next().value)
   },
   { urls: [`${API}/*`] },
   ['requestHeaders', 'extraHeaders'],
 )
+chrome.webRequest.onCompleted.addListener(
+  (d) => {
+    const p = pending.get(d.requestId)
+    pending.delete(d.requestId)
+    if (!p || d.statusCode < 200 || d.statusCode >= 300) return
+    const patch = { token: p.token, tokenAt: Date.now() }
+    if (p.company_uid) patch.company_uid = p.company_uid
+    if (p.brand_uid) patch.brand_uid = p.brand_uid
+    chrome.storage.local.set(patch)
+  },
+  { urls: [`${API}/*`] },
+)
+chrome.webRequest.onErrorOccurred.addListener((d) => { pending.delete(d.requestId) }, { urls: [`${API}/*`] })
 
 // ── 排程 ───────────────────────────────────────────────────
 function nextRunAt() {
@@ -79,12 +96,20 @@ async function run(trigger) {
     const dates = plan.dates || []
     if (!dates.length) { await setStatus(`${trigger}：沒有需要抓的日期`, true); return { ok: true } }
 
-    const auth = await ensureFabiAuth()
-    await refreshToken(auth)
+    let auth = await ensureFabiAuth(false)
     const done = []
     try {
       for (const date of dates) {
-        const r = await fetchDay(auth, date)
+        let r
+        try {
+          r = await fetchDay(auth, date)
+        } catch (e) {
+          if (!e?.authFailed || auth.retried) throw e
+          // 登入碼失效：重新整理 FABI 分頁取得新的登入碼後重試一次
+          const fresh = await ensureFabiAuth(true, auth.tabId)
+          auth = { ...fresh, createdTab: auth.createdTab || fresh.createdTab, retried: true }
+          r = await fetchDay(auth, date)
+        }
         const res = await appFetch(app, cfg.key, '/api/connector/pos/ingest', { method: 'POST', body: JSON.stringify(r) })
         done.push(`${date}：${res.stores} 店 / Net ${Math.round(res.net).toLocaleString('vi-VN')}${res.unmapped?.length ? `（${res.unmapped.length} 店未對應）` : ''}`)
       }
@@ -114,11 +139,12 @@ async function appFetch(app, key, path, init = {}) {
 
 // 取得 FABI 分頁與登入狀態：優先用已開著的 FABI 分頁；沒有就在背景開一個報表分頁，讓 FABI 網頁自己刷新登入。
 // 之後的報表請求都在這個 FABI 分頁裡發出（與 FABI 網頁自己發的請求完全相同的來源與 Cookie）。
-async function ensureFabiAuth() {
+async function ensureFabiAuth(force, tabId) {
   const keys = ['token', 'tokenAt', 'company_uid', 'brand_uid']
-  const open = (await chrome.tabs.query({ url: 'https://fabi.ipos.vn/*' })).find(t => t.id && !/\/login/.test(t.url || ''))
+  const tabs = await chrome.tabs.query({ url: 'https://fabi.ipos.vn/*' })
+  const open = tabs.find(t => t.id === tabId) || tabs.find(t => t.id && !/\/login/.test(t.url || ''))
   const s = await chrome.storage.local.get(keys)
-  if (open && s.token && s.company_uid && s.brand_uid && Date.now() - (s.tokenAt || 0) < 20 * 60_000) {
+  if (!force && open && s.token && s.company_uid && s.brand_uid && Date.now() - (s.tokenAt || 0) < 20 * 60_000) {
     return { ...s, tabId: open.id, createdTab: false }
   }
   const startedAt = Date.now()
@@ -139,31 +165,6 @@ async function ensureFabiAuth() {
   }
 }
 
-// 在 FABI 分頁內呼叫 FABI 自己的刷新登入，取得目前有效的 token（與 FABI 網頁的做法相同）
-async function refreshToken(auth) {
-  const [res] = await chrome.scripting.executeScript({
-    target: { tabId: auth.tabId },
-    world: 'MAIN',
-    func: async (u, h) => {
-      try {
-        const r = await fetch(u, { method: 'POST', headers: h, body: '{}', credentials: 'include' })
-        return { status: r.status, text: await r.text() }
-      } catch (e) { return { status: 0, text: String(e) } }
-    },
-    args: [`${API}/api/iam/v1/auth/session/refresh`, { 'Content-Type': 'application/json', access_token: auth.token, 'x-client-type': 'web' }],
-  })
-  const { status, text } = res?.result || {}
-  let j = null
-  try { j = JSON.parse(text) } catch { /* 非 JSON */ }
-  const token = j?.data?.token
-  if (status >= 200 && status < 300 && token) {
-    auth.token = token
-    await chrome.storage.local.set({ token, tokenAt: Date.now() })
-    return
-  }
-  throw new Error(`FABI 登入已過期，請在這個瀏覽器重新登入 fabi.ipos.vn（${j?.error?.message || status}）`)
-}
-
 function fabiHeaders(auth) {
   return { access_token: auth.token, fabi_type: 'pos-cms', 'x-client-type': 'web', 'x-client-timezone': String(VN_OFFSET_MS), 'accept-language': 'en' }
 }
@@ -181,12 +182,16 @@ async function fabiGet(auth, path, params) {
     args: [url, fabiHeaders(auth)],
   })
   const { status, text } = res?.result || { status: 0, text: '' }
-  if (status === 401 || status === 403) throw new Error('FABI 拒絕存取（登入可能已過期），請在這個瀏覽器重新登入 fabi.ipos.vn')
   let j = null
   try { j = JSON.parse(text) } catch { /* 非 JSON */ }
   if (status < 200 || status >= 300) {
     const why = j?.error?.message || j?.message || text.slice(0, 160)
-    throw new Error(`FABI 回應 ${status}（${path.split('/').pop()}）：${why}`)
+    const authFailed = status === 401 || status === 403 || /đăng nhập|login|token/i.test(why)
+    const err = new Error(authFailed
+      ? `FABI 拒絕存取（${status}：${why}），請在這個瀏覽器重新登入 fabi.ipos.vn 後再試`
+      : `FABI 回應 ${status}（${path.split('/').pop()}）：${why}`)
+    err.authFailed = authFailed
+    throw err
   }
   return j?.data
 }
