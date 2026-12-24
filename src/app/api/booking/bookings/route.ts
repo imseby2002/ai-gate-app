@@ -16,10 +16,14 @@ export async function GET(req: NextRequest) {
   const from        = sp.get('from')  // YYYY-MM-DD
   const to          = sp.get('to')
   const limit       = Math.min(parseInt(sp.get('limit') ?? '100'), 500)
+  const slim        = sp.get('slim') === '1'
+
+  // slim：日曆/列表只需的欄位，排除 raw_data 等大型 jsonb，payload 大幅縮小、換月更快
+  const SLIM_COLS = 'id, property_id, guest_name, guest_phone, check_in, check_out, status, platform, source, num_guests, total_price, currency, is_paid, deposit_amount, ical_missing_since, properties(id, name, room_count)'
 
   let q = supabase
     .from('bookings')
-    .select('*, properties(id, name, room_count)')
+    .select(slim ? SLIM_COLS : '*, properties(id, name, room_count)')
     .eq('user_id', ctx.ownerId)
     .order('check_in', { ascending: false })
     .limit(limit)

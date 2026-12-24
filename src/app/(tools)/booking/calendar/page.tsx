@@ -156,7 +156,7 @@ export default function CalendarPage() {
     const from = `${year}-${String(month + 1).padStart(2, '0')}-01`
     const lastDay = getDaysInMonth(year, month)
     const to = `${year}-${String(month + 1).padStart(2, '0')}-${lastDay}`
-    const params = new URLSearchParams({ from, to, limit: '500' })
+    const params = new URLSearchParams({ from, to, limit: '500', slim: '1' })
     if (filterProp) params.set('property_id', filterProp)
     const [bk, bl] = await Promise.all([
       fetch(`/api/booking/bookings?${params}`).then(r => r.json()),
