@@ -104,7 +104,7 @@ async function run(trigger) {
 }
 
 async function appFetch(app, key, path, init = {}) {
-  const r = await fetch(app + path, { ...init, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}`, ...(init.headers || {}) } })
+  const r = await fetch(app + path, { ...init, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}`, 'x-connector-version': chrome.runtime.getManifest().version, ...(init.headers || {}) } })
   const j = await r.json().catch(() => ({}))
   if (!r.ok) throw new Error(j.error || `AI-GATE 回應 ${r.status}`)
   return j
