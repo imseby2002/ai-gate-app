@@ -1,0 +1,70 @@
+// POS 每日營收（FABI）管理：連接器金鑰、門市對應、每日彙總
+import { NextRequest, NextResponse } from 'next/server'
+import { getUnitContextAny } from '@/lib/auth/unit-access'
+import { generatePosKey, sha256, rollupMonth, vnDate } from '@/lib/pos-daily/fabi'
+
+const ctx = () => getUnitContextAny(['finance', 'store'])
+const deny = (status: number) => NextResponse.json({ error: status === 401 ? 'Unauthorized' : 'Forbidden' }, { status })
+
+export async function GET(req: NextRequest) {
+  const c = await ctx()
+  if (!c.ok) return deny(c.status)
+  const days = Math.min(120, Math.max(1, Number(new URL(req.url).searchParams.get('days')) || 31))
+  const from = new Date(Date.parse(`${vnDate()}T00:00:00Z`) - days * 86400_000).toISOString().slice(0, 10)
+
+  const [keys, maps, pnl, daily] = await Promise.all([
+    c.isAdmin
+      ? c.admin.from('pos_connector_keys').select('id, name, created_at, last_seen_at, last_status, revoked_at').eq('owner_id', c.ownerId).order('created_at', { ascending: false })
+      : Promise.resolve({ data: [] }),
+    c.admin.from('pos_store_map').select('store_uid, store_name, store_code').eq('owner_id', c.ownerId).eq('source', 'fabi').order('store_name'),
+    c.admin.from('pnl_stores').select('code, name').eq('owner_id', c.ownerId).eq('archived', false).eq('kind', 'store').order('sort'),
+    c.admin.from('pos_daily_stores')
+      .select('sales_date, store_uid, store_name, store_code, tran_count, revenue_gross, revenue_net, discount_amount, partner_marketing_amount, imported_at')
+      .eq('owner_id', c.ownerId).eq('source', 'fabi').gte('sales_date', from).order('sales_date', { ascending: false }).limit(5000),
+  ])
+  return NextResponse.json({
+    isAdmin: c.isAdmin, keys: keys.data ?? [], maps: maps.data ?? [], stores: pnl.data ?? [], rows: daily.data ?? [], today: vnDate(),
+  })
+}
+
+export async function POST(req: NextRequest) {
+  const c = await ctx()
+  if (!c.ok) return deny(c.status)
+  const b = await req.json().catch(() => ({}))
+
+  if (b.action === 'create_key' || b.action === 'revoke_key') {
+    if (!c.isAdmin) return deny(403)
+    if (b.action === 'create_key') {
+      const key = generatePosKey()
+      const { error } = await c.admin.from('pos_connector_keys').insert({
+        owner_id: c.ownerId, name: String(b.name ?? '').trim().slice(0, 60) || 'FABI 連接器', key_hash: sha256(key), created_by: c.userId,
+      })
+      if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+      return NextResponse.json({ ok: true, key })
+    }
+    await c.admin.from('pos_connector_keys').update({ revoked_at: new Date().toISOString() }).eq('id', String(b.id ?? '')).eq('owner_id', c.ownerId)
+    return NextResponse.json({ ok: true })
+  }
+
+  if (b.action === 'set_map') {
+    if (!c.isAdmin) return deny(403)
+    const uid = String(b.store_uid ?? '')
+    const code = String(b.store_code ?? '').trim() || null
+    if (code) {
+      const { data: s } = await c.admin.from('pnl_stores').select('code').eq('owner_id', c.ownerId).eq('code', code).maybeSingle()
+      if (!s) return NextResponse.json({ error: '門市不存在' }, { status: 400 })
+    }
+    const { data: prev } = await c.admin.from('pos_store_map').select('store_code').eq('owner_id', c.ownerId).eq('source', 'fabi').eq('store_uid', uid).maybeSingle()
+    await c.admin.from('pos_store_map').update({ store_code: code, updated_at: new Date().toISOString() }).eq('owner_id', c.ownerId).eq('source', 'fabi').eq('store_uid', uid)
+    await c.admin.from('pos_daily_stores').update({ store_code: code }).eq('owner_id', c.ownerId).eq('source', 'fabi').eq('store_uid', uid)
+    await c.admin.from('pos_daily_items').update({ store_code: code }).eq('owner_id', c.ownerId).eq('source', 'fabi').eq('store_uid', uid)
+    // 重算受影響月份的品項彙總（新舊門市都要）
+    const { data: ds } = await c.admin.from('pos_daily_stores').select('sales_date').eq('owner_id', c.ownerId).eq('source', 'fabi').eq('store_uid', uid)
+    const months = Array.from(new Set((ds ?? []).map(d => String(d.sales_date).slice(0, 7))))
+    const codes = [code, prev?.store_code as string | null].filter((x): x is string => !!x)
+    for (const ym of months) await rollupMonth(c.admin, c.ownerId, ym, codes)
+    return NextResponse.json({ ok: true })
+  }
+
+  return NextResponse.json({ error: 'unknown action' }, { status: 400 })
+}

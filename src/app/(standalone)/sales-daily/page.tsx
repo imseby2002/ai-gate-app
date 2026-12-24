@@ -1,0 +1,199 @@
+'use client'
+
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
+import { Loader2, KeyRound, Copy, Check, Store, RefreshCw, ChevronDown, ChevronRight, AlertTriangle, Plug } from 'lucide-react'
+
+interface Row {
+  sales_date: string; store_uid: string; store_name: string; store_code: string | null
+  tran_count: number; revenue_gross: number; revenue_net: number; discount_amount: number; partner_marketing_amount: number; imported_at: string
+}
+interface Data {
+  isAdmin: boolean
+  keys: { id: string; name: string; created_at: string; last_seen_at: string | null; last_status: string | null; revoked_at: string | null }[]
+  maps: { store_uid: string; store_name: string; store_code: string | null }[]
+  stores: { code: string; name: string }[]
+  rows: Row[]
+  today: string
+}
+
+const fmt = (n: number) => Math.round(Number(n) || 0).toLocaleString('vi-VN')
+const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleString('zh-TW', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—')
+
+export default function SalesDailyPage() {
+  const [data, setData] = useState<Data | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [forbidden, setForbidden] = useState(false)
+  const [days, setDays] = useState(31)
+  const [newKey, setNewKey] = useState('')
+  const [copied, setCopied] = useState(false)
+  const [open, setOpen] = useState<string>('')
+  const [busy, setBusy] = useState(false)
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    try {
+      const r = await fetch(`/api/sales-daily?days=${days}`)
+      if (r.status === 403 || r.status === 401) { setForbidden(true); return }
+      setData(await r.json())
+    } finally { setLoading(false) }
+  }, [days])
+  useEffect(() => { load() }, [load])
+
+  const post = async (body: Record<string, unknown>) => {
+    setBusy(true)
+    try {
+      const r = await fetch('/api/sales-daily', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok) { alert(j.error || '操作失敗'); return null }
+      return j
+    } finally { setBusy(false) }
+  }
+
+  const createKey = async () => {
+    const name = prompt('連接器名稱（例如：辦公室電腦 Edge）', '辦公室電腦')
+    if (name === null) return
+    const j = await post({ action: 'create_key', name })
+    if (j?.key) { setNewKey(j.key); load() }
+  }
+
+  const byDate = useMemo(() => {
+    const m = new Map<string, Row[]>()
+    for (const r of data?.rows ?? []) m.set(r.sales_date, [...(m.get(r.sales_date) ?? []), r])
+    return Array.from(m.entries()).sort((a, b) => b[0].localeCompare(a[0]))
+  }, [data?.rows])
+
+  const unmapped = (data?.maps ?? []).filter(m => !m.store_code)
+  const storeName = (code: string | null) => data?.stores.find(s => s.code === code)?.name ?? code ?? ''
+
+  if (forbidden) return <div className="flex h-full items-center justify-center p-8 text-sm text-gray-500">僅總務或門市單位可使用</div>
+  if (loading && !data) return <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-gray-400" /></div>
+  if (!data) return null
+
+  return (
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 space-y-5">
+      <div className="flex items-center gap-3">
+        <div className="w-10 h-10 rounded-xl bg-emerald-100 flex items-center justify-center"><Store className="h-5 w-5 text-emerald-600" /></div>
+        <div>
+          <h1 className="text-2xl font-bold">POS 每日營收（FABI）</h1>
+          <p className="text-sm text-gray-500">由瀏覽器連接器每天越南時間 23:20 自動從 FABI 匯入；漏抓的日子會自動補（最近 14 天）。日期以越南時間計。</p>
+        </div>
+        <div className="ml-auto flex items-center gap-2">
+          <select value={days} onChange={e => setDays(Number(e.target.value))} className="h-9 rounded-lg border border-gray-200 bg-white px-2 text-sm">
+            {[7, 31, 62, 120].map(d => <option key={d} value={d}>近 {d} 天</option>)}
+          </select>
+          <button onClick={load} className="h-9 px-3 rounded-lg border border-gray-200 text-sm flex items-center gap-1"><RefreshCw className="h-4 w-4" />重新整理</button>
+        </div>
+      </div>
+
+      {data.isAdmin && (
+        <div className="rounded-xl border border-gray-200 bg-white p-4 space-y-3">
+          <div className="flex items-center gap-2">
+            <Plug className="h-4 w-4 text-gray-500" />
+            <h2 className="font-semibold text-sm">瀏覽器連接器</h2>
+            <button onClick={createKey} disabled={busy} className="ml-auto h-8 px-3 rounded-lg bg-emerald-600 text-white text-xs flex items-center gap-1 disabled:opacity-50">
+              <KeyRound className="h-3.5 w-3.5" />產生連接器金鑰
+            </button>
+          </div>
+          <ol className="text-xs text-gray-600 list-decimal pl-5 space-y-0.5">
+            <li>下載 <a href="/connector/fabi-connector.zip" className="text-emerald-700 underline">fabi-connector.zip</a>，解壓縮到固定資料夾。</li>
+            <li>Edge 開 <code>edge://extensions</code>（Chrome 為 <code>chrome://extensions</code>），打開「開發人員模式」→「載入解壓縮」選該資料夾。</li>
+            <li>按右上「產生連接器金鑰」，點擴充套件圖示貼上金鑰與系統網址後儲存。</li>
+            <li>在同一個瀏覽器登入 fabi.ipos.vn 一次，按擴充套件的「立即執行」測試。之後每天越南時間 23:20 自動執行。</li>
+          </ol>
+          {newKey && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs space-y-2">
+              <div className="font-medium text-amber-800">金鑰只顯示這一次，請複製貼到擴充套件的設定頁：</div>
+              <div className="flex items-center gap-2">
+                <code className="flex-1 break-all bg-white border rounded px-2 py-1">{newKey}</code>
+                <button onClick={() => { navigator.clipboard.writeText(newKey); setCopied(true); setTimeout(() => setCopied(false), 1500) }}
+                  className="h-7 px-2 rounded border bg-white flex items-center gap-1">{copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}複製</button>
+              </div>
+            </div>
+          )}
+          {data.keys.length === 0 ? <p className="text-xs text-gray-400">尚未建立連接器。</p> : (
+            <table className="w-full text-xs">
+              <thead><tr className="text-gray-500 text-left"><th className="py-1">名稱</th><th>建立</th><th>最後連線</th><th>最後狀態</th><th /></tr></thead>
+              <tbody>
+                {data.keys.map(k => (
+                  <tr key={k.id} className="border-t">
+                    <td className="py-1.5">{k.name}{k.revoked_at && <span className="ml-1 text-red-500">（已停用）</span>}</td>
+                    <td>{when(k.created_at)}</td>
+                    <td>{when(k.last_seen_at)}</td>
+                    <td className="max-w-[260px] truncate" title={k.last_status ?? ''}>{k.last_status ?? '—'}</td>
+                    <td className="text-right">{!k.revoked_at && (
+                      <button onClick={async () => { if (confirm('停用這把金鑰？使用它的連接器將無法再上傳。')) { await post({ action: 'revoke_key', id: k.id }); load() } }}
+                        className="text-red-500 hover:underline">停用</button>
+                    )}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
+
+      {data.maps.length > 0 && (
+        <div className="rounded-xl border border-gray-200 bg-white p-4 space-y-2">
+          <div className="flex items-center gap-2">
+            <h2 className="font-semibold text-sm">FABI 門市對應</h2>
+            {unmapped.length > 0 && <span className="text-xs text-amber-600 flex items-center gap-1"><AlertTriangle className="h-3.5 w-3.5" />{unmapped.length} 家尚未對應，營收不會算進門市</span>}
+          </div>
+          <div className="grid sm:grid-cols-2 gap-x-6 gap-y-1.5">
+            {data.maps.map(m => (
+              <div key={m.store_uid} className="flex items-center gap-2 text-xs">
+                <span className="flex-1 truncate" title={m.store_name}>{m.store_name}</span>
+                <select value={m.store_code ?? ''} disabled={!data.isAdmin || busy}
+                  onChange={async e => { await post({ action: 'set_map', store_uid: m.store_uid, store_code: e.target.value }); load() }}
+                  className={`h-7 rounded border px-1 ${m.store_code ? 'border-gray-200' : 'border-amber-300 bg-amber-50'}`}>
+                  <option value="">（未對應）</option>
+                  {data.stores.map(s => <option key={s.code} value={s.code}>{s.code}・{s.name}</option>)}
+                </select>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="rounded-xl border border-gray-200 bg-white">
+        {byDate.length === 0 ? <p className="p-8 text-center text-sm text-gray-400">尚無資料。安裝並設定連接器後，會在越南時間 23:20 自動匯入。</p> : (
+          <table className="w-full text-sm">
+            <thead className="bg-gray-50 text-gray-500 text-xs"><tr>
+              <th className="text-left px-3 py-2">日期</th><th className="text-right px-3">門市數</th><th className="text-right px-3">單數</th>
+              <th className="text-right px-3">Gross</th><th className="text-right px-3">折扣</th><th className="text-right px-3">Net</th><th className="text-right px-3">匯入時間</th>
+            </tr></thead>
+            <tbody>
+              {byDate.map(([d, rows]) => {
+                const sum = (k: keyof Row) => rows.reduce((a, r) => a + Number(r[k] || 0), 0)
+                const isOpen = open === d
+                return (
+                  <Fragment key={d}>
+                    <tr className="border-t cursor-pointer hover:bg-gray-50" onClick={() => setOpen(isOpen ? '' : d)}>
+                      <td className="px-3 py-2 flex items-center gap-1">{isOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}{d}</td>
+                      <td className="text-right px-3">{rows.length}</td>
+                      <td className="text-right px-3">{fmt(sum('tran_count'))}</td>
+                      <td className="text-right px-3">{fmt(sum('revenue_gross'))}</td>
+                      <td className="text-right px-3">{fmt(sum('discount_amount'))}</td>
+                      <td className="text-right px-3 font-medium">{fmt(sum('revenue_net'))}</td>
+                      <td className="text-right px-3 text-xs text-gray-400">{when(rows.map(r => r.imported_at).sort().pop())}</td>
+                    </tr>
+                    {isOpen && [...rows].sort((a, b) => b.revenue_net - a.revenue_net).map(r => (
+                      <tr key={d + r.store_uid} className="bg-gray-50/60 text-xs">
+                        <td className="pl-8 py-1.5">{r.store_code ? `${r.store_code}・${storeName(r.store_code)}` : <span className="text-amber-600">{r.store_name}（未對應）</span>}</td>
+                        <td />
+                        <td className="text-right px-3">{fmt(r.tran_count)}</td>
+                        <td className="text-right px-3">{fmt(r.revenue_gross)}</td>
+                        <td className="text-right px-3">{fmt(r.discount_amount)}</td>
+                        <td className="text-right px-3">{fmt(r.revenue_net)}</td>
+                        <td />
+                      </tr>
+                    ))}
+                  </Fragment>
+                )
+              })}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  )
+}
