@@ -70,48 +70,76 @@ export async function GET(req: NextRequest) {
   const to = sp.get('to')
   const platform = sp.get('platform')
 
-  // 目前真人接管中的客戶——與 cs-webhook 的 hasOpenHandoff 用同一套規則（src/lib/cs/handoff.ts），
-  // 不然會顯示已接管、實際上 AI 早就在回了，員工誤以為有人在處理。
-  const staleCutoff = new Date(Date.now() - 2 * 3600_000).toISOString()
-  const [{ data: openTickets }, idleMinutes] = await Promise.all([
-    supabase
-      .from('cs_tickets').select('from_id, subject, created_at')
-      .eq('user_id', ctx.ownerId).eq('intent', '人工客服請求')
-      .in('status', ['open', 'in_progress'])
-      .gte('created_at', staleCutoff),
-    getHumanIdleMinutes(supabase, ctx.ownerId),
-  ])
-  const takeoverSet = new Set((openTickets ?? [])
-    .filter(t => isHandoffActive(t as { subject: string | null; created_at: string }, idleMinutes))
-    .map(t => t.from_id))
-
-  const alertMap = new Map<string, AlertInfo>()
-  {
+  // 接管狀態與提醒工單：跟下面的訊息查詢同時進行，不必等它查完才開始查訊息（切換客戶較快）
+  const metaPromise = (async () => {
+    // 目前真人接管中的客戶——與 cs-webhook 的 hasOpenHandoff 用同一套規則（src/lib/cs/handoff.ts），
+    // 不然會顯示已接管、實際上 AI 早就在回了，員工誤以為有人在處理。
+    const staleCutoff = new Date(Date.now() - 2 * 3600_000).toISOString()
     let aq = supabase
       .from('cs_tickets').select('id, from_id, intent, subject, created_at')
       .eq('user_id', ctx.ownerId)
       .in('status', ['open', 'in_progress'])
       .order('created_at', { ascending: false }).limit(500)
     if (to) aq = aq.eq('from_id', to)
-    const { data: alertRows } = await aq
-    for (const r of alertRows ?? []) {
-      if (!r.from_id || r.subject === STAFF_ACTIVE_SUBJECT) continue
-      // 一般工單只提醒 7 天內的；手動標記與付款確認要等處理完才消失
-      const recent = new Date(r.created_at).getTime() >= Date.now() - ALERT_DAYS * 86_400_000
-      if (!recent && !PERSISTENT_TICKET_INTENTS.includes(r.intent ?? '')) continue
-      const a = alertMap.get(r.from_id) ?? { intents: [], ticketIds: [], notes: [] }
-      a.ticketIds.push(r.id)
-      if (r.intent === MANUAL_FLAG_INTENT && r.subject) a.notes.push(r.subject)
-      if (r.intent && !a.intents.includes(r.intent)) a.intents.push(r.intent)
-      alertMap.set(r.from_id, a)
+    const [{ data: openTickets }, idleMinutes, { data: alertRows }] = await Promise.all([
+      supabase
+        .from('cs_tickets').select('from_id, subject, created_at')
+        .eq('user_id', ctx.ownerId).eq('intent', '人工客服請求')
+        .in('status', ['open', 'in_progress'])
+        .gte('created_at', staleCutoff),
+      getHumanIdleMinutes(supabase, ctx.ownerId),
+      aq,
+    ])
+    const takeoverSet = new Set((openTickets ?? [])
+      .filter(t => isHandoffActive(t as { subject: string | null; created_at: string }, idleMinutes))
+      .map(t => t.from_id))
+
+    const alertMap = new Map<string, AlertInfo>()
+    {
+      for (const r of alertRows ?? []) {
+        if (!r.from_id || r.subject === STAFF_ACTIVE_SUBJECT) continue
+        // 一般工單只提醒 7 天內的；手動標記與付款確認要等處理完才消失
+        const recent = new Date(r.created_at).getTime() >= Date.now() - ALERT_DAYS * 86_400_000
+        if (!recent && !PERSISTENT_TICKET_INTENTS.includes(r.intent ?? '')) continue
+        const a = alertMap.get(r.from_id) ?? { intents: [], ticketIds: [], notes: [] }
+        a.ticketIds.push(r.id)
+        if (r.intent === MANUAL_FLAG_INTENT && r.subject) a.notes.push(r.subject)
+        if (r.intent && !a.intents.includes(r.intent)) a.intents.push(r.intent)
+        alertMap.set(r.from_id, a)
+      }
     }
-  }
+    return { takeoverSet, alertMap }
+  })()
+  metaPromise.catch(() => {})  // 提早回傳（例如 part=profile）時不留未處理的 rejection
 
   // ── 單一對話 thread ────────────────────────────────────────────────────────
   if (to && platform) {
     // 預設載入最新 50 則（每次開啟或送出都會重載，筆數影響 Supabase 流量）；before＝往前載入更早的訊息；around＝從搜尋結果開啟，載入該則訊息前後
     const before = sp.get('before')
     const around = sp.get('around')
+    const custPromise = supabase
+      .from('cs_customers')
+      .select('summary, summarized_at, name, facts')
+      .eq('user_id', ctx.ownerId).eq('platform', platform).eq('from_id', to).eq('industry', industry)
+      .maybeSingle()
+    // part=profile：只回訂房／預約／CRM 資訊（收件匣先顯示對話，再另外補這些，切換客戶不用等）
+    if (sp.get('part') === 'profile') {
+      const [{ data: custRow }, { data: recent }] = await Promise.all([
+        custPromise,
+        supabase.from('cs_messages').select('message').eq('user_id', ctx.ownerId).eq('platform', platform).eq('from_id', to)
+          .order('created_at', { ascending: false }).limit(THREAD_PAGE),
+      ])
+      const facts = custRow?.facts as Record<string, unknown> | null
+      const [booking, reservation, crmContactId] = await Promise.all([
+        findGuestBooking(createAdminClient(), ctx.ownerId, facts, custRow?.name).catch(() => null),
+        findGuestReservation(ctx.ownerId, {
+          phones: [String(facts?.phone ?? ''), ...extractPhones((recent ?? []).map(r => r.message as string | null))],
+          names: [String(facts?.confirmedName ?? ''), custRow?.name],
+        }).catch(() => null),
+        findCrmContactId(ctx.ownerId, platform, to).catch(() => null),
+      ])
+      return NextResponse.json({ booking, reservation, crmContactId })
+    }
     const base = () => supabase
       .from('cs_messages')
       .select('*')
@@ -209,11 +237,7 @@ export async function GET(req: NextRequest) {
         })
       }
     }
-    const { data: custRow } = await supabase
-      .from('cs_customers')
-      .select('summary, summarized_at, name, facts')
-      .eq('user_id', ctx.ownerId).eq('platform', platform).eq('from_id', to).eq('industry', industry)
-      .maybeSingle()
+    const [{ data: custRow }, { takeoverSet, alertMap }] = await Promise.all([custPromise, metaPromise])
     // 往前翻頁、或前端輪詢（lite=1）時不重查訂房／預約／CRM
     const lite = sp.get('lite') === '1'
     const facts = custRow?.facts as Record<string, unknown> | null
@@ -234,6 +258,7 @@ export async function GET(req: NextRequest) {
   }
 
   // ── 對話清單 ────────────────────────────────────────────────────────────────
+  const { takeoverSet, alertMap } = await metaPromise
   const limit = Math.min(parseInt(sp.get('limit') ?? '500'), 1000)
   let q = supabase
     .from('cs_customers')

@@ -175,7 +175,15 @@ export function CsInbox({ initialIndustry, initialTarget }: { initialIndustry: s
   const loadThread = useCallback(async (c: Conversation, silent = false, around?: string | null) => {
     if (!silent) setLoadingThread(true)
     try {
-      const res = await fetch(threadUrl(c) + (around ? `&around=${encodeURIComponent(around)}` : '') + (silent ? '&lite=1' : ''))
+      // 對話一律 lite（不查訂房／預約／CRM），畫面先出來；切換對話時客戶資料另外補
+      if (!silent) void (async () => {
+        try {
+          const pr = await fetch(threadUrl(c) + '&part=profile').then(r => r.json())
+          if (activeKeyRef.current !== `${c.platform}:${c.from_id}`) return
+          setExtras(prev => ({ alert: prev?.alert ?? null, booking: pr.booking ?? null, reservation: pr.reservation ?? null, crmContactId: pr.crmContactId ?? null }))
+        } catch { /* 客戶資料補不到不影響對話 */ }
+      })()
+      const res = await fetch(threadUrl(c) + (around ? `&around=${encodeURIComponent(around)}` : '') + '&lite=1')
       const data = await res.json()
       if (activeKeyRef.current !== `${c.platform}:${c.from_id}`) return
       const fresh: Bubble[] = data.bubbles ?? []
