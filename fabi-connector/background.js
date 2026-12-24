@@ -173,22 +173,32 @@ async function fabiGet(auth, path, params) {
   const [res] = await chrome.scripting.executeScript({
     target: { tabId: auth.tabId },
     world: 'MAIN',
+    // 與 FABI 網頁相同：不帶 Cookie（axios 預設）；若被拒再試一次帶 Cookie
     func: async (u, h) => {
-      try {
-        const r = await fetch(u, { headers: h, credentials: 'include' })
-        return { status: r.status, text: await r.text() }
-      } catch (e) { return { status: 0, text: String(e) } }
+      const tries = []
+      for (const credentials of ['omit', 'include']) {
+        try {
+          const r = await fetch(u, { headers: h, credentials, cache: 'no-store' })
+          const text = await r.text()
+          if (r.ok) return { status: r.status, text, tries }
+          tries.push(`${credentials}:${r.status}`)
+          if (credentials === 'include') return { status: r.status, text, tries }
+        } catch (e) {
+          tries.push(`${credentials}:${String(e).slice(0, 40)}`)
+          if (credentials === 'include') return { status: 0, text: String(e), tries }
+        }
+      }
     },
     args: [url, fabiHeaders(auth)],
   })
-  const { status, text } = res?.result || { status: 0, text: '' }
+  const { status, text, tries = [] } = res?.result || { status: 0, text: '' }
   let j = null
   try { j = JSON.parse(text) } catch { /* 非 JSON */ }
   if (status < 200 || status >= 300) {
     const why = j?.error?.message || j?.message || text.slice(0, 160)
     const authFailed = status === 401 || status === 403 || /đăng nhập|login|token/i.test(why)
     const err = new Error(authFailed
-      ? `FABI 拒絕存取（${status}：${why}），請在這個瀏覽器重新登入 fabi.ipos.vn 後再試`
+      ? `FABI 拒絕存取（${status}：${why}；${tries.join(',')}；token ${String(auth.token || '').length} 字，${Math.round((Date.now() - (auth.tokenAt || 0)) / 1000)} 秒前取得），請在這個瀏覽器重新登入 fabi.ipos.vn 後再試`
       : `FABI 回應 ${status}（${path.split('/').pop()}）：${why}`)
     err.authFailed = authFailed
     throw err
