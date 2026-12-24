@@ -40,6 +40,7 @@ export const UNIT_AREAS: UnitArea[] = [
       { href: '/finance?tab=pricing', label: '物料定價', description: '原料、設備、耗材之工廠進貨價、門市價與經銷價（出納專責統籌管理）' },
       { href: '/store-expenses', label: '門市費用', description: '門市水電瓦斯冰塊費用管理、收支明細與廠商填報' },
       { href: '/vendors', label: '廠商資料', description: '供應商基本資料、採購紀錄、結帳日與專屬免登入填報端' },
+      { href: '/sales-daily', label: 'POS 每日營收', description: 'FABI／iPOS 每日門市營收與品項銷量，由瀏覽器連接器自動匯入' },
     ],
   },
   {
@@ -157,6 +158,7 @@ export const UNIT_AREAS_VI: UnitArea[] = [
       { href: '/finance?tab=pricing', label: 'Định giá nguyên vật liệu', description: 'Giá nhập xưởng, giá bán chi nhánh và đại lý (Thủ quỹ quản lý chuyên trách)' },
       { href: '/store-expenses', label: 'Chi phí chi nhánh', description: 'Quản lý chi phí điện nước gas đá lạnh cửa hàng & kê khai từ nhà cung cấp' },
       { href: '/vendors', label: 'Nhà cung cấp', description: 'Thông tin nhà cung cấp, lịch sử mua hàng, ngày thanh toán & trang kê khai' },
+      { href: '/sales-daily', label: 'Doanh thu POS hằng ngày', description: 'Doanh thu cửa hàng và món bán hằng ngày từ FABI/iPOS, tự nhập qua connector trình duyệt' },
     ],
   },
   {
@@ -274,6 +276,7 @@ export const UNIT_AREAS_EN: UnitArea[] = [
       { href: '/finance?tab=pricing', label: 'Material Pricing', description: 'Factory cost, store price, and distributor price (Cashier managed)' },
       { href: '/store-expenses', label: 'Store Expenses', description: 'Store utilities, expense breakdown, and vendor submissions' },
       { href: '/vendors', label: 'Vendor Directory', description: 'Supplier profiles, purchase history, billing dates, and vendor portal' },
+      { href: '/sales-daily', label: 'POS Daily Sales', description: 'Daily store revenue and item sales from FABI/iPOS, imported automatically by the browser connector' },
     ],
   },
   {

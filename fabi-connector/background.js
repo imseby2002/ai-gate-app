@@ -1,0 +1,172 @@
+// AI-GATE FABI 連接器（瀏覽器擴充套件）
+// 不登入、不存帳密：沿用你在這個瀏覽器自己登入 FABI 的狀態。
+// 1. 監看 FABI 網頁自己發出的請求，取得目前的 access_token、company_uid、brand_uid。
+// 2. 每天越南時間 23:20（漏跑則開機或每小時補跑）向 AI-GATE 問要抓哪些日期，
+//    逐日抓「門市營收（A02 sale-summary/stores）」與各門市「品項（B04 sale-summary/items）」，送進 AI-GATE。
+
+const API = 'https://posapi.ipos.vn'
+const FABI_PAGE = 'https://fabi.ipos.vn/report/revenue/revenue-by-stores'
+const VN_OFFSET_MS = 7 * 3600_000
+const RUN_HOUR_VN = 23, RUN_MIN_VN = 20
+
+// ── 取得 FABI 網頁自己的登入狀態 ─────────────────────────────
+chrome.webRequest.onBeforeSendHeaders.addListener(
+  (d) => {
+    const h = (d.requestHeaders || []).find(x => x.name.toLowerCase() === 'access_token')
+    const u = new URL(d.url)
+    const company = u.searchParams.get('company_uid')
+    const brand = u.searchParams.get('brand_uid') || u.searchParams.get('list_brand_uid')
+    const patch = {}
+    if (h?.value) { patch.token = h.value; patch.tokenAt = Date.now() }
+    if (company) patch.company_uid = company
+    if (brand && /^[0-9a-f-]{36}$/i.test(brand)) patch.brand_uid = brand
+    if (Object.keys(patch).length) chrome.storage.local.set(patch)
+  },
+  { urls: [`${API}/*`] },
+  ['requestHeaders', 'extraHeaders'],
+)
+
+// ── 排程 ───────────────────────────────────────────────────
+function nextRunAt() {
+  const now = Date.now()
+  const vn = new Date(now + VN_OFFSET_MS)
+  let t = Date.UTC(vn.getUTCFullYear(), vn.getUTCMonth(), vn.getUTCDate(), RUN_HOUR_VN, RUN_MIN_VN) - VN_OFFSET_MS
+  if (t <= now) t += 86400_000
+  return t
+}
+function schedule() {
+  chrome.alarms.create('daily', { when: nextRunAt(), periodInMinutes: 1440 })
+  chrome.alarms.create('catchup', { periodInMinutes: 60 })
+}
+chrome.runtime.onInstalled.addListener(schedule)
+chrome.runtime.onStartup.addListener(() => { schedule(); maybeCatchUp() })
+chrome.alarms.onAlarm.addListener((a) => {
+  if (a.name === 'daily') run('排程')
+  if (a.name === 'catchup') maybeCatchUp()
+})
+
+const vnDate = (ms = Date.now()) => new Date(ms + VN_OFFSET_MS).toISOString().slice(0, 10)
+
+// 開機或每小時檢查：上次成功不是今天（越南時間）就補跑一次，伺服器會決定缺哪些日期
+async function maybeCatchUp() {
+  const { lastSuccessDay } = await chrome.storage.local.get('lastSuccessDay')
+  if (lastSuccessDay !== vnDate()) run('補跑')
+}
+
+// ── 主流程 ─────────────────────────────────────────────────
+let running = false
+chrome.runtime.onMessage.addListener((msg, _s, reply) => {
+  if (msg?.type === 'run') { run('手動').then(r => reply(r)); return true }
+})
+
+async function setStatus(text, ok) {
+  await chrome.storage.local.set({ lastStatus: text, lastStatusAt: Date.now(), lastOk: !!ok })
+}
+function notify(title, message) {
+  chrome.notifications.create({ type: 'basic', iconUrl: 'icon128.png', title, message })
+}
+
+async function run(trigger) {
+  if (running) return { ok: false, message: '正在執行中' }
+  running = true
+  try {
+    const cfg = await chrome.storage.local.get(['appUrl', 'key'])
+    if (!cfg.appUrl || !cfg.key) throw new Error('尚未設定系統網址與連接器金鑰（點擴充套件圖示設定）')
+    const app = cfg.appUrl.replace(/\/+$/, '')
+
+    const plan = await appFetch(app, cfg.key, '/api/connector/pos/plan')
+    const dates = plan.dates || []
+    if (!dates.length) { await setStatus(`${trigger}：沒有需要抓的日期`, true); return { ok: true } }
+
+    const auth = await ensureFabiAuth()
+    const done = []
+    for (const date of dates) {
+      const r = await fetchDay(auth, date)
+      const res = await appFetch(app, cfg.key, '/api/connector/pos/ingest', { method: 'POST', body: JSON.stringify(r) })
+      done.push(`${date}：${res.stores} 店 / Net ${Math.round(res.net).toLocaleString('vi-VN')}${res.unmapped?.length ? `（${res.unmapped.length} 店未對應）` : ''}`)
+    }
+    await chrome.storage.local.set({ lastSuccessDay: vnDate() })
+    const msg = `${trigger}完成：\n${done.join('\n')}`
+    await setStatus(msg, true)
+    return { ok: true, message: msg }
+  } catch (e) {
+    const msg = `${trigger}失敗：${e?.message || e}`
+    await setStatus(msg, false)
+    notify('FABI 連接器', msg)
+    return { ok: false, message: msg }
+  } finally {
+    running = false
+  }
+}
+
+async function appFetch(app, key, path, init = {}) {
+  const r = await fetch(app + path, { ...init, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}`, ...(init.headers || {}) } })
+  const j = await r.json().catch(() => ({}))
+  if (!r.ok) throw new Error(j.error || `AI-GATE 回應 ${r.status}`)
+  return j
+}
+
+// 取得新的 FABI 登入狀態：在背景開一個 FABI 報表分頁，讓 FABI 網頁自己刷新登入，取到 token 後關閉
+async function ensureFabiAuth() {
+  const s = await chrome.storage.local.get(['token', 'tokenAt', 'company_uid', 'brand_uid'])
+  if (s.token && s.company_uid && s.brand_uid && Date.now() - (s.tokenAt || 0) < 20 * 60_000) return s
+  const startedAt = Date.now()
+  const tab = await chrome.tabs.create({ url: FABI_PAGE, active: false })
+  try {
+    for (let i = 0; i < 60; i++) {
+      await sleep(1000)
+      const t = await chrome.tabs.get(tab.id).catch(() => null)
+      if (t?.url && /\/login/.test(t.url) && i > 5) throw new Error('FABI 未登入或登入已過期，請在這個瀏覽器開 fabi.ipos.vn 登入一次')
+      const n = await chrome.storage.local.get(['token', 'tokenAt', 'company_uid', 'brand_uid'])
+      if (n.token && n.tokenAt >= startedAt && n.company_uid && n.brand_uid) return n
+    }
+    throw new Error('等不到 FABI 登入狀態，請確認 fabi.ipos.vn 可以正常開啟')
+  } finally {
+    chrome.tabs.remove(tab.id).catch(() => {})
+  }
+}
+
+function fabiHeaders(auth) {
+  return { access_token: auth.token, fabi_type: 'pos-cms', 'x-client-type': 'web', 'x-client-timezone': String(VN_OFFSET_MS), 'accept-language': 'en' }
+}
+async function fabiGet(auth, path, params) {
+  const qs = new URLSearchParams(params).toString()
+  const r = await fetch(`${API}${path}?${qs}`, { headers: fabiHeaders(auth), credentials: 'include' })
+  if (r.status === 401 || r.status === 403) throw new Error('FABI 拒絕存取（登入可能已過期），請在這個瀏覽器重新登入 fabi.ipos.vn')
+  if (!r.ok) throw new Error(`FABI 回應 ${r.status}`)
+  const j = await r.json()
+  return j.data
+}
+
+// 抓越南時間某一天（00:00–23:59）
+async function fetchDay(auth, date) {
+  const [y, m, d] = date.split('-').map(Number)
+  const start = Date.UTC(y, m - 1, d) - VN_OFFSET_MS
+  const end = start + 86400_000 - 1
+  const stores = await fabiGet(auth, '/api/v3/reports/sale-summary/stores', {
+    company_uid: auth.company_uid, start_date: start, end_date: end, limit: 1000, by_days: 0,
+    with_comparison: 1, list_brand_uid: auth.brand_uid, store_open_at: 0,
+  })
+  const storeRows = (stores || []).map(s => ({
+    store_uid: s.store_uid, store_name: s.store_name, total_sales: s.total_sales, revenue_gross: s.revenue_gross, revenue_net: s.revenue_net,
+    discount_amount: s.discount_amount, discount_extra_amount: s.discount_extra_amount, amount_discount_detail: s.amount_discount_detail,
+    partner_marketing_amount: s.partner_marketing_amount, voucher_amount: s.voucher_amount, vat_amount: s.vat_amount,
+    ship_fee_amount: s.ship_fee_amount, commission_amount: s.commission_amount,
+  }))
+  const items = {}
+  for (const s of storeRows) {
+    await sleep(400)
+    const data = await fabiGet(auth, '/api/v3/reports/sale-summary/items', {
+      company_uid: auth.company_uid, limit: 1000, start_date: start, end_date: end, store_open_at: 0, by_days: 1,
+      list_store_uid: s.store_uid, list_source_id: '',
+    })
+    items[s.store_uid] = (data?.list_data_item_return || []).map(it => ({
+      item_id: it.item_id, item_name: it.item_name, unit_name: it.unit_name, item_type_name: it.item_type_name, item_class_name: it.item_class_name,
+      quantity_sold: it.quantity_sold, revenue_gross: it.revenue_gross, revenue_net: it.revenue_net, discount_amount: it.discount_amount,
+      partner_marketing_amount: it.partner_marketing_amount, commission_amount: it.commission_amount, deduct_tax_amount: it.deduct_tax_amount,
+    }))
+  }
+  return { date, stores: storeRows, items }
+}
+
+const sleep = (ms) => new Promise(r => setTimeout(r, ms))
