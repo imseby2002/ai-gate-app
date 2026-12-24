@@ -21,6 +21,7 @@ interface Item {
   item_id: string; item_name: string; item_type: string | null; item_class: string | null; unit_name: string | null
   quantity: number; revenue_net: number; revenue_gross: number; stores: number
 }
+interface Cell { item_id: string; store_code: string; quantity: number; revenue_net: number }
 const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400_000).toISOString().slice(0, 10)
 
 function ItemRanking({ stores, latest }: { stores: { code: string; name: string }[]; latest: string }) {
@@ -31,22 +32,25 @@ function ItemRanking({ stores, latest }: { stores: { code: string; name: string 
   const [sortBy, setSortBy] = useState<'revenue_net' | 'quantity'>('revenue_net')
   const [hideFree, setHideFree] = useState(true)
   const [limit, setLimit] = useState(30)
-  const [res, setRes] = useState<{ key: string; items: Item[]; err: string } | null>(null)
-  const qkey = `${from}|${to}|${store}`
+  const [mode, setMode] = useState<'rank' | 'compare'>('rank')
+  const [res, setRes] = useState<{ key: string; items: Item[]; matrix: Cell[]; err: string } | null>(null)
+  const qStore = mode === 'compare' ? '' : store
+  const qkey = `${from}|${to}|${qStore}`
   const loading = res?.key !== qkey
   const items = res?.items ?? null
   const err = loading ? '' : res?.err ?? ''
 
   useEffect(() => {
     let alive = true
-    fetch(`/api/sales-daily?view=items&from=${from}&to=${to}&store=${encodeURIComponent(store)}`)
+    const key = `${from}|${to}|${qStore}`
+    fetch(`/api/sales-daily?view=items&matrix=1&from=${from}&to=${to}&store=${encodeURIComponent(qStore)}`)
       .then(async r => {
         const j = await r.json().catch(() => ({}))
-        if (alive) setRes({ key: `${from}|${to}|${store}`, items: r.ok ? j.items ?? [] : [], err: r.ok ? '' : j.error || '讀取失敗' })
+        if (alive) setRes({ key, items: r.ok ? j.items ?? [] : [], matrix: r.ok ? j.matrix ?? [] : [], err: r.ok ? '' : j.error || '讀取失敗' })
       })
-      .catch(() => { if (alive) setRes({ key: `${from}|${to}|${store}`, items: [], err: '讀取失敗' }) })
+      .catch(() => { if (alive) setRes({ key, items: [], matrix: [], err: '讀取失敗' }) })
     return () => { alive = false }
-  }, [from, to, store])
+  }, [from, to, qStore])
 
   const types = useMemo(() => Array.from(new Set((items ?? []).map(i => i.item_type || '（未分類）'))).sort(), [items])
   const list = useMemo(() => {
@@ -54,10 +58,39 @@ function ItemRanking({ stores, latest }: { stores: { code: string; name: string 
     return l.sort((a, b) => Number(b[sortBy]) - Number(a[sortBy]))
   }, [items, hideFree, type, sortBy])
   const total = list.reduce((a, i) => a + Number(i[sortBy] || 0), 0)
+  const nameOf = (code: string) => stores.find(s => s.code === code)?.name ?? code
+  // 門市比較：品項 × 門市
+  const cmp = useMemo(() => {
+    const cell = new Map<string, number>()
+    const storeTotal = new Map<string, number>()
+    const shown = new Set(list.map(i => i.item_id))
+    for (const c of res?.matrix ?? []) {
+      if (!shown.has(c.item_id)) continue
+      const v = Number(c[sortBy]) || 0
+      cell.set(`${c.item_id}|${c.store_code}`, v)
+      storeTotal.set(c.store_code, (storeTotal.get(c.store_code) ?? 0) + v)
+    }
+    const cols = Array.from(storeTotal.entries()).sort((a, b) => b[1] - a[1]).map(([code]) => code)
+    return { cell, cols, storeTotal }
+  }, [res?.matrix, list, sortBy])
   const presets: [string, number][] = [['1 天', 0], ['7 天', 6], ['30 天', 29]]
 
   const exportExcel = async () => {
     const XLSX = await import('xlsx')
+    if (mode === 'compare') {
+      const metric = sortBy === 'revenue_net' ? 'Net' : '數量'
+      const head = ['排名', '品項代碼', '品項', '類型', `合計（${metric}）`, ...cmp.cols.map(c => `${c}・${nameOf(c)}`)]
+      const body = list.map((i, idx) => [idx + 1, i.item_id, i.item_name, i.item_type ?? '', Math.round(Number(i[sortBy])), ...cmp.cols.map(c => Math.round(cmp.cell.get(`${i.item_id}|${c}`) ?? 0))])
+      const foot = ['', '', '門市合計', '', Math.round(total), ...cmp.cols.map(c => Math.round(cmp.storeTotal.get(c) ?? 0))]
+      const ws = XLSX.utils.aoa_to_sheet([
+        [`品項門市比較（${metric}） ${from} ～ ${to}`], [`類型：${type || '全部'}${hideFree ? '　已隱藏 0 元選項' : ''}`], [], head, ...body, foot,
+      ])
+      ws['!cols'] = [6, 12, 36, 16, 14, ...cmp.cols.map(() => 12)].map(w => ({ wch: w }))
+      const wb = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(wb, ws, '門市比較')
+      XLSX.writeFile(wb, `品項門市比較_${from}_${to}.xlsx`)
+      return
+    }
     const storeLabel = store ? `${store}・${stores.find(s => s.code === store)?.name ?? ''}` : '全部門市'
     const rows = list.map((i, idx) => ({
       排名: idx + 1, 品項代碼: i.item_id, 品項: i.item_name, 類型: i.item_type ?? '', 分類: i.item_class ?? '', 單位: i.unit_name ?? '',
@@ -79,6 +112,11 @@ function ItemRanking({ stores, latest }: { stores: { code: string; name: string 
       <div className="flex flex-wrap items-center gap-2">
         <Trophy className="h-4 w-4 text-amber-500" />
         <h2 className="font-semibold text-sm">品項排行</h2>
+        <div className="flex rounded border border-gray-200 overflow-hidden text-xs">
+          {([['rank', '排行'], ['compare', '門市比較']] as const).map(([m, label]) => (
+            <button key={m} onClick={() => setMode(m)} className={`h-7 px-2 ${mode === m ? 'bg-emerald-600 text-white' : 'bg-white'}`}>{label}</button>
+          ))}
+        </div>
         <div className="ml-auto flex flex-wrap items-center gap-2 text-xs">
           {presets.map(([label, n]) => (
             <button key={label} onClick={() => { setTo(latest); setFrom(addDays(latest, -n)) }}
@@ -90,7 +128,7 @@ function ItemRanking({ stores, latest }: { stores: { code: string; name: string 
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2 text-xs">
-        <select value={store} onChange={e => setStore(e.target.value)} className="h-7 rounded border border-gray-200 px-1">
+        <select value={store} onChange={e => setStore(e.target.value)} disabled={mode === 'compare'} className="h-7 rounded border border-gray-200 px-1 disabled:opacity-40">
           <option value="">全部門市</option>
           {stores.map(s => <option key={s.code} value={s.code}>{s.code}・{s.name}</option>)}
         </select>
@@ -107,7 +145,44 @@ function ItemRanking({ stores, latest }: { stores: { code: string; name: string 
         <button onClick={exportExcel} disabled={loading || list.length === 0}
           className="ml-auto h-7 px-2 rounded border border-gray-200 flex items-center gap-1 disabled:opacity-40"><Download className="h-3.5 w-3.5" />匯出 Excel</button>
       </div>
-      {err ? <p className="text-xs text-red-500">{err}</p> : list.length === 0 ? <p className="text-xs text-gray-400 py-4 text-center">{loading ? '讀取中…' : '這段期間沒有品項資料'}</p> : (
+      {err ? <p className="text-xs text-red-500">{err}</p> : list.length === 0 ? <p className="text-xs text-gray-400 py-4 text-center">{loading ? '讀取中…' : '這段期間沒有品項資料'}</p> : mode === 'compare' ? (
+        <>
+          <div className="overflow-x-auto">
+            <table className="text-xs whitespace-nowrap">
+              <thead className="text-gray-500"><tr>
+                <th className="text-left py-1 pr-2 sticky left-0 bg-white">品項</th>
+                <th className="text-right px-2">合計</th>
+                {cmp.cols.map(c => <th key={c} className="text-right px-2" title={nameOf(c)}>{c}</th>)}
+              </tr></thead>
+              <tbody>
+                {list.slice(0, limit).map((i, idx) => {
+                  const vals = cmp.cols.map(c => cmp.cell.get(`${i.item_id}|${c}`) ?? 0)
+                  const max = Math.max(...vals, 0)
+                  return (
+                    <tr key={i.item_id} className="border-t">
+                      <td className="py-1.5 pr-2 sticky left-0 bg-white max-w-[220px] truncate" title={i.item_name}><span className="text-gray-400 mr-1">{idx + 1}</span>{i.item_name}</td>
+                      <td className="text-right px-2 font-medium">{fmt(Number(i[sortBy]))}</td>
+                      {vals.map((v, k) => (
+                        <td key={cmp.cols[k]} className={`text-right px-2 ${v === 0 ? 'text-gray-300' : ''}`}
+                          style={v && max ? { backgroundColor: `rgba(16,185,129,${(0.08 + 0.42 * (v / max)).toFixed(2)})` } : undefined}>{v ? fmt(v) : '—'}</td>
+                      ))}
+                    </tr>
+                  )
+                })}
+                <tr className="border-t-2 font-medium">
+                  <td className="py-1.5 pr-2 sticky left-0 bg-white">門市合計</td>
+                  <td className="text-right px-2">{fmt(total)}</td>
+                  {cmp.cols.map(c => <td key={c} className="text-right px-2">{fmt(cmp.storeTotal.get(c) ?? 0)}</td>)}
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div className="flex items-center justify-between text-xs text-gray-500">
+            <span>顯示{sortBy === 'revenue_net' ? '營收（Net）' : '數量'}；每列顏色越深表示該品項在該門市賣得越多。門市依合計由高到低排列。</span>
+            {list.length > limit && <button onClick={() => setLimit(limit + 50)} className="text-emerald-700 hover:underline">顯示更多</button>}
+          </div>
+        </>
+      ) : (
         <>
           <table className="w-full text-xs">
             <thead className="text-gray-500"><tr>
