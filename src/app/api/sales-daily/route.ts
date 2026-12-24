@@ -10,6 +10,16 @@ const deny = (status: number) => NextResponse.json({ error: status === 401 ? 'Un
 export async function GET(req: NextRequest) {
   const c = await ctx()
   if (!c.ok) return deny(c.status)
+  const sp = new URL(req.url).searchParams
+  if (sp.get('view') === 'items') {
+    const re = /^\d{4}-\d{2}-\d{2}$/
+    const to = re.test(sp.get('to') ?? '') ? String(sp.get('to')) : vnDate()
+    const from = re.test(sp.get('from') ?? '') ? String(sp.get('from')) : to
+    const store = (sp.get('store') ?? '').trim() || null
+    const { data, error } = await c.admin.rpc('pos_item_ranking', { p_owner: c.ownerId, p_from: from, p_to: to, p_store: store })
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+    return NextResponse.json({ from, to, store, items: data ?? [] })
+  }
   const days = Math.min(120, Math.max(1, Number(new URL(req.url).searchParams.get('days')) || 31))
   const from = new Date(Date.parse(`${vnDate()}T00:00:00Z`) - days * 86400_000).toISOString().slice(0, 10)
 
