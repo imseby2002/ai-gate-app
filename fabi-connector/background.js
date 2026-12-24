@@ -80,10 +80,14 @@ async function run(trigger) {
 
     const auth = await ensureFabiAuth()
     const done = []
-    for (const date of dates) {
-      const r = await fetchDay(auth, date)
-      const res = await appFetch(app, cfg.key, '/api/connector/pos/ingest', { method: 'POST', body: JSON.stringify(r) })
-      done.push(`${date}：${res.stores} 店 / Net ${Math.round(res.net).toLocaleString('vi-VN')}${res.unmapped?.length ? `（${res.unmapped.length} 店未對應）` : ''}`)
+    try {
+      for (const date of dates) {
+        const r = await fetchDay(auth, date)
+        const res = await appFetch(app, cfg.key, '/api/connector/pos/ingest', { method: 'POST', body: JSON.stringify(r) })
+        done.push(`${date}：${res.stores} 店 / Net ${Math.round(res.net).toLocaleString('vi-VN')}${res.unmapped?.length ? `（${res.unmapped.length} 店未對應）` : ''}`)
+      }
+    } finally {
+      if (auth.createdTab) chrome.tabs.remove(auth.tabId).catch(() => {})
     }
     await chrome.storage.local.set({ lastSuccessDay: vnDate() })
     const msg = `${trigger}完成：\n${done.join('\n')}`
@@ -106,23 +110,30 @@ async function appFetch(app, key, path, init = {}) {
   return j
 }
 
-// 取得新的 FABI 登入狀態：在背景開一個 FABI 報表分頁，讓 FABI 網頁自己刷新登入，取到 token 後關閉
+// 取得 FABI 分頁與登入狀態：優先用已開著的 FABI 分頁；沒有就在背景開一個報表分頁，讓 FABI 網頁自己刷新登入。
+// 之後的報表請求都在這個 FABI 分頁裡發出（與 FABI 網頁自己發的請求完全相同的來源與 Cookie）。
 async function ensureFabiAuth() {
-  const s = await chrome.storage.local.get(['token', 'tokenAt', 'company_uid', 'brand_uid'])
-  if (s.token && s.company_uid && s.brand_uid && Date.now() - (s.tokenAt || 0) < 20 * 60_000) return s
+  const keys = ['token', 'tokenAt', 'company_uid', 'brand_uid']
+  const open = (await chrome.tabs.query({ url: 'https://fabi.ipos.vn/*' })).find(t => t.id && !/\/login/.test(t.url || ''))
+  const s = await chrome.storage.local.get(keys)
+  if (open && s.token && s.company_uid && s.brand_uid && Date.now() - (s.tokenAt || 0) < 20 * 60_000) {
+    return { ...s, tabId: open.id, createdTab: false }
+  }
   const startedAt = Date.now()
-  const tab = await chrome.tabs.create({ url: FABI_PAGE, active: false })
+  const tab = open ? await chrome.tabs.reload(open.id).then(() => open) : await chrome.tabs.create({ url: FABI_PAGE, active: false })
+  const createdTab = !open
   try {
     for (let i = 0; i < 60; i++) {
       await sleep(1000)
       const t = await chrome.tabs.get(tab.id).catch(() => null)
       if (t?.url && /\/login/.test(t.url) && i > 5) throw new Error('FABI 未登入或登入已過期，請在這個瀏覽器開 fabi.ipos.vn 登入一次')
-      const n = await chrome.storage.local.get(['token', 'tokenAt', 'company_uid', 'brand_uid'])
-      if (n.token && n.tokenAt >= startedAt && n.company_uid && n.brand_uid) return n
+      const n = await chrome.storage.local.get(keys)
+      if (n.token && n.tokenAt >= startedAt && n.company_uid && n.brand_uid && t?.status === 'complete') return { ...n, tabId: tab.id, createdTab }
     }
     throw new Error('等不到 FABI 登入狀態，請確認 fabi.ipos.vn 可以正常開啟')
-  } finally {
-    chrome.tabs.remove(tab.id).catch(() => {})
+  } catch (e) {
+    if (createdTab) chrome.tabs.remove(tab.id).catch(() => {})
+    throw e
   }
 }
 
@@ -130,12 +141,27 @@ function fabiHeaders(auth) {
   return { access_token: auth.token, fabi_type: 'pos-cms', 'x-client-type': 'web', 'x-client-timezone': String(VN_OFFSET_MS), 'accept-language': 'en' }
 }
 async function fabiGet(auth, path, params) {
-  const qs = new URLSearchParams(params).toString()
-  const r = await fetch(`${API}${path}?${qs}`, { headers: fabiHeaders(auth), credentials: 'include' })
-  if (r.status === 401 || r.status === 403) throw new Error('FABI 拒絕存取（登入可能已過期），請在這個瀏覽器重新登入 fabi.ipos.vn')
-  if (!r.ok) throw new Error(`FABI 回應 ${r.status}`)
-  const j = await r.json()
-  return j.data
+  const url = `${API}${path}?${new URLSearchParams(params).toString()}`
+  const [res] = await chrome.scripting.executeScript({
+    target: { tabId: auth.tabId },
+    world: 'MAIN',
+    func: async (u, h) => {
+      try {
+        const r = await fetch(u, { headers: h, credentials: 'include' })
+        return { status: r.status, text: await r.text() }
+      } catch (e) { return { status: 0, text: String(e) } }
+    },
+    args: [url, fabiHeaders(auth)],
+  })
+  const { status, text } = res?.result || { status: 0, text: '' }
+  if (status === 401 || status === 403) throw new Error('FABI 拒絕存取（登入可能已過期），請在這個瀏覽器重新登入 fabi.ipos.vn')
+  let j = null
+  try { j = JSON.parse(text) } catch { /* 非 JSON */ }
+  if (status < 200 || status >= 300) {
+    const why = j?.error?.message || j?.message || text.slice(0, 160)
+    throw new Error(`FABI 回應 ${status}（${path.split('/').pop()}）：${why}`)
+  }
+  return j?.data
 }
 
 // 抓越南時間某一天（00:00–23:59）
