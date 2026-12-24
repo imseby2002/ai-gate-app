@@ -17,7 +17,8 @@ chrome.webRequest.onBeforeSendHeaders.addListener(
     const company = u.searchParams.get('company_uid')
     const brand = u.searchParams.get('brand_uid') || u.searchParams.get('list_brand_uid')
     const patch = {}
-    if (h?.value) { patch.token = h.value; patch.tokenAt = Date.now() }
+    // 刷新登入的請求帶的是舊 token，不採用
+    if (h?.value && !/\/auth\//.test(u.pathname)) { patch.token = h.value; patch.tokenAt = Date.now() }
     if (company) patch.company_uid = company
     if (brand && /^[0-9a-f-]{36}$/i.test(brand)) patch.brand_uid = brand
     if (Object.keys(patch).length) chrome.storage.local.set(patch)
@@ -79,6 +80,7 @@ async function run(trigger) {
     if (!dates.length) { await setStatus(`${trigger}：沒有需要抓的日期`, true); return { ok: true } }
 
     const auth = await ensureFabiAuth()
+    await refreshToken(auth)
     const done = []
     try {
       for (const date of dates) {
@@ -135,6 +137,31 @@ async function ensureFabiAuth() {
     if (createdTab) chrome.tabs.remove(tab.id).catch(() => {})
     throw e
   }
+}
+
+// 在 FABI 分頁內呼叫 FABI 自己的刷新登入，取得目前有效的 token（與 FABI 網頁的做法相同）
+async function refreshToken(auth) {
+  const [res] = await chrome.scripting.executeScript({
+    target: { tabId: auth.tabId },
+    world: 'MAIN',
+    func: async (u, h) => {
+      try {
+        const r = await fetch(u, { method: 'POST', headers: h, body: '{}', credentials: 'include' })
+        return { status: r.status, text: await r.text() }
+      } catch (e) { return { status: 0, text: String(e) } }
+    },
+    args: [`${API}/api/iam/v1/auth/session/refresh`, { 'Content-Type': 'application/json', access_token: auth.token, 'x-client-type': 'web' }],
+  })
+  const { status, text } = res?.result || {}
+  let j = null
+  try { j = JSON.parse(text) } catch { /* 非 JSON */ }
+  const token = j?.data?.token
+  if (status >= 200 && status < 300 && token) {
+    auth.token = token
+    await chrome.storage.local.set({ token, tokenAt: Date.now() })
+    return
+  }
+  throw new Error(`FABI 登入已過期，請在這個瀏覽器重新登入 fabi.ipos.vn（${j?.error?.message || status}）`)
 }
 
 function fabiHeaders(auth) {
