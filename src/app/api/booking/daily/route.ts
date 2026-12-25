@@ -98,6 +98,8 @@ export async function GET(req: NextRequest) {
   // 1. 若該房型當天有未取消的系統訂單，且 daily 記錄與該訂單不一致（舊人殘留、單號不同、金額不同等），
   //    強制以最新訂單資料取代覆蓋，確保日曆/訂單與每日入住 100% 同步！
   // 2. 若該房型當天沒有有效訂單，但 daily 記錄曾連結過已取消的訂單或來自系統 booking，清空訂單欄位。
+  // 逐筆更新改為並行（各列更新互不相依），避免換天時一筆接一筆序列往返造成明顯延遲
+  const reconUpdates: PromiseLike<unknown>[] = []
   for (const rec of cleanList) {
     const prop = propList.find(p => p.name === rec.room_name)
     if (!prop) continue
@@ -115,7 +117,7 @@ export async function GET(req: NextRequest) {
         rec.source !== 'booking'
 
       if (isOutdated) {
-        await writer.from('bnb_daily_records').update({
+        reconUpdates.push(writer.from('bnb_daily_records').update({
           order_number: booking.platform_booking_id ?? null,
           guest_name: booking.guest_name ?? null,
           price_total: booking.total_price ?? null,
@@ -125,7 +127,7 @@ export async function GET(req: NextRequest) {
           booking_id: booking.id,
           source: 'booking',
           updated_at: new Date().toISOString(),
-        }).eq('id', rec.id)
+        }).eq('id', rec.id))
 
         rec.order_number = booking.platform_booking_id ?? null
         rec.guest_name = booking.guest_name ?? null
@@ -138,7 +140,7 @@ export async function GET(req: NextRequest) {
       }
     } else {
       if (rec.booking_id || rec.source === 'booking') {
-        await writer.from('bnb_daily_records').update({
+        reconUpdates.push(writer.from('bnb_daily_records').update({
           order_number: null,
           guest_name: null,
           price_total: null,
@@ -148,7 +150,7 @@ export async function GET(req: NextRequest) {
           booking_id: null,
           source: 'manual',
           updated_at: new Date().toISOString(),
-        }).eq('id', rec.id)
+        }).eq('id', rec.id))
 
         rec.order_number = null
         rec.guest_name = null
@@ -161,6 +163,7 @@ export async function GET(req: NextRequest) {
       }
     }
   }
+  if (reconUpdates.length) await Promise.all(reconUpdates)
 
   // 新增缺少的房型記錄
   const missing = propList

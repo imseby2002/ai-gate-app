@@ -72,10 +72,10 @@ export async function upsertTraiwanBookings(
     const confId = r.channel_id ? `${r.channel_id}` : `traiwan_${r.traiwan_order}_${roomTag}`
 
     // 既有同通路訂單（同房）→ 補齊缺的欄位，不重建
-    let existing: { id: string; num_guests: number | null; guest_phone: string | null; total_price: number | null; notes: string | null } | null = null
+    let existing: { id: string; num_guests: number | null; guest_phone: string | null; total_price: number | null; notes: string | null; platform_booking_id: string | null } | null = null
     if (r.channel_id) {
       let q = admin.from('bookings')
-        .select('id, num_guests, guest_phone, total_price, notes')
+        .select('id, num_guests, guest_phone, total_price, notes, platform_booking_id')
         .eq('user_id', userId).eq('platform', platform).eq('platform_booking_id', r.channel_id)
         .neq('status', 'cancelled')
       if (propertyId) q = q.eq('property_id', propertyId)
@@ -85,7 +85,7 @@ export async function upsertTraiwanBookings(
     // 既有同一張 traiwan 訂單同一房（以 訂單id＋房型 對應，多房不混）
     if (!existing) {
       let q = admin.from('bookings')
-        .select('id, num_guests, guest_phone, total_price, notes')
+        .select('id, num_guests, guest_phone, total_price, notes, platform_booking_id')
         .eq('user_id', userId).eq('source', 'traiwan')
         .eq('raw_data->>traiwan_order', r.traiwan_order)
       if (propertyId) q = q.eq('property_id', propertyId)
@@ -111,7 +111,7 @@ export async function upsertTraiwanBookings(
     if (!existing && propertyId && r.guest_name) {
       const want = norm(r.guest_name)
       const { data: cands } = await admin.from('bookings')
-        .select('id, num_guests, guest_phone, total_price, notes, guest_name')
+        .select('id, num_guests, guest_phone, total_price, notes, guest_name, platform_booking_id')
         .eq('user_id', userId).eq('property_id', propertyId)
         .eq('check_in', r.check_in).eq('check_out', r.check_out)
         .neq('status', 'cancelled').neq('source', 'traiwan')
@@ -126,6 +126,10 @@ export async function upsertTraiwanBookings(
       if (r.room_price != null && existing.total_price == null) patch.total_price = r.room_price
       if (r.special && !(existing.notes || '').includes(r.special)) {
         patch.notes = `${existing.notes ? existing.notes + ' ' : ''}[TRAIWAN特殊需求] ${r.special}`
+      }
+      // 升級訂單號碼：既有單若還是 traiwan_order 佔位、而這次抓到真正通路訂單編號 → 改存通路號（訂單號碼顯示正確）
+      if (r.channel_id && (existing.platform_booking_id ?? '').startsWith('traiwan_')) {
+        patch.platform_booking_id = r.channel_id
       }
       if (Object.keys(patch).length) {
         patch.updated_at = new Date().toISOString()
