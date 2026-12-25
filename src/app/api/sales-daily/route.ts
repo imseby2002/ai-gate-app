@@ -11,6 +11,23 @@ export async function GET(req: NextRequest) {
   const c = await ctx()
   if (!c.ok) return deny(c.status)
   const sp = new URL(req.url).searchParams
+  if (sp.get('view') === 'trend') {
+    const re = /^\d{4}-\d{2}-\d{2}$/
+    const to = re.test(sp.get('to') ?? '') ? String(sp.get('to')) : vnDate()
+    const from = re.test(sp.get('from') ?? '') ? String(sp.get('from')) : to
+    const args = {
+      p_owner: c.ownerId, p_from: from, p_to: to,
+      p_item: (sp.get('item') ?? '').trim() || null, p_type: (sp.get('type') ?? '').trim() || null, p_hide_free: sp.get('hideFree') !== '0',
+    }
+    const all: unknown[] = []
+    for (let off = 0; off < 50000; off += 1000) {
+      const r = await c.admin.rpc('pos_store_daily_trend', args).order('sales_date').order('store_code').range(off, off + 999)
+      if (r.error) return NextResponse.json({ error: r.error.message }, { status: 500 })
+      all.push(...(r.data ?? []))
+      if (!r.data || r.data.length < 1000) break
+    }
+    return NextResponse.json({ from, to, rows: all })
+  }
   if (sp.get('view') === 'items') {
     const re = /^\d{4}-\d{2}-\d{2}$/
     const to = re.test(sp.get('to') ?? '') ? String(sp.get('to')) : vnDate()

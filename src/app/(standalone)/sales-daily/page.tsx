@@ -1,6 +1,7 @@
 'use client'
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
+import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts'
 import { Loader2, KeyRound, Copy, Check, Store, RefreshCw, ChevronDown, ChevronRight, AlertTriangle, Plug, Trophy, Download } from 'lucide-react'
 
 interface Row {
@@ -21,6 +22,109 @@ interface Item {
   item_id: string; item_name: string; item_type: string | null; item_class: string | null; unit_name: string | null
   quantity: number; revenue_net: number; revenue_gross: number; stores: number
 }
+// 類別色（固定順序，依門市被選入時的位置分配，不隨排名重新上色）
+const SERIES = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647']
+const shortNum = (n: number) => (Math.abs(n) >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : Math.abs(n) >= 1e3 ? `${Math.round(n / 1e3)}K` : String(Math.round(n)))
+
+function StoreTrend({ from, to, item, type, hideFree, sortBy, cols, nameOf, onClearItem }: {
+  from: string; to: string; item: { id: string; name: string } | null; type: string; hideFree: boolean
+  sortBy: 'revenue_net' | 'quantity'; cols: string[]; nameOf: (c: string) => string; onClearItem: () => void
+}) {
+  const [res, setRes] = useState<{ key: string; rows: { sales_date: string; store_code: string; quantity: number; revenue_net: number }[]; err: string } | null>(null)
+  const [picked, setPicked] = useState<(string | null)[] | null>(null) // 8 個色位，每位放一家門市
+  const [showTable, setShowTable] = useState(false)
+  const key = `${from}|${to}|${item?.id ?? ''}|${type}|${hideFree}`
+  const loading = res?.key !== key
+
+  useEffect(() => {
+    let alive = true
+    const k = `${from}|${to}|${item?.id ?? ''}|${type}|${hideFree}`
+    const q = new URLSearchParams({ view: 'trend', from, to, item: item?.id ?? '', type, hideFree: hideFree ? '1' : '0' })
+    fetch(`/api/sales-daily?${q}`)
+      .then(async r => { const j = await r.json().catch(() => ({})); if (alive) setRes({ key: k, rows: r.ok ? j.rows ?? [] : [], err: r.ok ? '' : j.error || '讀取失敗' }) })
+      .catch(() => { if (alive) setRes({ key: k, rows: [], err: '讀取失敗' }) })
+    return () => { alive = false }
+  }, [from, to, item?.id, type, hideFree])
+
+  const slots = picked ?? Array.from({ length: SERIES.length }, (_, i) => cols[i] ?? null).map((c, i) => (i < 5 ? c : null))
+  const chosen = slots.map((c, i) => ({ code: c, color: SERIES[i] })).filter((x): x is { code: string; color: string } => !!x.code)
+  const toggle = (code: string) => {
+    const cur = [...slots]
+    const at = cur.indexOf(code)
+    if (at >= 0) cur[at] = null
+    else { const free = cur.indexOf(null); if (free < 0) return; cur[free] = code }
+    setPicked(cur)
+  }
+
+  const dates = useMemo(() => {
+    const out: string[] = []
+    for (let d = from; d <= to; d = new Date(Date.parse(`${d}T00:00:00Z`) + 86400_000).toISOString().slice(0, 10)) out.push(d)
+    return out
+  }, [from, to])
+  const val = useMemo(() => {
+    const m = new Map<string, number>()
+    for (const r of res?.rows ?? []) m.set(`${String(r.sales_date).slice(0, 10)}|${r.store_code}`, Number(r[sortBy]) || 0)
+    return m
+  }, [res?.rows, sortBy])
+  const chart = dates.map(d => {
+    const row: Record<string, string | number> = { date: d.slice(5) }
+    for (const c of chosen) row[c.code] = val.get(`${d}|${c.code}`) ?? 0
+    return row
+  })
+  const metric = sortBy === 'revenue_net' ? '營收（Net）' : '數量'
+
+  return (
+    <div className="rounded-lg border border-gray-100 p-3 space-y-2">
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <span className="font-semibold text-sm">每日趨勢</span>
+        <span className="text-gray-500">{item ? `品項：${item.name}` : `全部品項${type ? `（${type}）` : ''}`}・{metric}</span>
+        {item && <button onClick={onClearItem} className="text-emerald-700 hover:underline">改看全部品項</button>}
+        {loading && <Loader2 className="h-3.5 w-3.5 animate-spin text-gray-400" />}
+        <button onClick={() => setShowTable(!showTable)} className="ml-auto h-7 px-2 rounded border border-gray-200">{showTable ? '看圖' : '看表格'}</button>
+      </div>
+      <div className="flex flex-wrap gap-1.5 text-xs">
+        {cols.map(c => {
+          const slot = slots.indexOf(c)
+          const on = slot >= 0
+          return (
+            <button key={c} onClick={() => toggle(c)} title={nameOf(c)}
+              disabled={!on && !slots.includes(null)}
+              className={`h-6 px-2 rounded-full border flex items-center gap-1 ${on ? 'border-gray-300 bg-white' : 'border-gray-200 text-gray-400'} disabled:opacity-40`}>
+              <span className="inline-block w-2.5 h-2.5 rounded-full" style={{ background: on ? SERIES[slot] : '#d4d4d4' }} />{c}
+            </button>
+          )
+        })}
+        <span className="text-gray-400 self-center">最多同時比較 8 家</span>
+      </div>
+      {res?.err && !loading ? <p className="text-xs text-red-500">{res.err}</p> : chosen.length === 0 ? <p className="text-xs text-gray-400 py-6 text-center">點上方門市加入比較</p> : showTable ? (
+        <div className="overflow-x-auto">
+          <table className="text-xs whitespace-nowrap">
+            <thead className="text-gray-500"><tr><th className="text-left pr-3 py-1">日期</th>{chosen.map(c => <th key={c.code} className="text-right px-2">{c.code}</th>)}</tr></thead>
+            <tbody>
+              {dates.map(d => (
+                <tr key={d} className="border-t"><td className="pr-3 py-1">{d}</td>{chosen.map(c => <td key={c.code} className="text-right px-2">{fmt(val.get(`${d}|${c.code}`) ?? 0)}</td>)}</tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <div className="h-64">
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={chart} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+              <CartesianGrid stroke="#eeeeee" vertical={false} />
+              <XAxis dataKey="date" tick={{ fontSize: 11, fill: '#6b7280' }} tickLine={false} axisLine={{ stroke: '#e5e7eb' }} minTickGap={16} />
+              <YAxis tick={{ fontSize: 11, fill: '#6b7280' }} tickLine={false} axisLine={false} width={44} tickFormatter={shortNum} />
+              <Tooltip formatter={(v, n) => [fmt(Number(v)), `${n}・${nameOf(String(n))}`]} labelFormatter={l => `日期 ${l}`}
+                itemSorter={it => -Number(it.value)} contentStyle={{ fontSize: 12, borderRadius: 8 }} />
+              {chosen.map(c => <Line key={c.code} type="monotone" dataKey={c.code} stroke={c.color} strokeWidth={2} dot={dates.length <= 14 ? { r: 3 } : false} activeDot={{ r: 4 }} isAnimationActive={false} />)}
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      )}
+    </div>
+  )
+}
+
 interface Cell { item_id: string; store_code: string; quantity: number; revenue_net: number }
 const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400_000).toISOString().slice(0, 10)
 
@@ -33,6 +137,7 @@ function ItemRanking({ stores, latest }: { stores: { code: string; name: string 
   const [hideFree, setHideFree] = useState(true)
   const [limit, setLimit] = useState(30)
   const [mode, setMode] = useState<'rank' | 'compare'>('rank')
+  const [trendItem, setTrendItem] = useState<{ id: string; name: string } | null>(null)
   const [res, setRes] = useState<{ key: string; items: Item[]; matrix: Cell[]; err: string } | null>(null)
   const qStore = mode === 'compare' ? '' : store
   const qkey = `${from}|${to}|${qStore}`
@@ -147,6 +252,8 @@ function ItemRanking({ stores, latest }: { stores: { code: string; name: string 
       </div>
       {err ? <p className="text-xs text-red-500">{err}</p> : list.length === 0 ? <p className="text-xs text-gray-400 py-4 text-center">{loading ? '讀取中…' : '這段期間沒有品項資料'}</p> : mode === 'compare' ? (
         <>
+          <StoreTrend from={from} to={to} item={trendItem} type={type} hideFree={hideFree} sortBy={sortBy}
+            cols={cmp.cols} nameOf={nameOf} onClearItem={() => setTrendItem(null)} />
           <div className="overflow-x-auto">
             <table className="text-xs whitespace-nowrap">
               <thead className="text-gray-500"><tr>
@@ -159,8 +266,9 @@ function ItemRanking({ stores, latest }: { stores: { code: string; name: string 
                   const vals = cmp.cols.map(c => cmp.cell.get(`${i.item_id}|${c}`) ?? 0)
                   const max = Math.max(...vals, 0)
                   return (
-                    <tr key={i.item_id} className="border-t">
-                      <td className="py-1.5 pr-2 sticky left-0 bg-white max-w-[220px] truncate" title={i.item_name}><span className="text-gray-400 mr-1">{idx + 1}</span>{i.item_name}</td>
+                    <tr key={i.item_id} onClick={() => setTrendItem(trendItem?.id === i.item_id ? null : { id: i.item_id, name: i.item_name })}
+                      className={`border-t cursor-pointer hover:bg-gray-50 ${trendItem?.id === i.item_id ? 'outline outline-1 outline-emerald-400' : ''}`}>
+                      <td className="py-1.5 pr-2 sticky left-0 bg-white max-w-[220px] truncate" title={`${i.item_name}（點一下看每日趨勢）`}><span className="text-gray-400 mr-1">{idx + 1}</span>{i.item_name}</td>
                       <td className="text-right px-2 font-medium">{fmt(Number(i[sortBy]))}</td>
                       {vals.map((v, k) => (
                         <td key={cmp.cols[k]} className={`text-right px-2 ${v === 0 ? 'text-gray-300' : ''}`}
@@ -178,7 +286,7 @@ function ItemRanking({ stores, latest }: { stores: { code: string; name: string 
             </table>
           </div>
           <div className="flex items-center justify-between text-xs text-gray-500">
-            <span>顯示{sortBy === 'revenue_net' ? '營收（Net）' : '數量'}；每列顏色越深表示該品項在該門市賣得越多。門市依合計由高到低排列。</span>
+            <span>顯示{sortBy === 'revenue_net' ? '營收（Net）' : '數量'}；每列顏色越深表示該品項在該門市賣得越多。門市依合計由高到低排列。點品項可看該品項的每日趨勢。</span>
             {list.length > limit && <button onClick={() => setLimit(limit + 50)} className="text-emerald-700 hover:underline">顯示更多</button>}
           </div>
         </>
