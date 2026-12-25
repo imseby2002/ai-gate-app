@@ -1699,7 +1699,7 @@ export default function MeetingPage() {
       )}
       {inviteOpen && <GuestInviteDialog meetingId={meeting.id} roomCode={meeting.room_code} onClose={() => setInviteOpen(false)} />}
 
-      {showSummary && me && <MeetingSummary meetingId={meeting.id} title={meeting.title || meeting.room_code} liveLines={lines.length} onClose={() => setShowSummary(false)} />}
+      {showSummary && me && <MeetingSummary meetingId={meeting.id} title={meeting.title || meeting.room_code} meetingAt={meeting.created_at} liveLines={lines.length} onClose={() => setShowSummary(false)} />}
 
       {/* 逐字稿與翻譯輸出區 */}
       <div className="flex-1 space-y-3 overflow-y-auto rounded-lg border p-3">
