@@ -15,6 +15,7 @@ import {
 import { MeetingVideo } from '@/components/meeting/MeetingVideo'
 import { LocalRecorder } from '@/components/meeting/LocalRecorder'
 import { MeetingChat } from '@/components/meeting/MeetingChat'
+import { MeetingSummary } from '@/components/meeting/MeetingSummary'
 import { GuestInviteDialog } from '@/components/meeting/GuestInviteDialog'
 import { MeetingViewerGrants } from '@/components/meeting/MeetingViewerGrants'
 import {
@@ -326,6 +327,7 @@ export default function MeetingPage() {
   const [video, setVideo] = useState(false)
   const [camera, setCamera] = useState(true)
   const [showChat, setShowChat] = useState(false)
+  const [showSummary, setShowSummary] = useState(false)
   const [inviteOpen, setInviteOpen] = useState(false)
 
   // ── 載入使用者與單位/門市元數據 ──
@@ -1657,6 +1659,11 @@ export default function MeetingPage() {
           </button>
         </div>
 
+        {me && (
+          <Button size="sm" variant={showSummary ? 'default' : 'outline'} onClick={() => setShowSummary(v => !v)} className="gap-1.5">
+            <Sparkles className="h-4 w-4" />AI 整理
+          </Button>
+        )}
         <Button size="sm" variant="outline" onClick={downloadRecord} disabled={downloading || lines.length === 0} className="gap-1.5">
           <Download className="h-4 w-4" />{downloading ? t('downloading') : t('download')}
         </Button>
@@ -1691,6 +1698,8 @@ export default function MeetingPage() {
         </div>
       )}
       {inviteOpen && <GuestInviteDialog meetingId={meeting.id} roomCode={meeting.room_code} onClose={() => setInviteOpen(false)} />}
+
+      {showSummary && me && <MeetingSummary meetingId={meeting.id} title={meeting.title || meeting.room_code} liveLines={lines.length} onClose={() => setShowSummary(false)} />}
 
       {/* 逐字稿與翻譯輸出區 */}
       <div className="flex-1 space-y-3 overflow-y-auto rounded-lg border p-3">
