@@ -277,7 +277,6 @@ async function scrape(): Promise<{ records: TraiwanBooking[]; okDays: number; ou
     const out: TraiwanBooking[] = []
     let dumped = false
     let minsuId = ''   // 民宿 place id（出站同步 get_rooms_info 需要）
-    let channelProbe = ''   // 診斷：通路號抓取失敗時的詳情文字片段
     const detailCache = new Map<string, { channel_id: string; num_guests: number | null; special: string }>()
     for (const acc of byOrder.values()) {
       const dates = [...acc.dates].sort()
@@ -290,14 +289,10 @@ async function scrape(): Promise<{ records: TraiwanBooking[]; okDays: number; ou
         const html = await postInPage(page, SHOW_ORDER_URL, { order: acc.traiwan_order })
         if (!dumped) { await dumpHtml('order-detail-sample', html); dumped = true }
         if (!minsuId) minsuId = (html.match(/<belong_to>[\s\S]*?<id>(place-[0-9a-f]+)/i) ?? [])[1] ?? ''
+        // 通路訂單編號在內嵌 XML 標籤 <channel_order_id>（純文字頁面無此資訊）；退回純文字 regex 備援
+        channel_id = (html.match(/<channel_order_id>\s*(?:<!\[CDATA\[)?\s*([0-9]{4,})/i) ?? [])[1] ?? ''
         const text = stripTags(html)
-        channel_id = (text.match(/通路訂單\s*編號[^0-9]*([0-9]{5,})/) ?? [])[1] ?? ''
-        // 診斷：通路號不在純文字 → 從原始 HTML 找「包著 8 碼以上數字的標籤」，列出標籤名與值，查出通路編號的真正欄位
-        if (!channel_id && !channelProbe) {
-          const tags = [...html.matchAll(/<([a-z_0-9]+)>\s*(?:<!\[CDATA\[)?\s*([0-9]{8,})\s*(?:\]\]>)?\s*<\/\1>/gi)]
-            .map(m => `${m[1]}=${m[2]}`)
-          channelProbe = tags.slice(0, 20).join(' | ') || '(無8碼數字標籤)'
-        }
+        if (!channel_id) channel_id = (text.match(/通路訂單\s*編號[^0-9]*([0-9]{4,})/) ?? [])[1] ?? ''
         const pax = text.match(/入住旅客[：:]\s*(\d+)\s*位/)
         num_guests = pax ? Number(pax[1]) : null
         const note = text.match(/備註\s*(.{0,120}?)\s*(?:入住旅客|後台備註|若想以 ?Email|Agoda|訂單資訊|$)/)
@@ -318,7 +313,6 @@ async function scrape(): Promise<{ records: TraiwanBooking[]; okDays: number; ou
     try { outDiag = await outboundSync(page, minsuId || process.env.TRAIWAN_MINSU || '') }
     catch (e) { outDiag = { skip: 'exception', error: e instanceof Error ? e.message : String(e) }; console.log(`⚠ 出站同步失敗：${outDiag.error}`) }
 
-    if (channelProbe) outDiag.channel_probe = channelProbe
     return { records: out, okDays, outDiag }
   } finally {
     await browser.close()
