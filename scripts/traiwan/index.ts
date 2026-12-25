@@ -277,6 +277,7 @@ async function scrape(): Promise<{ records: TraiwanBooking[]; okDays: number; ou
     const out: TraiwanBooking[] = []
     let dumped = false
     let minsuId = ''   // 民宿 place id（出站同步 get_rooms_info 需要）
+    let channelProbe = ''   // 診斷：通路號抓取失敗時的詳情文字片段
     const detailCache = new Map<string, { channel_id: string; num_guests: number | null; special: string }>()
     for (const acc of byOrder.values()) {
       const dates = [...acc.dates].sort()
@@ -291,6 +292,11 @@ async function scrape(): Promise<{ records: TraiwanBooking[]; okDays: number; ou
         if (!minsuId) minsuId = (html.match(/<belong_to>[\s\S]*?<id>(place-[0-9a-f]+)/i) ?? [])[1] ?? ''
         const text = stripTags(html)
         channel_id = (text.match(/通路訂單\s*編號[^0-9]*([0-9]{5,})/) ?? [])[1] ?? ''
+        // 診斷：抓不到通路號時，擷取「通路」附近文字片段，供排查實際標籤格式
+        if (!channel_id && !channelProbe) {
+          const idx = text.indexOf('通路')
+          if (idx >= 0) channelProbe = text.slice(Math.max(0, idx - 10), idx + 80)
+        }
         const pax = text.match(/入住旅客[：:]\s*(\d+)\s*位/)
         num_guests = pax ? Number(pax[1]) : null
         const note = text.match(/備註\s*(.{0,120}?)\s*(?:入住旅客|後台備註|若想以 ?Email|Agoda|訂單資訊|$)/)
@@ -311,6 +317,7 @@ async function scrape(): Promise<{ records: TraiwanBooking[]; okDays: number; ou
     try { outDiag = await outboundSync(page, minsuId || process.env.TRAIWAN_MINSU || '') }
     catch (e) { outDiag = { skip: 'exception', error: e instanceof Error ? e.message : String(e) }; console.log(`⚠ 出站同步失敗：${outDiag.error}`) }
 
+    if (channelProbe) outDiag.channel_probe = channelProbe
     return { records: out, okDays, outDiag }
   } finally {
     await browser.close()
