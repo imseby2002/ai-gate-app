@@ -292,10 +292,11 @@ async function scrape(): Promise<{ records: TraiwanBooking[]; okDays: number; ou
         if (!minsuId) minsuId = (html.match(/<belong_to>[\s\S]*?<id>(place-[0-9a-f]+)/i) ?? [])[1] ?? ''
         const text = stripTags(html)
         channel_id = (text.match(/通路訂單\s*編號[^0-9]*([0-9]{5,})/) ?? [])[1] ?? ''
-        // 診斷：抓不到通路號時，擷取「通路」附近文字片段，供排查實際標籤格式
+        // 診斷：通路號不在純文字 → 從原始 HTML 找「包著 8 碼以上數字的標籤」，列出標籤名與值，查出通路編號的真正欄位
         if (!channel_id && !channelProbe) {
-          const idx = text.indexOf('通路')
-          if (idx >= 0) channelProbe = text.slice(Math.max(0, idx - 10), idx + 80)
+          const tags = [...html.matchAll(/<([a-z_0-9]+)>\s*(?:<!\[CDATA\[)?\s*([0-9]{8,})\s*(?:\]\]>)?\s*<\/\1>/gi)]
+            .map(m => `${m[1]}=${m[2]}`)
+          channelProbe = tags.slice(0, 20).join(' | ') || '(無8碼數字標籤)'
         }
         const pax = text.match(/入住旅客[：:]\s*(\d+)\s*位/)
         num_guests = pax ? Number(pax[1]) : null
