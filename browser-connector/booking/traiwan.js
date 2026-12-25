@@ -66,7 +66,9 @@
   function parseDetail(html) {
     const doc = new DOMParser().parseFromString(html, 'text/html');
     const t = (doc.body?.textContent || '').replace(/\s+/g, ' ').trim();
-    const channel_id = (t.match(/通路訂單\s*編號[^0-9]*([0-9]{5,})/) || [])[1] || '';
+    // 通路訂單編號在內嵌 XML 標籤 <channel_order_id>；退回純文字備援
+    let channel_id = (html.match(/<channel_order_id>\s*(?:<!\[CDATA\[)?\s*([0-9]{4,})/i) || [])[1] || '';
+    if (!channel_id) channel_id = (t.match(/通路訂單\s*編號[^0-9]*([0-9]{4,})/) || [])[1] || '';
     const pax = t.match(/入住旅客[：:]\s*(\d+)\s*位/);
     const num_guests = pax ? Number(pax[1]) : null;
     const note = t.match(/備註\s*(.{0,120}?)\s*(?:入住旅客|後台備註|若想以 ?Email|訂單資訊|房型|入住日期|$)/);
