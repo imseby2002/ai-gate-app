@@ -290,7 +290,7 @@ async function scrape(): Promise<{ records: TraiwanBooking[]; okDays: number; ou
         if (!dumped) { await dumpHtml('order-detail-sample', html); dumped = true }
         if (!minsuId) minsuId = (html.match(/<belong_to>[\s\S]*?<id>(place-[0-9a-f]+)/i) ?? [])[1] ?? ''
         const text = stripTags(html)
-        channel_id = (text.match(/通路訂單編號\s*([0-9]{5,})/) ?? [])[1] ?? ''
+        channel_id = (text.match(/通路訂單\s*編號[^0-9]*([0-9]{5,})/) ?? [])[1] ?? ''
         const pax = text.match(/入住旅客[：:]\s*(\d+)\s*位/)
         num_guests = pax ? Number(pax[1]) : null
         const note = text.match(/備註\s*(.{0,120}?)\s*(?:入住旅客|後台備註|若想以 ?Email|Agoda|訂單資訊|$)/)
