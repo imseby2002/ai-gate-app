@@ -7,6 +7,7 @@ import { SettingsForm } from '@/components/settings/SettingsForm'
 import Link from 'next/link'
 import { Building2, ArrowRight, MessageCircle } from 'lucide-react'
 import { CompanyMembershipSection } from '@/components/settings/CompanyMembershipSection'
+import { DeviceManagementSection } from '@/components/settings/DeviceManagementSection'
 
 export default async function SettingsPage() {
   const supabase = await createClient()
@@ -37,6 +38,9 @@ export default async function SettingsPage() {
           <p className="text-muted-foreground text-sm mt-1">{t('subtitle')}</p>
         </div>
         <SettingsForm profile={effectiveProfile} creditBalance={creditBalance ?? 0} />
+
+        {/* 登入裝置數量限制管理 */}
+        <DeviceManagementSection />
 
         {/* Company & Team Membership Section */}
         <div>

@@ -373,6 +373,14 @@
       "resetPw": "Đặt lại mật khẩu về mật khẩu ban đầu",
       "resetPwConfirm": "Đặt lại mật khẩu đăng nhập của {email} về mật khẩu ban đầu của công ty? (dùng khi nhân viên cũ nghỉ việc, người mới tiếp nhận tài khoản)",
       "resetPwDone": "Đã đặt lại mật khẩu về mật khẩu ban đầu của công ty"
+    },
+    "devices": {
+      "title": "Thiết bị đã đăng nhập",
+      "desc": "Tài khoản này có thể đăng nhập tối đa {max} thiết bị cùng lúc. Hãy gỡ thiết bị cũ để có chỗ trống.",
+      "empty": "Chưa có thiết bị nào đăng nhập.",
+      "current": "(thiết bị này)",
+      "remove": "Gỡ",
+      "removing": "Đang gỡ…"
     }
   },
   "Chat": {
@@ -5167,7 +5175,12 @@
     "sending": "Đang gửi…",
     "backToLogin": "Quay lại đăng nhập",
     "resetEmailSent": "Email đặt lại mật khẩu đã được gửi! Vui lòng kiểm tra hộp thư và nhấp vào liên kết (kiểm tra hộp thư rác nếu cần).",
-    "emailRequired": "Vui lòng nhập email"
+    "emailRequired": "Vui lòng nhập email",
+    "deviceLimitTitle": "Đã đạt giới hạn thiết bị ({max} thiết bị)",
+    "deviceLimitDesc": "Tài khoản này đã đạt giới hạn số thiết bị đăng nhập. Hãy gỡ một thiết bị cũ để tiếp tục.",
+    "deviceRemove": "Gỡ thiết bị này",
+    "deviceLimitCancel": "Đăng xuất và dùng tài khoản khác",
+    "deviceUnknown": "Thiết bị không xác định"
   },
   "Legal": {
     "title": "Vietnam Legal & Business AI Assistant",
