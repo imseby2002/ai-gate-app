@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input'
 import {
   Mic, MicOff, Copy, LogOut, Plus, Users, Video, VideoOff,
   Building2, Store, CheckCircle2, AlertCircle, Languages,
-  Sparkles, Radio, Eye, Loader2, Download, History, Trash2,
+  Sparkles, Eye, Loader2, Download, History, Trash2,
   Globe, UserCheck, X, MessageSquare, UserPlus
 } from 'lucide-react'
 import { MeetingVideo } from '@/components/meeting/MeetingVideo'
@@ -1478,7 +1478,8 @@ export default function MeetingPage() {
               meeting.meeting_mode === 'in_person'
                 ? 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-400'
                 : 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-400'
-            }`}>
+            } ${meeting.meeting_mode === 'in_person' ? 'cursor-help' : ''}`}
+              title={meeting.meeting_mode === 'in_person' ? (!isHost ? t('inPersonNotice') : '現場收音中：一人開麥即可辨識全場發言') : undefined}>
               {meeting.meeting_mode === 'in_person' ? <Building2 className="h-3 w-3" /> : <Video className="h-3 w-3" />}
               {meeting.meeting_mode === 'in_person' ? t('modeInPerson') : t('modeOnline')}
             </span>
@@ -1580,19 +1581,6 @@ export default function MeetingPage() {
             </>
           )}
 
-          {/* 檢視模式：只有選中的顯示文字，其他滑過看說明 */}
-          <div className="flex items-center rounded-lg border bg-muted/40 p-0.5 text-xs ml-auto">
-            {([
-              ['bilingual', t('viewBilingual'), <Languages key="i" className="h-3 w-3" />],
-              ['translation_only', t('viewTranslationOnly'), <Eye key="i" className="h-3 w-3" />],
-              ['original_only', t('viewOriginalOnly'), <span key="i" className="text-[11px] font-mono">Txt</span>],
-            ] as const).map(([mode, label, icon]) => (
-              <button key={mode} type="button" onClick={() => setViewMode(mode)} title={label}
-                className={`flex items-center gap-1 px-2 py-0.5 rounded transition-all ${viewMode === mode ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
-                {icon}{viewMode === mode && <span>{label}</span>}
-              </button>
-            ))}
-          </div>
         </div>
 
         <div className="flex items-center gap-1.5 flex-wrap">
@@ -1624,16 +1612,19 @@ export default function MeetingPage() {
             </Button>
           )}
 
-          {/* 實體會議：現場控制；說明文字滑過才顯示 */}
-          {meeting.meeting_mode === 'in_person' && (
-            <>
-              <span className="mx-1 h-4 w-px bg-border" />
-              <span className="flex items-center gap-1 text-xs text-amber-700 dark:text-amber-400 cursor-help underline decoration-dotted underline-offset-2"
-                title={!isHost ? t('inPersonNotice') : '現場收音中：一人開麥即可辨識全場發言'}>
-                <Radio className="h-3.5 w-3.5" />{!isHost ? '閱覽字幕' : '現場收音'}
-              </span>
-            </>
-          )}
+          {/* 檢視模式：只有選中的顯示文字，其他滑過看說明 */}
+          <div className="flex items-center rounded-lg border bg-muted/40 p-0.5 text-xs ml-auto">
+            {([
+              ['bilingual', t('viewBilingual'), <Languages key="i" className="h-3 w-3" />],
+              ['translation_only', t('viewTranslationOnly'), <Eye key="i" className="h-3 w-3" />],
+              ['original_only', t('viewOriginalOnly'), <span key="i" className="text-[11px] font-mono">Txt</span>],
+            ] as const).map(([mode, label, icon]) => (
+              <button key={mode} type="button" onClick={() => setViewMode(mode)} title={label}
+                className={`flex items-center gap-1 px-2 py-0.5 rounded transition-all ${viewMode === mode ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
+                {icon}{viewMode === mode && <span>{label}</span>}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
