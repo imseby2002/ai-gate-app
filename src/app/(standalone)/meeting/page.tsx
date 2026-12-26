@@ -8,7 +8,7 @@ import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import {
   Mic, MicOff, Copy, LogOut, Plus, Users, Video, VideoOff,
-  Building2, Store, CheckCircle2, AlertCircle, Languages,
+  Building2, Store, AlertCircle, Languages,
   Sparkles, Eye, Loader2, Download, History, Trash2,
   Globe, UserCheck, X, MessageSquare, UserPlus
 } from 'lucide-react'
@@ -1279,42 +1279,30 @@ export default function MeetingPage() {
               </details>
             </div>
 
-            {/* 主責與跨部門選單（支援多選） */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-medium text-muted-foreground flex items-center gap-1">
-                  <Building2 className="h-3.5 w-3.5" />
-                  {t('deptLabel')}
-                  <span className="text-[11px] text-muted-foreground/80">（可複選跨部門）</span>
-                </label>
-                {selectedDepts.length > 1 && (
-                  <span className="text-[11px] font-medium text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/50 px-2 py-0.5 rounded-full border border-blue-200 dark:border-blue-900/40 flex items-center gap-1">
-                    <Users className="h-3 w-3" />
-                    跨部門會議 ({selectedDepts.length})
+            {/* 主責與跨部門：下拉勾選（可複選） */}
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <details className="relative">
+                <summary className="list-none cursor-pointer h-7 flex items-center gap-1 rounded-md border bg-background px-2 text-muted-foreground" title={`${t('deptLabel')}（可複選跨部門）`}>
+                  <Building2 className="h-3.5 w-3.5" />{t('deptLabel')}：
+                  <span className="font-medium text-foreground max-w-[260px] truncate">
+                    {selectedDepts.length ? departments.filter(d => selectedDepts.includes(d.key)).map(d => d.label).join('、') : '未選'}
                   </span>
-                )}
-              </div>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                {departments.map(d => {
-                  const active = selectedDepts.includes(d.key)
-                  return (
-                    <button
-                      key={d.key}
-                      type="button"
-                      onClick={() => toggleDept(d.key)}
-                      className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-left text-xs transition-all ${
-                        active
-                          ? 'border-primary bg-primary/10 font-semibold text-primary ring-1 ring-primary'
-                          : 'border-border bg-background hover:bg-muted/50 text-muted-foreground'
-                      }`}
-                    >
-                      <span className="text-sm">{d.icon}</span>
-                      <span className="truncate flex-1">{d.label}</span>
-                      {active && <CheckCircle2 className="h-3.5 w-3.5 text-primary shrink-0" />}
-                    </button>
-                  )
-                })}
-              </div>
+                  <span className="text-[10px]">▾</span>
+                </summary>
+                <div className="absolute z-20 mt-1 min-w-[200px] max-h-72 overflow-y-auto rounded-md border bg-background p-1 shadow-md">
+                  {departments.map(d => (
+                    <label key={d.key} className="flex items-center gap-2 px-2 py-1 rounded hover:bg-muted cursor-pointer">
+                      <input type="checkbox" checked={selectedDepts.includes(d.key)} onChange={() => toggleDept(d.key)} />
+                      <span>{d.icon}</span>{d.label}
+                    </label>
+                  ))}
+                </div>
+              </details>
+              {selectedDepts.length > 1 && (
+                <span className="text-[11px] font-medium text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/50 px-2 py-0.5 rounded-full border border-blue-200 dark:border-blue-900/40 flex items-center gap-1">
+                  <Users className="h-3 w-3" />跨部門會議 ({selectedDepts.length})
+                </span>
+              )}
             </div>
 
             {/* 關聯門市選取 */}
