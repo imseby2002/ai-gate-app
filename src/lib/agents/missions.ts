@@ -198,7 +198,7 @@ export async function generateMissionPlan(missionId: string): Promise<MissionRow
       system,
       maxOutputTokens: 16000,
       messages: [{ role: 'user', content: user }],
-    }, { feature: 'missions', timeoutMs: 180000, freeOnly: true })
+    }, { feature: 'missions', timeoutMs: 180000 })
     await charge(res)
 
     let plan: Record<string, unknown>
@@ -219,7 +219,7 @@ export async function generateMissionPlan(missionId: string): Promise<MissionRow
             'phases 最多 4 個、每個 phase 的 tasks 最多 6 個，文字精簡。\n\n' +
             `結構：\n${shape}\n\n原始輸出：\n${res.text}`,
         }],
-      }, { feature: 'missions', timeoutMs: 180000, freeOnly: true })
+      }, { feature: 'missions', timeoutMs: 180000 })
       await charge(fix)
       plan = extractJson(fix.text)
     }

@@ -126,6 +126,14 @@ const TOOLS: Attempt[] = [
   orKimi, ...paid('gemini-2.5-pro'), ...paid('claude-sonnet-5-5'),
 ]
 
+/** 1b. Agent 每一輪（工具呼叫）：先用 CLIProxy 中階（省旗艦額度），中階都不行才用旗艦；
+ *  CLIProxy 全掛才用便宜的付費模型（Haiku 5.5、Gemini 2.5 Flash），由 engine 依每日付費上限決定可否使用 */
+const AGENT_TICK: Attempt[] = [
+  CLI_SONNET, CLI_GPT56, CLI_GEM_FLASH, CLI_SONNET_DEVIN, CLI_GPT56_DEVIN, CLI_GEM_FLASH_DEVIN, CLI_KIMI2,
+  CLI_OPUS, CLI_OPUS_DEVIN,
+  ...paid('claude-haiku-5-5'), ...paid('gemini-2.5-flash'),
+]
+
 /** 2. 程式碼修改（autofix）：旗艦級為主 */
 const CODING: Attempt[] = [
   CLI_OPUS, CLI_GPT6, CLI_SONNET, CLI_GEM4,
@@ -191,7 +199,7 @@ const PREMIUM: Attempt[] = [
 
 export const FALLBACK_CHAINS = {
   tools: TOOLS,
-  agent: TOOLS,
+  agent: AGENT_TICK,
   coding: CODING,
   extraction: EXTRACTION,
   reasoning: REASONING,
