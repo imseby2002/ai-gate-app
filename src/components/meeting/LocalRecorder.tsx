@@ -27,7 +27,7 @@ function fmt(sec: number): string {
   return `${h ? `${h}:` : ''}${String(m).padStart(h ? 2 : 1, '0')}:${String(s).padStart(2, '0')}`
 }
 
-export function LocalRecorder({ fileName }: { fileName: string }) {
+export function LocalRecorder({ fileName, compact }: { fileName: string; compact?: boolean }) {
   const [supported, setSupported] = useState(false)
   const [rec, setRec] = useState(false)
   const [sec, setSec] = useState(0)
@@ -123,11 +123,11 @@ export function LocalRecorder({ fileName }: { fileName: string }) {
   return (
     <>
       {rec ? (
-        <Button size="sm" variant="destructive" onClick={stop} className="gap-1.5 shrink-0">
+        <Button size="sm" variant="destructive" onClick={stop} className={`shrink-0 ${compact ? 'h-7 px-2 text-xs gap-1' : 'gap-1.5'}`}>
           <Square className="h-3.5 w-3.5" />停止錄影 {fmt(sec)}
         </Button>
       ) : (
-        <Button size="sm" variant="outline" onClick={start} className="gap-1.5 shrink-0" title="錄下此分頁畫面與聲音，存到本機">
+        <Button size="sm" variant="outline" onClick={start} className={`shrink-0 ${compact ? 'h-7 px-2 text-xs gap-1' : 'gap-1.5'}`} title="錄下此分頁畫面與聲音，存到本機">
           <Circle className="h-3.5 w-3.5 fill-red-500 text-red-500" />本機錄影
         </Button>
       )}
