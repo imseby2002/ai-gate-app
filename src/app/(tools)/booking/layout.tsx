@@ -52,13 +52,18 @@ const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
+    titleKey: 'group.integration',
+    items: [
+      { href: '/booking/connector', labelKey: 'nav.connector', icon: MonitorSmartphone },
+    ],
+  },
+  {
     titleKey: 'group.data',
     items: [
       { href: '/booking/reports', labelKey: 'nav.reports', icon: BarChart2 },
       { href: '/booking/sync',    labelKey: 'nav.sync',    icon: Zap },
       { href: '/booking/ical',    labelKey: 'nav.ical',    icon: RefreshCw },
       { href: '/booking/email',   labelKey: 'nav.email',   icon: Mail },
-      { href: '/booking/connector', labelKey: 'nav.connector', icon: MonitorSmartphone },
     ],
   },
 ]

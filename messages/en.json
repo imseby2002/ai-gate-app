@@ -1769,6 +1769,7 @@
       "property": "Property Settings",
       "orders": "Order Management",
       "guest": "Guest Interaction",
+      "integration": "OTA Connector",
       "data": "Data & Sync"
     },
     "plan": {

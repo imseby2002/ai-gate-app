@@ -1769,6 +1769,7 @@
       "property": "民宿設定",
       "orders": "訂單管理",
       "guest": "旅客互動",
+      "integration": "各大平台串接",
       "data": "數據與同步"
     },
     "plan": {
