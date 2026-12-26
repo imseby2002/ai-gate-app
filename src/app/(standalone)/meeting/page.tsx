@@ -1115,22 +1115,20 @@ export default function MeetingPage() {
           </p>
         )}
 
-        {/* 翻譯目標語言 */}
-        <div className="flex items-center gap-3 flex-wrap p-3 rounded-lg border bg-muted/20">
-          <LangPicker
-            value={targetLang}
-            onChange={setTargetLang}
-            label={t('targetLangLabel')}
-            options={TRANSLATION_TARGET_OPTIONS}
-            compact
-            icon={<Languages className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />}
-          />
-        </div>
-
         {/* 建立會議表單 */}
         <Card className="space-y-4 p-5">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center gap-3 flex-wrap">
             <p className="text-sm font-semibold">{t('createHeading')}</p>
+            {/* 翻譯目標語言 */}
+            <LangPicker
+              value={targetLang}
+              onChange={setTargetLang}
+              label={t('targetLangLabel')}
+              options={TRANSLATION_TARGET_OPTIONS}
+              compact
+              icon={<Languages className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />}
+            />
+            <div className="flex-1" />
 
             {/* 會議模式切換：實體會議 vs 線上會議 */}
             <div className="flex items-center rounded-lg border bg-muted/40 p-0.5 text-xs">
@@ -1175,28 +1173,23 @@ export default function MeetingPage() {
             {selectedMode === 'in_person' && (
               <div className="rounded-lg border border-amber-200/70 bg-amber-50/40 p-3 space-y-3 dark:border-amber-900/40 dark:bg-amber-950/20">
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <label className="text-xs font-semibold text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
-                      <Users className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
-                      現場預計與會人數
-                    </label>
-                    <span className="text-[11px] font-semibold text-amber-800 dark:text-amber-300 bg-amber-100/70 dark:bg-amber-900/40 px-2.5 py-0.5 rounded-full border border-amber-300/60 dark:border-amber-800/60">
-                      目前選定：{expectedSpeakers} 人
-                    </span>
-                  </div>
                   <div className="flex flex-wrap items-center gap-1.5">
+                    <label className="text-xs font-semibold text-amber-900 dark:text-amber-200 flex items-center gap-1.5 mr-1">
+                      <Users className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                      現場人數
+                    </label>
                     {[2, 3, 4, 5, 6, 8, 10, 12].map(num => (
                       <button
                         key={num}
                         type="button"
                         onClick={() => handleSpeakerCountChange(num)}
-                        className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-all ${
+                        className={`px-2 py-1 rounded-md text-xs font-medium border transition-all ${
                           expectedSpeakers === num
                             ? 'border-amber-600 bg-amber-600 text-white shadow-sm font-bold'
                             : 'border-amber-200 bg-background text-foreground hover:bg-amber-100/50 dark:border-amber-900/60'
                         }`}
                       >
-                        {num} 人 {num === 3 && <span className="text-[10px] opacity-80">(預設)</span>}
+                        {num}
                       </button>
                     ))}
                     <div className="flex items-center gap-1 ml-auto text-xs text-amber-900 dark:text-amber-200">
@@ -1207,7 +1200,7 @@ export default function MeetingPage() {
                         max={36}
                         value={expectedSpeakers}
                         onChange={e => handleSpeakerCountChange(parseInt(e.target.value, 10) || 1)}
-                        className="w-14 h-7 text-center rounded border bg-background text-xs font-bold text-foreground focus:outline-none focus:ring-1 focus:ring-amber-500"
+                        className="w-12 h-7 text-center rounded border bg-background text-xs font-bold text-foreground focus:outline-none focus:ring-1 focus:ring-amber-500"
                       />
                       <span>人</span>
                     </div>
