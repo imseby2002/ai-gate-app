@@ -575,6 +575,21 @@ export interface GenerateFallbackOptions {
   timeoutMs?: number
   /** 有給就自動寫入 ai_feature_usage_daily */
   feature?: FeatureModule
+  /** 只用免費通道（CLIProxy、FreeLLM、OpenRouter 免費模型）；全部不可用時拋 FreeChannelUnavailableError，不改用付費模型 */
+  freeOnly?: boolean
+}
+
+/** freeOnly 時免費通道全部無法使用：呼叫端應稍後重試，而不是改用付費模型 */
+export class FreeChannelUnavailableError extends Error {
+  constructor(cause?: unknown) {
+    super(`免費模型通道（CLIProxy）目前無法使用，為節省費用不改用付費模型，稍後自動重試${cause instanceof Error ? `（${cause.message.slice(0, 200)}）` : ''}`)
+    this.name = 'FreeChannelUnavailableError'
+  }
+}
+
+function isFreeAttempt(a: Attempt): boolean {
+  return a.via === 'cli-proxy' || a.via === 'free-llm' || a.via === 'openrouter-free'
+    || (a.via === 'openrouter' && !!a.free) || (a.via === 'direct' && a.provider === 'groq')
 }
 
 /** 依鏈順序呼叫 generateText：通道未設定、已下架、出錯、空回應、驗證不過，都換下一個。 */
@@ -583,7 +598,8 @@ export async function generateTextWithFallback(
   args: Omit<Parameters<typeof generateText>[0], 'model'>,
   opts: GenerateFallbackOptions = {},
 ): Promise<GenerateFallbackResult<Awaited<ReturnType<typeof generateText>>>> {
-  const chain = await resolveChainLive(rawChain)
+  const chain = (await resolveChainLive(rawChain)).filter(a => !opts.freeOnly || isFreeAttempt(a))
+  if (!chain.length) throw new FreeChannelUnavailableError()
   let lastError: unknown = new Error('No providers available')
   for (let i = 0; i < chain.length; i++) {
     const attempt = chain[i]
@@ -615,6 +631,7 @@ export async function generateTextWithFallback(
       if (opts.canFallback && !opts.canFallback()) throw err
     }
   }
+  if (opts.freeOnly) throw new FreeChannelUnavailableError(lastError)
   throw lastError
 }
 

@@ -234,7 +234,7 @@ async function proposeAdjustments(directive: DirectiveRow): Promise<{ assessment
 
   const res = await chainText('premium', {
     system, maxOutputTokens: 4000, messages: [{ role: 'user', content: user }],
-  }, { feature: 'missions', timeoutMs: 150000 })
+  }, { feature: 'missions', timeoutMs: 150000, freeOnly: true })
   if (res.costUsd > 0) await deductCredits(directive.user_id, res.costUsd, `agent-directive-review:${directive.id}`)
   const out = extractJson(res.text)
   const actions = (Array.isArray(out.actions) ? out.actions : [])

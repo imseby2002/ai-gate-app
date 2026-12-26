@@ -1,7 +1,7 @@
 // Agent 目標任務（Mission）：真人只給「目標＋預算＋期限」，
 // Agent 先盤點 marketing.im-tourist.com 既有資源、產出計畫書（plan_ready），
 // 真人按「執行」後建立綁定 mission 的 agent_run，由 engine.ts 依計畫全程執行。
-import { chainText } from '@/lib/ai/proxy-fallback'
+import { chainText, FreeChannelUnavailableError } from '@/lib/ai/proxy-fallback'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { resolveActiveCompanyId, resolveCompanyOwner } from '@/lib/company/activeCompany'
 import { getCompanyContextMd } from '@/lib/company/profile'
@@ -198,7 +198,7 @@ export async function generateMissionPlan(missionId: string): Promise<MissionRow
       system,
       maxOutputTokens: 16000,
       messages: [{ role: 'user', content: user }],
-    }, { feature: 'missions', timeoutMs: 180000 })
+    }, { feature: 'missions', timeoutMs: 180000, freeOnly: true })
     await charge(res)
 
     let plan: Record<string, unknown>
@@ -219,7 +219,7 @@ export async function generateMissionPlan(missionId: string): Promise<MissionRow
             'phases 最多 4 個、每個 phase 的 tasks 最多 6 個，文字精簡。\n\n' +
             `結構：\n${shape}\n\n原始輸出：\n${res.text}`,
         }],
-      }, { feature: 'missions', timeoutMs: 180000 })
+      }, { feature: 'missions', timeoutMs: 180000, freeOnly: true })
       await charge(fix)
       plan = extractJson(fix.text)
     }
@@ -247,6 +247,11 @@ export async function generateMissionPlan(missionId: string): Promise<MissionRow
     return data as MissionRow
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e)
+    // 總經理派的子任務遇到免費通道暫時不能用：回到「規劃中、尚無計畫書」，由 cron 稍後重試，不算失敗
+    if (e instanceof FreeChannelUnavailableError && (mission as MissionRow & { directive_id?: string | null }).directive_id) {
+      await admin.from('agent_missions').update({ status: 'planning', plan: {}, last_error: message }).eq('id', missionId)
+      throw e
+    }
     await admin.from('agent_missions').update({ status: 'failed', last_error: `計畫書產出失敗：${message}` }).eq('id', missionId)
     throw e
   }
