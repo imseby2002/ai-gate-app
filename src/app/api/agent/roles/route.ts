@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
+import { resolveMissionOwner } from '@/lib/agents/missions'
 import { hasModuleAccess } from '@/lib/module-access'
 
 export async function GET() {
@@ -10,8 +12,10 @@ export async function GET() {
     return NextResponse.json({ error: '尚未開通 Agent 模組' }, { status: 403 })
   }
 
+  // 內建角色＋目前切換公司的自訂角色
+  const ownerId = await resolveMissionOwner(createAdminClient(), user.id)
   const [{ data: roles }, { data: userRoles }] = await Promise.all([
-    supabase.from('agent_roles').select('*').eq('status', 'active').order('sort'),
+    supabase.from('agent_roles').select('*').eq('status', 'active').or(`owner_id.is.null,owner_id.eq.${ownerId}`).order('sort'),
     supabase.from('user_agent_roles').select('*').eq('user_id', user.id),
   ])
 

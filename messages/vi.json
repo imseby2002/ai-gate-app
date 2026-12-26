@@ -14416,7 +14416,7 @@
   "AgentDirective": {
     "tab": "Tổng giám đốc",
     "title": "Chỉ thị của HĐQT",
-    "desc": "Đưa ra một chỉ thị mang tính định hướng. Agent Tổng giám đốc dựa vào dữ liệu công ty để chia thành tối đa 5 mục tiêu con, giao cho các vai trò AI và lập kế hoạch để bạn duyệt. Chỉ sau khi bạn duyệt mới tạo nhiệm vụ con; mọi bài đăng và chi phí vẫn cần bạn duyệt, và có báo cáo định kỳ. Hiện chỉ giao cho các vai trò có sẵn, chưa tự tạo vai trò mới.",
+    "desc": "Đưa ra một chỉ thị mang tính định hướng. Agent Tổng giám đốc dựa vào dữ liệu công ty để chia thành tối đa 5 mục tiêu con, giao cho các vai trò AI và lập kế hoạch để bạn duyệt. Chỉ sau khi bạn duyệt mới tạo nhiệm vụ con; mọi bài đăng và chi phí vẫn cần bạn duyệt, và có báo cáo định kỳ. Khi chạy sẽ tự điều chỉnh theo kết quả và có thể tạo vai trò tùy chỉnh từ công cụ có sẵn.",
     "placeholder": "Ví dụ: Quý tới tăng thêm 30 khách hàng trả phí cho IM-Tourist, chủ yếu là chủ homestay",
     "budget": "Tổng ngân sách",
     "deadline": "Hạn chót",
@@ -14433,7 +14433,7 @@
     "verdict_unrealistic": "Không thực tế",
     "objectives": "Mục tiêu con và phân công",
     "humanActions": "Cần bạn tự làm",
-    "newRoles": "Vai trò mới đề xuất (không tự tạo)",
+    "newRoles": "Vai trò mới đề xuất (Tổng giám đốc có thể tạo khi đánh giá sau)",
     "risks": "Rủi ro",
     "children": "Nhiệm vụ con",
     "reports": "Báo cáo của Tổng giám đốc ({n})",
@@ -14451,6 +14451,24 @@
     "status_paused": "Tạm dừng",
     "status_completed": "Hoàn tất",
     "status_cancelled": "Đã hủy",
-    "status_failed": "Thất bại"
+    "status_failed": "Thất bại",
+    "autonomy": "Tự điều chỉnh",
+    "autonomy_auto": "Tự điều chỉnh theo kết quả, báo lại cho tôi",
+    "autonomy_propose": "Đề xuất trước, chờ tôi duyệt",
+    "autonomyHint": "Mỗi chu kỳ báo cáo, Tổng giám đốc đánh giá kết quả: chuyển ngân sách chưa dùng, yêu cầu nhiệm vụ con đổi cách làm, hủy nhiệm vụ con không hiệu quả hoặc thêm mục tiêu con (tạo vai trò tùy chỉnh từ công cụ có sẵn khi cần). Tổng ngân sách không tăng, mỗi lần chuyển tối đa 30%; nhiệm vụ con thất bại sẽ được tự lập lại kế hoạch một lần.",
+    "reviewNow": "Đánh giá ngay",
+    "pendingReview": "Tổng giám đốc đề xuất điều chỉnh (chờ bạn duyệt)",
+    "applyReview": "Duyệt điều chỉnh",
+    "dismissReview": "Bỏ qua",
+    "reviews": "Lịch sử đánh giá ({n})",
+    "noAdjust": "Lần này không cần điều chỉnh",
+    "review_applied": "Đã thực hiện",
+    "review_proposed": "Chờ duyệt",
+    "review_dismissed": "Đã bỏ qua",
+    "review_error": "Đánh giá thất bại",
+    "action_reallocate": "Phân bổ lại ngân sách",
+    "action_replan": "Lập lại kế hoạch",
+    "action_cancel": "Hủy nhiệm vụ con",
+    "action_new_objective": "Thêm mục tiêu con"
   }
 }
