@@ -5,6 +5,7 @@
 // 設計：以「通路訂單編號」優先對帳既有 OTA 訂單（email/ical/connector 匯入者）→ 只補齊缺欄位，
 // 不重建；第三方通路（Agoda/Trip 後台看不到）或純後台直客 → 新增，供客服看到完整資料。
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { findOrCreateOrder } from './orders'
 
 export interface TraiwanRecord {
   traiwan_order: string            // TRAIWAN 內部訂單 id（必填，去重備援）
@@ -70,12 +71,22 @@ export async function upsertTraiwanBookings(
     // 多房一張訂單：confId 以房型區分，避免同單多房共用同一 id 互相覆蓋
     const roomTag = kw || (r.room_name ? r.room_name.replace(/\s+/g, '').slice(0, 16) : 'x')
     const confId = r.channel_id ? `${r.channel_id}` : `traiwan_${r.traiwan_order}_${roomTag}`
+    // 訂單層 id：同一張 TRAIWAN 訂單（不分幾間房）共用一個 booking_orders，
+    // 通路號優先，沒有才退回 traiwan 訂單 id（訂單層，不帶房型）
+    const orderConfId = r.channel_id ? `${r.channel_id}` : `traiwan_${r.traiwan_order}`
+    // 找到/建立訂單父層（詳情頁的「訂單資訊／旅客資訊」是讀 booking_orders）
+    const ensureOrderId = () => findOrCreateOrder(admin, userId, platform, orderConfId, {
+      guest_name: r.guest_name || null,
+      guest_phone: r.guest_phone || null,
+      special_requests: r.special || null,
+      source: 'traiwan',
+    })
 
     // 既有同通路訂單（同房）→ 補齊缺的欄位，不重建
-    let existing: { id: string; num_guests: number | null; guest_phone: string | null; total_price: number | null; notes: string | null; platform_booking_id: string | null } | null = null
+    let existing: { id: string; num_guests: number | null; guest_phone: string | null; total_price: number | null; notes: string | null; platform_booking_id: string | null; order_id: string | null } | null = null
     if (r.channel_id) {
       let q = admin.from('bookings')
-        .select('id, num_guests, guest_phone, total_price, notes, platform_booking_id')
+        .select('id, num_guests, guest_phone, total_price, notes, platform_booking_id, order_id')
         .eq('user_id', userId).eq('platform', platform).eq('platform_booking_id', r.channel_id)
         .neq('status', 'cancelled')
       if (propertyId) q = q.eq('property_id', propertyId)
@@ -85,7 +96,7 @@ export async function upsertTraiwanBookings(
     // 既有同一張 traiwan 訂單同一房（以 訂單id＋房型 對應，多房不混）
     if (!existing) {
       let q = admin.from('bookings')
-        .select('id, num_guests, guest_phone, total_price, notes, platform_booking_id')
+        .select('id, num_guests, guest_phone, total_price, notes, platform_booking_id, order_id')
         .eq('user_id', userId).eq('source', 'traiwan')
         .eq('raw_data->>traiwan_order', r.traiwan_order)
       if (propertyId) q = q.eq('property_id', propertyId)
@@ -111,7 +122,7 @@ export async function upsertTraiwanBookings(
     if (!existing && propertyId && r.guest_name) {
       const want = norm(r.guest_name)
       const { data: cands } = await admin.from('bookings')
-        .select('id, num_guests, guest_phone, total_price, notes, guest_name, platform_booking_id')
+        .select('id, num_guests, guest_phone, total_price, notes, guest_name, platform_booking_id, order_id')
         .eq('user_id', userId).eq('property_id', propertyId)
         .eq('check_in', r.check_in).eq('check_out', r.check_out)
         .neq('status', 'cancelled').neq('source', 'traiwan')
@@ -131,6 +142,10 @@ export async function upsertTraiwanBookings(
       if (r.channel_id && (existing.platform_booking_id ?? '').startsWith('traiwan_')) {
         patch.platform_booking_id = r.channel_id
       }
+      // 補掛訂單父層：舊資料 order_id 為空會讓詳情頁顯示「找不到訂單資料」，補建並掛上
+      if (!existing.order_id) {
+        try { patch.order_id = await ensureOrderId() } catch (e) { result.errors.push(`訂單父層 ${orderConfId}：${(e as Error).message}`) }
+      }
       if (Object.keys(patch).length) {
         patch.updated_at = new Date().toISOString()
         const { error } = await admin.from('bookings').update(patch).eq('id', existing.id)
@@ -140,8 +155,12 @@ export async function upsertTraiwanBookings(
       continue
     }
 
+    let orderId: string | null = null
+    try { orderId = await ensureOrderId() } catch (e) { result.errors.push(`訂單父層 ${orderConfId}：${(e as Error).message}`) }
+
     const { error } = await admin.from('bookings').insert({
       user_id: userId,
+      order_id: orderId,
       property_id: propertyId,
       platform,
       platform_booking_id: confId,
