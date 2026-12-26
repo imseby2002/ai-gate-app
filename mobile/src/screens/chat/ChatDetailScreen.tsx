@@ -520,7 +520,8 @@ export default function ChatDetailScreen() {
       <View
         style={[
           styles.inputContainer,
-          Platform.OS === 'android' && { paddingBottom: 8 + (kbHeight > 0 ? kbHeight : insets.bottom) },
+          // RN 回報的鍵盤高度已扣掉系統導覽列（ime − systemBars），要再加回 insets.bottom 才不會被蓋住
+          Platform.OS === 'android' && { paddingBottom: 8 + insets.bottom + kbHeight },
         ]}
       >
         <TouchableOpacity style={styles.attachButton} onPress={handleSendImage} disabled={sending}>
