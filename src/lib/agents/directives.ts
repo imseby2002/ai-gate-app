@@ -1,11 +1,11 @@
-// 總經理 Agent（第一階段）：董事會／董事長給一句空泛指示＋總預算＋期限，
+// 總經理 Agent：董事會／董事長給一句空泛指示＋總預算＋期限，
 // 總經理依公司資料與既有角色拆成最多 5 個子目標（每個指派一個角色），產出「董事會計畫書」（plan_ready）；
 // 真人核准後才建立子任務（agent_missions.directive_id），之後由 processDirectives（cron）：
 //   1. 逐一產出子任務計畫書（generateMissionPlan）
 //   2. 依 AI Agent 方案的同時執行上限啟動子任務（startMissionExecution）
 //   3. 子任務失敗或暫停時通知真人（不自動加碼或改派）
 //   4. 定期彙整報告、全部子任務結束時結案
-// 第一階段不自動建立新角色：現有角色不適合的工作只列在 new_role_suggestions 供參考。
+// 計畫書階段不建立新角色：現有角色不適合的工作列在 new_role_suggestions；第二階段的成效檢討（directive-review.ts）才會建立自訂角色。
 import { chainText } from '@/lib/ai/proxy-fallback'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getCompanyContextMd } from '@/lib/company/profile'
@@ -59,6 +59,28 @@ export interface DirectiveRow {
   completed_at: string | null
   last_error: string | null
   created_at: string
+  autonomy: 'auto' | 'propose'
+  reviews: DirectiveReview[]
+  pending_review: { at: string; assessment: string; actions: ReviewAction[] } | null
+  retries: Record<string, number>
+}
+
+export type ReviewAction =
+  | { type: 'reallocate'; from_mission_id: string; to_mission_id: string; amount: number; reason: string }
+  | { type: 'replan'; mission_id: string; feedback: string; reason: string }
+  | { type: 'cancel'; mission_id: string; reason: string }
+  | {
+      type: 'new_objective'; role_id?: string; new_role?: { name: string; description: string; tool_ids: string[] }
+      objective: string; budget_amount: number; deadline?: string | null; kpis?: { name: string; target: number; unit: string }[]; reason: string
+    }
+
+export interface DirectiveReview {
+  at: string
+  assessment: string
+  actions: ReviewAction[]
+  status: 'applied' | 'proposed' | 'dismissed' | 'error'
+  results?: { type: string; ok: boolean; message: string }[]
+  error?: string
 }
 
 export async function loadDirective(admin: Admin, id: string): Promise<DirectiveRow | null> {
@@ -66,8 +88,10 @@ export async function loadDirective(admin: Admin, id: string): Promise<Directive
   return (data as DirectiveRow | null) ?? null
 }
 
-async function activeRoles(admin: Admin): Promise<{ id: string; label: string; description: string }[]> {
-  const { data } = await admin.from('agent_roles').select('id, label, description').eq('status', 'active').order('sort')
+/** 可派工的角色：內建角色（排除 code-agent）＋該公司的自訂角色 */
+export async function activeRoles(admin: Admin, ownerId: string): Promise<{ id: string; label: string; description: string }[]> {
+  const { data } = await admin.from('agent_roles').select('id, label, description')
+    .eq('status', 'active').or(`owner_id.is.null,owner_id.eq.${ownerId}`).order('sort')
   return ((data ?? []) as { id: string; label: string; description: string }[]).filter(r => !EXCLUDED_ROLES.has(r.id))
 }
 
@@ -86,7 +110,7 @@ export async function generateDirectivePlan(directiveId: string): Promise<Direct
 
   try {
     const [roles, companyMd, inventory] = await Promise.all([
-      activeRoles(admin),
+      activeRoles(admin, directive.owner_id),
       getCompanyContextMd(admin, directive.owner_id),
       buildMarketingInventory(admin, directive.owner_id),
     ])
@@ -101,7 +125,7 @@ export async function generateDirectivePlan(directiveId: string): Promise<Direct
       '4. 子目標預算總和加上預備金不可超過總預算；總預算為 0 時只能用內部資源與免費管道，各子目標預算都填 0。子目標期限不可晚於總期限。\n' +
       '5. 只能依公司資料與資源盤點規劃，不可編造數字、客戶、合作對象或不存在的資源；KPI 要可量測並寫出資料來源，估算要寫依據。\n' +
       '6. 一定要真人親自做的事（開帳號、簽約、付款、拍攝、提供未串接的數據）列在 human_actions。\n' +
-      '7. 現有角色都做不了的工作，不要硬塞給不適合的角色，列在 new_role_suggestions（目前不會自動建立新角色）。\n' +
+      '7. 現有角色都做不了的工作，不要硬塞給不適合的角色，列在 new_role_suggestions（計畫書階段不建立新角色；執行後的成效檢討才會視需要用既有工具組成新角色）。\n' +
       '8. 只輸出 JSON，不要 markdown 圍欄或其他文字；字串內不可出現未跳脫的雙引號（改用「」）。文字精簡。'
 
     const shape = `{
@@ -217,9 +241,9 @@ export async function approveDirective(directive: DirectiveRow): Promise<number>
   return objectives.length
 }
 
-type ChildMission = MissionRow & { last_error: string | null; updated_at: string }
+export type ChildMission = MissionRow & { last_error: string | null; updated_at: string }
 
-async function childMissions(admin: Admin, directiveId: string): Promise<ChildMission[]> {
+export async function childMissions(admin: Admin, directiveId: string): Promise<ChildMission[]> {
   const { data } = await admin.from('agent_missions').select('*').eq('directive_id', directiveId).order('created_at')
   return (data ?? []) as ChildMission[]
 }
@@ -283,9 +307,14 @@ async function buildReport(admin: Admin, directive: DirectiveRow, missions: Chil
       (last ? `\n   最近進度（${last.at.slice(0, 10)}）：${last.note.slice(0, 200)}` : '') +
       (m.last_error ? `\n   錯誤：${m.last_error.slice(0, 200)}` : '')
   })
+  const lastReview = (directive.reviews ?? []).slice(-1)[0]
+  const reviewText = lastReview && lastReview.status !== 'error'
+    ? `\n\n總經理檢討（${lastReview.at.slice(0, 10)}，${lastReview.status === 'applied' ? '已自動執行' : lastReview.status === 'proposed' ? '待董事長核准' : '已駁回'}）：${lastReview.assessment.slice(0, 400)}` +
+      (lastReview.results?.length ? '\n' + lastReview.results.map(r => `・${r.ok ? '✅' : '⚠️'} ${r.message}`).join('\n') : '')
+    : ''
   const summary =
     `${final ? '【結案報告】' : '【定期報告】'}${String(directive.plan.title ?? directive.directive).slice(0, 80)}\n` +
-    `總預算已動用 ${spent}／${directive.budget_amount} ${directive.budget_currency}\n\n${lines.join('\n')}`
+    `總預算已動用 ${spent}／${directive.budget_amount} ${directive.budget_currency}\n\n${lines.join('\n')}${reviewText}`
   return {
     at: new Date().toISOString(),
     summary,
@@ -321,7 +350,7 @@ export async function processDirectives(deadlineMs: number): Promise<Record<stri
   for (const directive of directives) {
     let missions = await childMissions(admin, directive.id)
 
-    // 1. 子任務異常：失敗或暫停時通知一次（第一階段不自動改派或加碼）
+    // 1. 子任務異常：失敗或暫停時通知一次（自動重試由 directive-review.ts 先處理，這裡只通知重試後仍失敗或需董事長決定的）
     const alerted = new Set((directive.alerts ?? []).map(a => `${a.mission_id}:${a.status}`))
     const newAlerts = missions
       .filter(m => (m.status === 'failed' || m.status === 'paused') && !alerted.has(`${m.id}:${m.status}`))

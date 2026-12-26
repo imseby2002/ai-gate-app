@@ -40,8 +40,8 @@ export interface AgentRunRow {
 }
 
 async function loadRole(admin: ReturnType<typeof createAdminClient>, roleId: string) {
-  const { data } = await admin.from('agent_roles').select('label, description, default_model_intent').eq('id', roleId).maybeSingle()
-  return data ?? { label: roleId, description: '', default_model_intent: 'analysis' }
+  const { data } = await admin.from('agent_roles').select('label, description, default_model_intent, tool_ids').eq('id', roleId).maybeSingle()
+  return data ?? { label: roleId, description: '', default_model_intent: 'analysis', tool_ids: [] as string[] }
 }
 
 async function unlock(admin: ReturnType<typeof createAdminClient>, runId: string, patch: Record<string, unknown>) {
@@ -144,7 +144,7 @@ export async function tickRun(run: AgentRunRow, opts: { timeoutMs?: number } = {
   const role = await loadRole(admin, run.role_id)
   const roleTools: Record<string, AgentToolDef> = {
     ...CORE_AGENT_TOOLS,
-    ...getToolsForRole(run.role_id),
+    ...getToolsForRole(run.role_id, (role.tool_ids as string[] | null) ?? []),
     ...(mission ? MISSION_CORE_TOOLS : {}),
   }
   const approvalRequirements = await loadApprovalRequirements(admin, run.role_id, Object.keys(roleTools))

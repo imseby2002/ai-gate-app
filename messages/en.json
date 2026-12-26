@@ -14416,7 +14416,7 @@
   "AgentDirective": {
     "tab": "General Manager",
     "title": "Board directive",
-    "desc": "Give one high-level directive. The GM agent uses your company data to split it into up to 5 sub-goals assigned to AI roles and drafts a board plan for your approval. Sub-tasks are created only after you approve; every outbound post or expense still needs your approval, and the GM sends regular reports. It can only assign existing roles and does not create new ones yet.",
+    "desc": "Give one high-level directive. The GM agent uses your company data to split it into up to 5 sub-goals assigned to AI roles and drafts a board plan for your approval. Sub-tasks are created only after you approve; every outbound post or expense still needs your approval, and the GM sends regular reports. While running it adjusts based on results and can build custom roles from existing tools.",
     "placeholder": "e.g. Add 30 paying customers for IM-Tourist next quarter, mainly guesthouse owners",
     "budget": "Total budget",
     "deadline": "Deadline",
@@ -14433,7 +14433,7 @@
     "verdict_unrealistic": "Unrealistic",
     "objectives": "Sub-goals and assignments",
     "humanActions": "Needs you in person",
-    "newRoles": "Suggested new roles (not created automatically)",
+    "newRoles": "Suggested new roles (the GM may create them during later reviews)",
     "risks": "Risks",
     "children": "Sub-tasks",
     "reports": "GM reports ({n})",
@@ -14451,6 +14451,24 @@
     "status_paused": "Paused",
     "status_completed": "Completed",
     "status_cancelled": "Cancelled",
-    "status_failed": "Failed"
+    "status_failed": "Failed",
+    "autonomy": "Autonomous adjustment",
+    "autonomy_auto": "Adjust based on results, then tell me",
+    "autonomy_propose": "Propose first, wait for my approval",
+    "autonomyHint": "Each report cycle the GM reviews results: it can move unspent budget, ask a sub-task to change approach, cancel ineffective sub-tasks or add sub-goals (building a custom role from existing tools when needed). The total budget never grows and at most 30% of it moves per review; a failed sub-task is replanned automatically once.",
+    "reviewNow": "Review now",
+    "pendingReview": "GM proposes adjustments (awaiting your approval)",
+    "applyReview": "Approve adjustments",
+    "dismissReview": "Dismiss",
+    "reviews": "Performance reviews ({n})",
+    "noAdjust": "No adjustment needed this time",
+    "review_applied": "Applied",
+    "review_proposed": "Awaiting approval",
+    "review_dismissed": "Dismissed",
+    "review_error": "Review failed",
+    "action_reallocate": "Budget reallocation",
+    "action_replan": "Replan",
+    "action_cancel": "Cancel sub-task",
+    "action_new_objective": "New sub-goal"
   }
 }

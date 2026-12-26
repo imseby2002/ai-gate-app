@@ -38,7 +38,7 @@ export async function GET() {
       .in('directive_id', ids)
       .order('created_at')
     : { data: [] }
-  const { data: roles } = await a.admin.from('agent_roles').select('id, label')
+  const { data: roles } = await a.admin.from('agent_roles').select('id, label').or(`owner_id.is.null,owner_id.eq.${a.ownerId}`)
   return NextResponse.json({ directives: directives ?? [], missions: missions ?? [], roles: roles ?? [] })
 }
 

@@ -14415,7 +14415,7 @@
   "AgentDirective": {
     "tab": "總經理",
     "title": "董事會指示",
-    "desc": "下一句方向性的指示，總經理依公司資料拆成最多 5 個子目標並派給 AI 專員，先產出「董事會計畫書」給你核准；核准後才建立子任務，所有對外發文、花費仍逐筆經你核准，並定期彙整報告。目前只能派給現有角色，不會自動建立新角色。",
+    "desc": "下一句方向性的指示，總經理依公司資料拆成最多 5 個子目標並派給 AI 專員，先產出「董事會計畫書」給你核准；核准後才建立子任務，所有對外發文、花費仍逐筆經你核准，並定期彙整報告。執行中會依成效自動調整，必要時用既有工具組成自訂角色。",
     "placeholder": "例如：明年第一季讓 IM-Tourist 的付費客戶增加 30 家，以民宿業者為主",
     "budget": "總預算",
     "deadline": "期限",
@@ -14432,7 +14432,7 @@
     "verdict_unrealistic": "不切實際",
     "objectives": "子目標與派工",
     "humanActions": "需要你親自處理",
-    "newRoles": "建議新增的角色（目前不會自動建立）",
+    "newRoles": "建議新增的角色（執行後總經理檢討時視需要建立）",
     "risks": "風險",
     "children": "子任務",
     "reports": "總經理報告（{n}）",
@@ -14450,6 +14450,24 @@
     "status_paused": "已暫停",
     "status_completed": "已完成",
     "status_cancelled": "已取消",
-    "status_failed": "失敗"
+    "status_failed": "失敗",
+    "autonomy": "自主調整",
+    "autonomy_auto": "依成效自動調整，事後通知我",
+    "autonomy_propose": "先提出建議，等我核准",
+    "autonomyHint": "每個報告週期總經理會檢討成效：移動未動用的預算、要求改變做法、取消無效子任務、新增子目標（必要時用既有工具組成自訂角色）。總預算不會增加，單次最多移動總預算 30%；子任務失敗會先自動重新規劃一次。",
+    "reviewNow": "立即檢討",
+    "pendingReview": "總經理建議調整（待你核准）",
+    "applyReview": "核准調整",
+    "dismissReview": "駁回",
+    "reviews": "成效檢討紀錄（{n}）",
+    "noAdjust": "本次不需調整",
+    "review_applied": "已執行",
+    "review_proposed": "待核准",
+    "review_dismissed": "已駁回",
+    "review_error": "檢討失敗",
+    "action_reallocate": "預算重分配",
+    "action_replan": "重新規劃",
+    "action_cancel": "取消子任務",
+    "action_new_objective": "新增子目標"
   }
 }

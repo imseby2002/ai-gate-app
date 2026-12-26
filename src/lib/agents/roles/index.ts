@@ -175,6 +175,18 @@ export const ROLE_TOOL_SETS: Record<string, Record<string, AgentToolDef>> = {
   // researcher、accountant、procurement 純核心工具即可運作，不需額外登記
 }
 
-export function getToolsForRole(roleId: string): Record<string, AgentToolDef> {
-  return ROLE_TOOL_SETS[roleId] ?? {}
+// 自訂角色（agent_roles.owner_id 不為空，總經理可建立）可挑選的工具：所有內建角色的專屬工具，
+// 排除會改動程式碼的 code-agent 工具。核心工具（CORE_AGENT_TOOLS）每個角色本來就有，不需挑選。
+export const CUSTOM_ROLE_TOOL_REGISTRY: Record<string, AgentToolDef> = Object.fromEntries(
+  Object.entries(ROLE_TOOL_SETS)
+    .filter(([roleId]) => roleId !== 'code-agent')
+    .flatMap(([, set]) => Object.entries(set)),
+)
+
+/** 內建角色用程式登記的工具集；自訂角色用 agent_roles.tool_ids 從 CUSTOM_ROLE_TOOL_REGISTRY 挑選 */
+export function getToolsForRole(roleId: string, customToolIds: string[] = []): Record<string, AgentToolDef> {
+  if (ROLE_TOOL_SETS[roleId]) return ROLE_TOOL_SETS[roleId]
+  return Object.fromEntries(
+    customToolIds.filter(id => CUSTOM_ROLE_TOOL_REGISTRY[id]).map(id => [id, CUSTOM_ROLE_TOOL_REGISTRY[id]]),
+  )
 }

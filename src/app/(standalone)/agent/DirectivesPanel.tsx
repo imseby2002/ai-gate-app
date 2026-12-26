@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import Link from 'next/link'
 import { useTranslations, useLocale } from 'next-intl'
-import { Loader2, Crown, CheckCircle2, Pause, Play, XCircle, RefreshCw } from 'lucide-react'
+import { Loader2, Crown, CheckCircle2, Pause, Play, XCircle, RefreshCw, Scale } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -43,6 +43,20 @@ interface Directive {
   reports: { at: string; summary: string }[]
   last_error: string | null
   created_at: string
+  autonomy: 'auto' | 'propose'
+  reviews: Review[]
+  pending_review: { at: string; assessment: string; actions: ReviewAction[] } | null
+}
+
+interface ReviewAction { type: string; reason: string; amount?: number; feedback?: string; objective?: string; new_role?: { name: string } }
+
+interface Review {
+  at: string
+  assessment: string
+  actions: ReviewAction[]
+  status: 'applied' | 'proposed' | 'dismissed' | 'error'
+  results?: { type: string; ok: boolean; message: string }[]
+  error?: string
 }
 
 interface ChildMission {
@@ -112,14 +126,14 @@ export default function DirectivesPanel() {
     setBusy(null)
   }
 
-  const act = async (id: string, action: string) => {
+  const act = async (id: string, action: string, extra: Record<string, unknown> = {}) => {
     if (action === 'cancel' && !window.confirm(t('confirmCancel'))) return
     setBusy(`${id}:${action}`)
     setError(null)
     const res = await fetch(`/api/agent/directives/${id}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action, feedback: feedback[id] }),
+      body: JSON.stringify({ action, feedback: feedback[id], ...extra }),
     })
     const data = await res.json().catch(() => ({}))
     if (!res.ok) setError(data.error ?? `HTTP ${res.status}`)
@@ -239,6 +253,64 @@ export default function DirectivesPanel() {
                     </Link>
                   ))}
                 </div>
+              )}
+
+              {['executing', 'paused'].includes(d.status) && (
+                <div className="rounded-md border p-3 space-y-2">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="font-medium flex items-center gap-1"><Scale className="h-4 w-4" />{t('autonomy')}</span>
+                    <select
+                      aria-label={t('autonomy')}
+                      value={d.autonomy ?? 'auto'}
+                      disabled={!!busy}
+                      onChange={e => act(d.id, 'settings', { autonomy: e.target.value })}
+                      className="h-8 rounded-md border bg-background px-2 text-sm"
+                    >
+                      <option value="auto">{t('autonomy_auto')}</option>
+                      <option value="propose">{t('autonomy_propose')}</option>
+                    </select>
+                    {d.status === 'executing' && !d.pending_review && (
+                      <Button size="sm" variant="secondary" disabled={!!busy} onClick={() => act(d.id, 'review_now')}>
+                        {isBusy('review_now') ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : <Scale className="h-4 w-4 mr-1" />}{t('reviewNow')}
+                      </Button>
+                    )}
+                  </div>
+                  <p className="text-xs text-muted-foreground">{t('autonomyHint')}</p>
+                </div>
+              )}
+
+              {d.pending_review && (
+                <div className="rounded-md border border-yellow-300 bg-yellow-50 dark:bg-yellow-950/30 p-3 space-y-2">
+                  <div className="font-medium">{t('pendingReview')}</div>
+                  <p className="whitespace-pre-wrap">{d.pending_review.assessment}</p>
+                  <ul className="list-disc pl-5">
+                    {d.pending_review.actions.map((a, i) => <li key={i}>{t(`action_${a.type}`)}：{a.reason}</li>)}
+                  </ul>
+                  <div className="flex gap-2">
+                    <Button size="sm" disabled={!!busy} onClick={() => act(d.id, 'apply_review')}>
+                      {isBusy('apply_review') ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : <CheckCircle2 className="h-4 w-4 mr-1" />}{t('applyReview')}
+                    </Button>
+                    <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => act(d.id, 'dismiss_review')}>
+                      {isBusy('dismiss_review') ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : <XCircle className="h-4 w-4 mr-1" />}{t('dismissReview')}
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {(d.reviews ?? []).length > 0 && (
+                <details>
+                  <summary className="cursor-pointer font-medium">{t('reviews', { n: d.reviews.length })}</summary>
+                  <div className="space-y-2 mt-2">
+                    {[...d.reviews].reverse().map(r => (
+                      <div key={r.at} className="rounded-md bg-muted/50 p-3 space-y-1">
+                        <div className="text-xs text-muted-foreground">{new Date(r.at).toLocaleString(dateLocale)} · {t(`review_${r.status}`)}</div>
+                        {r.error ? <p className="text-destructive">{r.error}</p> : <p className="whitespace-pre-wrap">{r.assessment || t('noAdjust')}</p>}
+                        {(r.results ?? []).map((x, i) => <p key={i}>{x.ok ? '✅' : '⚠️'} {x.message}</p>)}
+                        {r.status !== 'applied' && r.actions.map((a, i) => <p key={i} className="text-muted-foreground">・{t(`action_${a.type}`)}：{a.reason}</p>)}
+                      </div>
+                    ))}
+                  </div>
+                </details>
               )}
 
               {(d.reports ?? []).length > 0 && (
