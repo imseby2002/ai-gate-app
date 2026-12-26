@@ -10,7 +10,7 @@ import {
   BedDouble, BarChart2, Tag, ChevronLeft, ChevronRight, Menu, X,
   LayoutGrid, Percent, Bell, Star, Globe, ClipboardList, Users, CreditCard, Zap, Smartphone, MonitorSmartphone,
 } from 'lucide-react'
-import { MOBILE_APP_ANDROID_URL } from '@/lib/mobile-app'
+import { MOBILE_APP_ANDROID_URL, MOBILE_APP_ANDROID_VERSION } from '@/lib/mobile-app'
 
 type NavItem = { href: string; labelKey: string; icon: React.ElementType }
 type NavGroup = { titleKey: string; items: NavItem[] }
@@ -128,11 +128,11 @@ export default function BookingLayout({ children }: { children: React.ReactNode 
         </nav>
 
         {/* 員工手機 App（Android 安裝檔，Beta 測試中） */}
-        <a href={MOBILE_APP_ANDROID_URL} title={t('nav.downloadApp')}
+        <a href={MOBILE_APP_ANDROID_URL} title={t('nav.downloadApp', { version: MOBILE_APP_ANDROID_VERSION })}
           className={`shrink-0 flex items-center rounded-lg text-sm font-medium text-gray-600 hover:bg-gray-100 border-t transition-colors
             ${collapsed ? 'justify-center mx-1.5 py-2.5' : 'gap-2.5 mx-2 px-3 py-2.5'} mb-2`}>
           <Smartphone className="h-4 w-4 shrink-0" />
-          {!collapsed && <span className="truncate">{t('nav.downloadApp')}</span>}
+          {!collapsed && <span className="truncate">{t('nav.downloadApp', { version: MOBILE_APP_ANDROID_VERSION })}</span>}
         </a>
       </aside>
 
@@ -187,7 +187,7 @@ export default function BookingLayout({ children }: { children: React.ReactNode 
             <a href={MOBILE_APP_ANDROID_URL}
               className="shrink-0 flex items-center gap-3 mx-3 mb-4 px-3 py-2.5 rounded-xl text-sm font-medium text-gray-600 hover:bg-gray-100 border-t">
               <Smartphone className="h-4 w-4 shrink-0" />
-              {t('nav.downloadApp')}
+              {t('nav.downloadApp', { version: MOBILE_APP_ANDROID_VERSION })}
             </a>
           </nav>
           <div className="flex-1 bg-black/40" onClick={() => setDrawerOpen(false)} />
