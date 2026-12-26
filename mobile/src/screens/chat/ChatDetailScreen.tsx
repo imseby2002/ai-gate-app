@@ -13,7 +13,9 @@ import {
   Image,
   Modal,
   Pressable,
+  Keyboard,
 } from 'react-native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import { useRoute, useNavigation } from '@react-navigation/native'
 import * as ImagePicker from 'expo-image-picker'
@@ -59,6 +61,21 @@ export default function ChatDetailScreen() {
   const route = useRoute<any>()
   const navigation = useNavigation()
   const { user } = useAuth()
+  const insets = useSafeAreaInsets()
+  // Android（edge-to-edge）視窗不會因鍵盤縮小：自己量鍵盤高度把輸入列往上推，鍵盤收起時避開底部系統導覽列
+  const [kbHeight, setKbHeight] = useState(0)
+  useEffect(() => {
+    if (Platform.OS !== 'android') return
+    const show = Keyboard.addListener('keyboardDidShow', e => {
+      setKbHeight(e.endCoordinates.height)
+      requestAnimationFrame(() => flatListRef.current?.scrollToEnd({ animated: true }))
+    })
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKbHeight(0))
+    return () => {
+      show.remove()
+      hide.remove()
+    }
+  }, [])
   const { platform, from_id, name, initialTakeover } = route.params
 
   const [bubbles, setBubbles] = useState<Bubble[]>([])
@@ -500,7 +517,12 @@ export default function ChatDetailScreen() {
       )}
 
       {/* 底部輸入列 */}
-      <View style={styles.inputContainer}>
+      <View
+        style={[
+          styles.inputContainer,
+          Platform.OS === 'android' && { paddingBottom: 8 + (kbHeight > 0 ? kbHeight : insets.bottom) },
+        ]}
+      >
         <TouchableOpacity style={styles.attachButton} onPress={handleSendImage} disabled={sending}>
           <Ionicons name="image-outline" size={24} color={sending ? '#94A3B8' : '#2563EB'} />
         </TouchableOpacity>
