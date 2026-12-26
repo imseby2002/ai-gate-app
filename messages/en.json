@@ -1771,7 +1771,7 @@
       "email": "Email Import",
       "plan": "Subscription",
       "sync": "Real-time Sync",
-      "downloadApp": "Download app (Android, beta)"
+      "downloadApp": "Download app v{version} (Android, beta)"
     },
     "group": {
       "property": "Property Settings",
@@ -9148,7 +9148,7 @@
     "upgradePlan": "Upgrade Plan",
     "bundlePlan": "Bundle Plan",
     "navAbout": "About",
-    "downloadApp": "Download app (Android, beta)"
+    "downloadApp": "Download app v{version} (Android, beta)"
   },
   "CsChannels": {
     "pageTitle": "CS Channel Setup",
@@ -10103,7 +10103,7 @@
     "flagDefaultNote": "Flagged for follow-up",
     "crmLink": "Customer profile",
     "crmLinkTitle": "Open this customer in the CRM",
-    "downloadApp": "Download app (Android, beta)"
+    "downloadApp": "Download app v{version} (Android, beta)"
   },
   "Pit": {
     "title": "Accounting · Personal Income Tax",

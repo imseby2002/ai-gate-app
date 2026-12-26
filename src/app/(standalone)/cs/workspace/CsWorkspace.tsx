@@ -18,7 +18,7 @@ import { CsFormsPanel } from './CsFormsPanel'
 import { isLineQuotaError, LINE_OA_CHAT_URL } from '@/lib/cs/line-quota'
 import { CsCorrectionsPanel } from './CsCorrectionsPanel'
 import type { CsPlanFeatures } from '@/lib/cs/entitlements'
-import { MOBILE_APP_ANDROID_URL } from '@/lib/mobile-app'
+import { MOBILE_APP_ANDROID_URL, MOBILE_APP_ANDROID_VERSION } from '@/lib/mobile-app'
 
 function formatCustomerName(name: string | null | undefined, fromId: string, t: (key: string, values?: Record<string, string | number | Date>) => string): string {
   if (name && name.trim()) return name.trim()
@@ -2230,13 +2230,13 @@ function Unit12CustomerService({
           {/* 員工手機 App（Android 安裝檔，Beta 測試中） */}
           <a
             href={MOBILE_APP_ANDROID_URL}
-            title={sidebarCollapsed ? t('downloadApp') : undefined}
+            title={sidebarCollapsed ? t('downloadApp', { version: MOBILE_APP_ANDROID_VERSION }) : undefined}
             className={`px-3 py-2 rounded-lg text-xs text-gray-500 hover:text-gray-800 hover:bg-gray-100 transition-colors flex items-center gap-2 sm:w-full ${
               sidebarCollapsed ? 'sm:justify-center' : 'sm:justify-start'
             }`}
           >
             <Smartphone className="h-4 w-4 shrink-0 text-gray-400" />
-            {(!sidebarCollapsed || mobileNavOpen) && <span className="flex-1 text-left truncate">{t('downloadApp')}</span>}
+            {(!sidebarCollapsed || mobileNavOpen) && <span className="flex-1 text-left truncate">{t('downloadApp', { version: MOBILE_APP_ANDROID_VERSION })}</span>}
           </a>
         </nav>
         <div className="flex-1 min-w-0 space-y-5">

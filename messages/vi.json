@@ -1771,7 +1771,7 @@
       "email": "Trích xuất Email",
       "plan": "Gói đăng ký",
       "sync": "Đồng bộ tức thời",
-      "downloadApp": "Tải ứng dụng (Android, đang thử nghiệm Beta)"
+      "downloadApp": "Tải ứng dụng v{version} (Android, đang thử nghiệm Beta)"
     },
     "group": {
       "property": "Cài đặt nhà nghỉ",
@@ -9148,7 +9148,7 @@
     "upgradePlan": "Nâng Cấp Gói",
     "bundlePlan": "Gói Kết Hợp",
     "navAbout": "Giới Thiệu Tính Năng",
-    "downloadApp": "Tải ứng dụng (Android, đang thử nghiệm Beta)"
+    "downloadApp": "Tải ứng dụng v{version} (Android, đang thử nghiệm Beta)"
   },
   "CsChannels": {
     "pageTitle": "Kết Nối Kênh CS",
@@ -10103,7 +10103,7 @@
     "flagDefaultNote": "Cần xử lý",
     "crmLink": "Hồ sơ khách",
     "crmLinkTitle": "Mở khách này trong CRM",
-    "downloadApp": "Tải ứng dụng (Android, đang thử nghiệm Beta)"
+    "downloadApp": "Tải ứng dụng v{version} (Android, đang thử nghiệm Beta)"
   },
   "Pit": {
     "title": "Kế toán・Thuế TNCN",
