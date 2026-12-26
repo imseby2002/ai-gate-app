@@ -126,11 +126,13 @@ const TOOLS: Attempt[] = [
   orKimi, ...paid('gemini-2.5-pro'), ...paid('claude-sonnet-5-5'),
 ]
 
-/** 1b. Agent 每一輪（工具呼叫）：先用 CLIProxy 中階（省旗艦額度），中階都不行才用旗艦；
- *  CLIProxy 全掛才用便宜的付費模型（Haiku 5.5、Gemini 2.5 Flash），由 engine 依每日付費上限決定可否使用 */
+/** 1b. Agent 每一輪（工具呼叫）：免費優先、便宜在後——
+ *  CLIProxy 中階（省旗艦額度）→ CLIProxy 旗艦 → Groq／FreeLLM（免費，小模型多步工具呼叫較不穩，只當備援）
+ *  → 便宜付費（Haiku 5.5、Gemini 2.5 Flash），付費由 engine 依每日上限決定可否使用 */
 const AGENT_TICK: Attempt[] = [
   CLI_SONNET, CLI_GPT56, CLI_GEM_FLASH, CLI_SONNET_DEVIN, CLI_GPT56_DEVIN, CLI_GEM_FLASH_DEVIN, CLI_KIMI2,
   CLI_OPUS, CLI_OPUS_DEVIN,
+  groq('groq-gpt-oss-20b'), groq('groq-qwen3-32b'), freeLlm('qwen3-32b'), freeLlm('llama-3.3-70b'),
   ...paid('claude-haiku-5-5'), ...paid('gemini-2.5-flash'),
 ]
 

@@ -35,6 +35,7 @@ interface Mission {
   id: string; role_id: string; objective: string; status: string
   budget_amount: number; budget_currency: string; budget_spent: number; deadline: string | null
   plan: Plan; kpis: Kpi[]; progress_log: { at: string; note: string }[]; last_error: string | null; run_id: string | null
+  task_progress?: Record<string, { status?: 'done' | 'skipped'; result?: string; actions?: unknown[] }>
   auto_publish?: boolean; auto_ads?: boolean
 }
 interface Expense { id: string; vendor: string; description: string; amount: number; status: string; url: string | null; created_at: string }
@@ -270,7 +271,10 @@ export default function MissionDetailPage({ params }: { params: Promise<{ missio
                 {(p.tasks ?? []).map((task, j) => (
                   <div key={j} className="flex flex-wrap items-center gap-2 border rounded px-2 py-1">
                     <span className="text-xs text-muted-foreground">{task.id}</span>
-                    <span className="flex-1 min-w-[12rem]">{task.title}</span>
+                    <span className="flex-1 min-w-[12rem]" title={task.id ? mission.task_progress?.[task.id]?.result : undefined}>{task.title}</span>
+                    {task.id && mission.task_progress?.[task.id]?.status === 'done' && <Badge variant="success">{t('taskDone')}</Badge>}
+                    {task.id && mission.task_progress?.[task.id]?.status === 'skipped' && <Badge variant="secondary">{t('taskSkipped')}</Badge>}
+                    {task.id && !mission.task_progress?.[task.id]?.status && (mission.task_progress?.[task.id]?.actions?.length ?? 0) > 0 && <Badge variant="warning">{t('taskInProgress')}</Badge>}
                     {task.channel && <Badge variant="secondary">{task.channel}</Badge>}
                     {task.resource && ['internal', 'external', 'human'].includes(task.resource) && <Badge variant={task.resource === 'external' ? 'warning' : 'secondary'}>{t(`resource_${task.resource}`)}</Badge>}
                     {task.executor && ['agent', 'human'].includes(task.executor) && <Badge variant={task.executor === 'human' ? 'destructive' : 'default'}>{t(`executor_${task.executor}`)}</Badge>}
