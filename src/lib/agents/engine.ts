@@ -2,7 +2,7 @@
 // Vercel serverless 沒有長駐 process，因此一次「思考」被拆成有步數上限的一個 tick，
 // 由 cron（/api/cron/agent-tick）或核准回覆（resumeRunAfterApproval）觸發續跑。
 import { tool, jsonSchema } from 'ai'
-import { generateTextByChain, directCostUsd, FreeChannelUnavailableError } from '@/lib/ai/proxy-fallback'
+import { generateTextByChain, costForUsedModel, FreeChannelUnavailableError } from '@/lib/ai/proxy-fallback'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { createAgentContext } from './runtime'
 import { CORE_AGENT_TOOLS } from './tools'
@@ -15,6 +15,18 @@ import type { AgentToolDef } from './types'
 const MAX_STEPS_PER_TICK = 4
 export const TICK_MODEL_TIMEOUT_MS = 230_000
 const FREE_CHANNEL_RETRY_MINUTES = 10
+// 省錢：CLIProxy 不可用時可改用便宜付費模型，但每個任務 24 小時內付費模型最多花這麼多（USD），超過就暫停
+const AGENT_DAILY_PAID_LIMIT_USD = 0.5
+// 省錢：輪與輪之間的間隔與每日輪數上限（模型沒自己排 schedule_next_check 時套用）
+const DEFAULT_TICK_GAP_MINUTES = 60
+const MEDIA_WAIT_TICK_GAP_MINUTES = 5
+const IDLE_TICK_GAP_HOURS = 6
+const DAILY_TICK_LIMIT = 12
+// 只讀資料、不產生實際進展的工具：一輪只呼叫這些就視為空轉
+const READ_ONLY_TOOL_IDS = new Set([
+  'get_company_context', 'read_role_memory', 'list_marketing_resources', 'get_marketing_snapshot',
+  'get_ga4_metrics', 'get_member_counts', 'meta_ads_insights',
+])
 // 省錢：唯讀工具短時間內不重讀、工具結果過長時截斷後再給模型
 const CACHEABLE_READ_TOOLS = new Set(['get_company_context', 'read_role_memory', 'list_marketing_resources'])
 const READ_CACHE_HOURS = 6
@@ -52,6 +64,33 @@ async function loadRole(admin: ReturnType<typeof createAdminClient>, roleId: str
 
 async function unlock(admin: ReturnType<typeof createAdminClient>, runId: string, patch: Record<string, unknown>) {
   await admin.from('agent_runs').update({ ...patch, locked_at: null, locked_by: null }).eq('id', runId)
+}
+
+/** 本任務 24 小時內模型回合的紀錄：付費金額與輪數（依步驟紀錄的 plan） */
+async function recentTickStats(admin: ReturnType<typeof createAdminClient>, runId: string): Promise<{ paidUsd: number; ticks: number; oldest: number | null }> {
+  const { data } = await admin.from('agent_run_steps')
+    .select('credits_spent, created_at')
+    .eq('run_id', runId).eq('phase', 'plan')
+    .gte('created_at', new Date(Date.now() - 24 * 3600_000).toISOString())
+    .order('created_at', { ascending: true })
+  const rows = data ?? []
+  return {
+    paidUsd: rows.reduce((s, r) => s + (Number(r.credits_spent) || 0), 0),
+    ticks: rows.length,
+    oldest: rows.length ? Date.parse(String(rows[0].created_at)) : null,
+  }
+}
+
+/** 下一輪時間：等影片 5 分鐘、空轉 6 小時、其餘 1 小時；每日輪數達上限則延到最早一輪滿 24 小時後 */
+async function nextTickAt(admin: ReturnType<typeof createAdminClient>, runId: string, toolNames: string[]): Promise<string> {
+  const waitingMedia = toolNames.some(t => t === 'generate_marketing_video' || t === 'check_marketing_video')
+  const idle = !toolNames.some(t => !READ_ONLY_TOOL_IDS.has(t))
+  let at = Date.now() + (waitingMedia
+    ? MEDIA_WAIT_TICK_GAP_MINUTES * 60_000
+    : idle ? IDLE_TICK_GAP_HOURS * 3600_000 : DEFAULT_TICK_GAP_MINUTES * 60_000)
+  const { ticks, oldest } = await recentTickStats(admin, runId)
+  if (ticks >= DAILY_TICK_LIMIT && oldest) at = Math.max(at, oldest + 24 * 3600_000)
+  return new Date(at).toISOString()
 }
 
 // 改為 waiting_approval 之後再確認一次：真人可能在本輪 tick 結束前就已按下核准（例如 Telegram 秒回），
@@ -158,6 +197,7 @@ export async function tickRun(run: AgentRunRow, opts: { timeoutMs?: number } = {
   let log = run.state?.log ?? []
   let pendingToolCalls = run.state?.pendingToolCalls ?? []
 
+  let paidCapReached = false
   try {
     // ── 若上一輪是等待核准，本輪先把真人的回覆結果寫進紀錄，再繼續規劃 ──
     // 涵蓋兩種情況：(1) 模型自己呼叫 request_human_approval 純徵詢意見、
@@ -317,7 +357,10 @@ export async function tickRun(run: AgentRunRow, opts: { timeoutMs?: number } = {
     // 已執行過工具（可能有對外副作用）就不能再換模型重跑，避免重複發文/發訊息
     // timeoutMs 涵蓋本輪所有模型回合＋工具執行（整套內容產出約 80 秒、AI 生圖數十秒），
     // 須小於 agent-tick 的 maxDuration（280 秒）並留時間寫回結果
-    const { result, usedModel, usedVia } = await generateTextByChain('tools', {
+    // CLIProxy 優先；全部不可用時才用便宜付費模型，且受每日付費上限限制
+    const { paidUsd } = await recentTickStats(admin, run.id)
+    paidCapReached = paidUsd >= AGENT_DAILY_PAID_LIMIT_USD
+    const { result, usedModel, usedVia } = await generateTextByChain('agent', {
       system: systemPrompt,
       messages: [{ role: 'user', content: prompt }],
       tools: aiTools,
@@ -325,12 +368,12 @@ export async function tickRun(run: AgentRunRow, opts: { timeoutMs?: number } = {
         steps.length >= MAX_STEPS_PER_TICK ||
         gatedCallsThisTick.length > 0 ||
         steps.some(s => s.toolCalls?.some(tc => suspendingIds.has(tc.toolName))),
-    }, { canFallback: () => toolsExecutedThisTick === 0 && gatedCallsThisTick.length === 0, timeoutMs: opts.timeoutMs ?? TICK_MODEL_TIMEOUT_MS, feature: 'agent', freeOnly: true })
+    }, { canFallback: () => toolsExecutedThisTick === 0 && gatedCallsThisTick.length === 0, timeoutMs: opts.timeoutMs ?? TICK_MODEL_TIMEOUT_MS, feature: 'agent', freeOnly: paidCapReached })
 
     const usage = (result.usage ?? {}) as unknown as Record<string, number | undefined>
     const inputTokens = usage.inputTokens ?? usage.promptTokens ?? 0
     const outputTokens = usage.outputTokens ?? usage.completionTokens ?? 0
-    const cost = usedVia === 'direct' ? directCostUsd(usedModel, inputTokens, outputTokens) : 0
+    const cost = usedVia === 'cli-proxy' || usedVia === 'free-llm' ? 0 : costForUsedModel(usedModel, inputTokens, outputTokens)
     if (cost > 0) await ctx.deductCredits(cost, `agent:${run.role_id}:${run.id}`)
 
     await ctx.logStep({
@@ -393,17 +436,24 @@ export async function tickRun(run: AgentRunRow, opts: { timeoutMs?: number } = {
       return
     }
 
-    // 未結束也未暫停：立即排下一輪（同一分鐘內由 cron 或後續呼叫接手）
+    // 未結束也未暫停：省錢起見不立刻接著跑，依本輪做了什麼排下一輪（等影片 5 分鐘、空轉 6 小時、其餘 1 小時）
     await unlock(admin, run.id, {
       status: 'running',
       state: { log: finalLog, pendingToolCalls: [] },
       attempt_count: 0,
-      next_tick_at: new Date().toISOString(),
+      next_tick_at: await nextTickAt(admin, run.id, allToolNames),
     })
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e)
-    // 省錢：免費通道（CLIProxy）暫時不能用時不改用付費模型，也不算失敗次數，等一段時間再試
+    // 省錢：CLIProxy 不可用且今日付費模型已達上限 → 暫停並通知；其他免費通道錯誤則稍後重試、不算失敗次數
     if (e instanceof FreeChannelUnavailableError) {
+      if (paidCapReached) {
+        const reason = `CLIProxy 目前無法使用，且本任務 24 小時內付費模型已用到上限 ${AGENT_DAILY_PAID_LIMIT_USD} 美元，已暫停；可稍後在任務頁恢復。`
+        await ctx.notifyHuman({ title: '⏸️ Agent 已暫停（費用上限）', body: `角色「${run.role_id}」：${reason}`, severity: 'warning' })
+        await unlock(admin, run.id, { status: 'paused', last_error: reason })
+        await pauseMission(admin, run.mission_id, reason)
+        return
+      }
       await unlock(admin, run.id, {
         status: 'queued',
         last_error: message,
