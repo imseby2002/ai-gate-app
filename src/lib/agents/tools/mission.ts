@@ -13,6 +13,7 @@ import { createAwarenessCampaign, getAdAccount, getInsights, metaAdsCredsFrom, s
 import { ga4CredsFrom, getGa4Report } from '@/lib/marketing/ga4'
 import { getLineFollowers, getSiteMemberCounts, lineTokenFrom, memberJoinKey, memberJoinUrl } from '@/lib/marketing/members'
 import type { AgentRunContext, AgentToolDef } from '../types'
+import { planTasks, updateTaskProgress } from '../mission-tasks'
 
 async function missionForRun(ctx: AgentRunContext): Promise<MissionRow> {
   const admin = createAdminClient()
@@ -263,6 +264,53 @@ export const requestExternalPurchaseTool: AgentToolDef = {
     })
     await admin.from('agent_mission_expenses').update({ approval_id: approvalId }).eq('id', expense.id)
     return { status: 'awaiting_human_approval', approvalId, expenseId: expense.id }
+  },
+}
+
+interface TaskMarkInput { task_id: string; result?: string; reason?: string }
+
+async function markTask(ctx: AgentRunContext, input: TaskMarkInput, status: 'done' | 'skipped') {
+  const mission = await missionForRun(ctx)
+  const ids = new Set(planTasks(mission.plan).map(t => t.id))
+  const taskId = String(input.task_id ?? '').trim()
+  if (!ids.has(taskId)) return { ok: false, error: `計畫書沒有工作項目 ${taskId}` }
+  const note = String((status === 'done' ? input.result : input.reason) ?? '').trim().slice(0, 1000)
+  if (!note) return { ok: false, error: status === 'done' ? '請附上完成結果' : '請附上略過原因' }
+  await updateTaskProgress(createAdminClient(), mission.id, p => {
+    p[taskId] = { ...(p[taskId] ?? {}), status, result: note, at: new Date().toISOString() }
+  })
+  return { ok: true, task_id: taskId, status }
+}
+
+export const completeTaskTool: AgentToolDef = {
+  id: 'complete_task',
+  description: '把計畫書的工作項目標記為完成（附具體結果，例如已發佈的貼文、產出的內容 id）。本輪目標的項目做完時一定要呼叫，系統才會進到下一項。',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      task_id: { type: 'string', description: '工作項目 id，例如 T3' },
+      result: { type: 'string', description: '完成結果摘要' },
+    },
+    required: ['task_id', 'result'],
+  },
+  async execute(rawInput, ctx) {
+    return markTask(ctx, rawInput as unknown as TaskMarkInput, 'done')
+  },
+}
+
+export const skipTaskTool: AgentToolDef = {
+  id: 'skip_task',
+  description: '工作項目確定做不到或已不需要時標記略過（附原因），系統會進到下一項。需要真人協助的項目請改用 request_human_approval，不要略過。',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      task_id: { type: 'string' },
+      reason: { type: 'string', description: '略過原因' },
+    },
+    required: ['task_id', 'reason'],
+  },
+  async execute(rawInput, ctx) {
+    return markTask(ctx, rawInput as unknown as TaskMarkInput, 'skipped')
   },
 }
 
@@ -774,6 +822,8 @@ export const MISSION_CORE_TOOLS: Record<string, AgentToolDef> = {
   [reportMissionProgressTool.id]: reportMissionProgressTool,
   [requestExternalPurchaseTool.id]: requestExternalPurchaseTool,
   [scheduleNextCheckTool.id]: scheduleNextCheckTool,
+  [completeTaskTool.id]: completeTaskTool,
+  [skipTaskTool.id]: skipTaskTool,
 }
 
 export const MARKETING_EXECUTION_TOOLS: Record<string, AgentToolDef> = {

@@ -5988,7 +5988,10 @@
     "autoPublish": "Auto-publish posts (no per-post review)",
     "autoAds": "Auto-launch Meta ads (no per-ad review, still capped by budget)",
     "autoPublishConfirm": "The agent will post directly to connected social accounts without asking you each time. Turn on?",
-    "autoAdsConfirm": "The agent will create and launch Meta ads directly (total spend within the remaining mission budget) without asking you each time. Turn on?"
+    "autoAdsConfirm": "The agent will create and launch Meta ads directly (total spend within the remaining mission budget) without asking you each time. Turn on?",
+    "taskDone": "Done",
+    "taskSkipped": "Skipped",
+    "taskInProgress": "In progress"
   },
   "Personnel": {
     "adminOnly": "Only admins can use personnel data",

@@ -5988,7 +5988,10 @@
     "autoPublish": "Tự động đăng bài (không duyệt từng bài)",
     "autoAds": "Tự động chạy quảng cáo Meta (không duyệt từng mục, vẫn giới hạn theo ngân sách)",
     "autoPublishConfirm": "Agent sẽ đăng bài trực tiếp lên các tài khoản đã kết nối mà không hỏi bạn từng lần. Bật?",
-    "autoAdsConfirm": "Agent sẽ tạo và chạy quảng cáo Meta trực tiếp (tổng chi không vượt ngân sách còn lại) mà không hỏi bạn từng lần. Bật?"
+    "autoAdsConfirm": "Agent sẽ tạo và chạy quảng cáo Meta trực tiếp (tổng chi không vượt ngân sách còn lại) mà không hỏi bạn từng lần. Bật?",
+    "taskDone": "Đã xong",
+    "taskSkipped": "Đã bỏ qua",
+    "taskInProgress": "Đang làm"
   },
   "Personnel": {
     "adminOnly": "Chỉ quản trị viên được sử dụng dữ liệu nhân sự",

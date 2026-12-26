@@ -9,6 +9,9 @@ import { CORE_AGENT_TOOLS } from './tools'
 import { getToolsForRole } from './roles'
 import { getBalance } from '@/lib/skills/billing'
 import { MISSION_CORE_TOOLS } from './tools/mission'
+import {
+  compactPlan, currentTask, loadTaskProgress, nextDueDate, pendingTasks, planTasks, recordTaskAction, taipeiToday, type PlanTask,
+} from './mission-tasks'
 import { MISSION_MAX_TICKS, buildMissionPrompt, loadMission, syncMissionExpenses, type MissionRow } from './missions'
 import type { AgentToolDef } from './types'
 
@@ -22,6 +25,10 @@ const DEFAULT_TICK_GAP_MINUTES = 60
 const MEDIA_WAIT_TICK_GAP_MINUTES = 5
 const IDLE_TICK_GAP_HOURS = 6
 const DAILY_TICK_LIMIT = 12
+const TASK_DONE_TICK_GAP_MINUTES = 2
+const DEFAULT_KPI_CHECK_DAYS = 3
+// 工作項目紀錄不記這些（標記、回報、排程本身不是項目的實際動作）
+const TASK_META_TOOL_IDS = new Set(['complete_task', 'skip_task', 'report_mission_progress', 'schedule_next_check', 'write_memory', 'finish_run'])
 // 只讀資料、不產生實際進展的工具：一輪只呼叫這些就視為空轉
 const READ_ONLY_TOOL_IDS = new Set([
   'get_company_context', 'read_role_memory', 'list_marketing_resources', 'get_marketing_snapshot',
@@ -50,7 +57,7 @@ export interface AgentRunRow {
   role_id: string
   goal: string
   input: Record<string, unknown>
-  state: { log?: string[]; pendingToolCalls?: { toolId: string; input: unknown; approvalId: string }[] }
+  state: { log?: string[]; pendingToolCalls?: { toolId: string; input: unknown; approvalId: string }[]; waitingMedia?: boolean }
   attempt_count: number
   tick_count: number
   trigger_type: string
@@ -82,12 +89,17 @@ async function recentTickStats(admin: ReturnType<typeof createAdminClient>, runI
 }
 
 /** 下一輪時間：等影片 5 分鐘、空轉 6 小時、其餘 1 小時；每日輪數達上限則延到最早一輪滿 24 小時後 */
-async function nextTickAt(admin: ReturnType<typeof createAdminClient>, runId: string, toolNames: string[]): Promise<string> {
+async function nextTickAt(
+  admin: ReturnType<typeof createAdminClient>, runId: string, toolNames: string[], taskFinished = false,
+): Promise<string> {
   const waitingMedia = toolNames.some(t => t === 'generate_marketing_video' || t === 'check_marketing_video')
   const idle = !toolNames.some(t => !READ_ONLY_TOOL_IDS.has(t))
-  let at = Date.now() + (waitingMedia
-    ? MEDIA_WAIT_TICK_GAP_MINUTES * 60_000
-    : idle ? IDLE_TICK_GAP_HOURS * 3600_000 : DEFAULT_TICK_GAP_MINUTES * 60_000)
+  // 工作項目剛完成 → 很快接著做下一項；等影片 5 分鐘；空轉 6 小時；其餘 1 小時
+  let at = Date.now() + (taskFinished
+    ? TASK_DONE_TICK_GAP_MINUTES * 60_000
+    : waitingMedia
+      ? MEDIA_WAIT_TICK_GAP_MINUTES * 60_000
+      : idle ? IDLE_TICK_GAP_HOURS * 3600_000 : DEFAULT_TICK_GAP_MINUTES * 60_000)
   const { ticks, oldest } = await recentTickStats(admin, runId)
   if (ticks >= DAILY_TICK_LIMIT && oldest) at = Math.max(at, oldest + 24 * 3600_000)
   return new Date(at).toISOString()
@@ -261,6 +273,48 @@ export async function tickRun(run: AgentRunRow, opts: { timeoutMs?: number } = {
       }
     }
 
+    // ── 目標任務：依計畫書逐項執行（每輪只做下一個到期項目；沒有到期項目時不跑模型）──
+    let taskGoal = ''
+    let planText: string | undefined
+    let tickTask: PlanTask | null = null
+    let lightTick = !!run.state?.waitingMedia
+    if (mission) {
+      const tasks = planTasks(mission.plan)
+      if (tasks.length) {
+        const progress = await loadTaskProgress(admin, mission.id)
+        const today = taipeiToday()
+        tickTask = currentTask(tasks, progress, today)
+        planText = compactPlan(mission.plan, tasks, progress)
+        if (tickTask) {
+          const done = progress[tickTask.id]?.actions ?? []
+          taskGoal =
+            `【本輪目標】工作項目 ${tickTask.id}：${tickTask.title}（${tickTask.phase}` +
+            `${tickTask.channel ? `，管道 ${tickTask.channel}` : ''}${tickTask.tool ? `，建議工具 ${tickTask.tool}` : ''}` +
+            `${tickTask.executor === 'human' ? '，需真人執行' : ''}）。只做這一項，做完呼叫 complete_task。` +
+            (done.length ? `\n本項已做過的動作（不要重做，接著做）：\n${done.map(a => `- ${a.at.slice(0, 16)} ${a.tool}：${a.summary}`).join('\n')}` : '')
+        } else if (!pendingTasks(tasks, progress).length) {
+          taskGoal = '【本輪目標】所有工作項目都已完成：用 report_mission_progress 更新 KPI 實際值、write_memory 記下經驗，再呼叫 finish_run 附成果報告。'
+        } else {
+          // 沒有到期項目：只在 KPI 回報週期到時跑一次輕量回報，其餘時間直接排到下一個項目的開始日（台北 09:00）
+          const cadenceMs = Math.max(1, Number((mission.plan as { check_cadence_days?: number }).check_cadence_days) || DEFAULT_KPI_CHECK_DAYS) * 86400_000
+          const lastReport = Date.parse(String((mission.progress_log ?? []).slice(-1)[0]?.at ?? '')) || 0
+          if (Date.now() < lastReport + cadenceMs) {
+            const due = nextDueDate(tasks, progress, today)
+            const dueAt = due ? Date.parse(`${due}T01:00:00Z`) : Infinity
+            await unlock(admin, run.id, {
+              status: 'running',
+              state: { log, pendingToolCalls: [] },
+              attempt_count: 0,
+              next_tick_at: new Date(Math.min(dueAt, lastReport + cadenceMs)).toISOString(),
+            })
+            return
+          }
+          taskGoal = '【本輪目標】目前沒有到期的工作項目，只做 KPI 回報：取得需要的數據後呼叫 report_mission_progress，不要做其他事。'
+          lightTick = true
+        }
+      }
+    }
+
     // 本輪呼叫到的、被核准關卡擋下的工具（可能不只一個：模型可能在同一輪同時呼叫多個受管制工具）
     const gatedCallsThisTick: { toolId: string; input: unknown; approvalId: string }[] = []
     let toolsExecutedThisTick = 0
@@ -314,6 +368,10 @@ export async function tickRun(run: AgentRunRow, opts: { timeoutMs?: number } = {
             output = { error: e instanceof Error ? e.message : String(e) }
           }
           await ctx.logStep({ phase: 'tool_call', toolId: id, toolInput: input, toolOutput: output })
+          // 即時記下本項做過的動作：之後逾時重試也看得到，不會重做
+          if (mission && tickTask && !READ_ONLY_TOOL_IDS.has(id) && !TASK_META_TOOL_IDS.has(id)) {
+            await recordTaskAction(admin, mission.id, tickTask.id, id, output).catch(() => {})
+          }
           // 省錢：同一輪後續每一步都會重送工具結果，過長的結果只給模型前段（完整內容仍存在步驟紀錄）
           const text = JSON.stringify(output) ?? ''
           if (text.length > TOOL_OUTPUT_MAX_CHARS) {
@@ -346,12 +404,13 @@ export async function tickRun(run: AgentRunRow, opts: { timeoutMs?: number } = {
       '若真人一直沒回應，系統會每 24 小時自動提醒一次，不需要你自己重複呼叫。\n' +
       '6. 完成任務、或已無法再推進時，務必呼叫 finish_run 並附上總結報告。\n' +
       '7. 回覆使用繁體中文。' +
-      (mission ? buildMissionPrompt(mission) : '')
+      (mission ? buildMissionPrompt(mission, planText) : '')
 
     const prompt =
       `任務目標：${run.goal}\n\n` +
       `任務輸入：${JSON.stringify(run.input ?? {})}\n\n` +
       `目前為止的執行紀錄：\n${priorLog}\n\n` +
+      (taskGoal ? `${taskGoal}\n\n` : '') +
       '請規劃並執行下一步（可視需要呼叫工具），或在任務完成時呼叫 finish_run。'
 
     // 已執行過工具（可能有對外副作用）就不能再換模型重跑，避免重複發文/發訊息
@@ -360,7 +419,8 @@ export async function tickRun(run: AgentRunRow, opts: { timeoutMs?: number } = {
     // CLIProxy 優先；全部不可用時才用便宜付費模型，且受每日付費上限限制
     const { paidUsd } = await recentTickStats(admin, run.id)
     paidCapReached = paidUsd >= AGENT_DAILY_PAID_LIMIT_USD
-    const { result, usedModel, usedVia } = await generateTextByChain('agent', {
+    // 簡單輪次（等影片、只做 KPI 回報）用輕量鏈：Groq／FreeLLM 優先
+    const { result, usedModel, usedVia } = await generateTextByChain(lightTick ? 'daily' : 'agent', {
       system: systemPrompt,
       messages: [{ role: 'user', content: prompt }],
       tools: aiTools,
@@ -393,6 +453,7 @@ export async function tickRun(run: AgentRunRow, opts: { timeoutMs?: number } = {
     ].filter(Boolean).join('\n')
 
     const allToolNames = (result.steps ?? []).flatMap(s => (s.toolCalls ?? []).map(tc => tc.toolName))
+    const taskFinishedThisTick = allToolNames.includes('complete_task') || allToolNames.includes('skip_task')
     // 外部採購申請只有在「真的送出核准」時才暫停；超出預算被工具直接拒絕的不算
     const externalPurchaseAwaiting = (result.steps ?? []).some(s =>
       (s.toolResults ?? []).some(tr =>
@@ -439,9 +500,13 @@ export async function tickRun(run: AgentRunRow, opts: { timeoutMs?: number } = {
     // 未結束也未暫停：省錢起見不立刻接著跑，依本輪做了什麼排下一輪（等影片 5 分鐘、空轉 6 小時、其餘 1 小時）
     await unlock(admin, run.id, {
       status: 'running',
-      state: { log: finalLog, pendingToolCalls: [] },
+      state: {
+        log: finalLog,
+        pendingToolCalls: [],
+        waitingMedia: allToolNames.some(t => t === 'generate_marketing_video' || t === 'check_marketing_video') && !taskFinishedThisTick,
+      },
       attempt_count: 0,
-      next_tick_at: await nextTickAt(admin, run.id, allToolNames),
+      next_tick_at: await nextTickAt(admin, run.id, allToolNames, taskFinishedThisTick),
     })
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e)

@@ -293,7 +293,7 @@ export async function startMissionExecution(mission: MissionRow): Promise<string
 }
 
 /** 給 engine 的 system prompt 附加段落：已核准計畫書、預算狀態、KPI 現況 */
-export function buildMissionPrompt(mission: MissionRow): string {
+export function buildMissionPrompt(mission: MissionRow, planText?: string): string {
   const remaining = Number(mission.budget_amount) - Number(mission.budget_spent)
   const recent = (mission.progress_log ?? []).slice(-5).map(p => `- ${p.at.slice(0, 10)}：${p.note}`).join('\n')
   return (
@@ -303,7 +303,7 @@ export function buildMissionPrompt(mission: MissionRow): string {
     `預算：${mission.budget_amount} ${mission.budget_currency}；已核准動用：${mission.budget_spent}；剩餘：${remaining}\n` +
     `KPI 現況：${JSON.stringify(mission.kpis)}\n` +
     (recent ? `最近進度：\n${recent}\n` : '') +
-    `計畫書：${JSON.stringify(mission.plan).slice(0, 12000)}\n\n` +
+    `計畫書：${planText ?? JSON.stringify(mission.plan).slice(0, 12000)}\n\n` +
     '執行規則：\n' +
     'A. 計畫書內 executor=agent 且使用內部資源的任務已視為核准，直接用對應工具執行，不需再請示。\n' +
     'B. 需要花錢的外部資源一律呼叫 request_external_purchase（附廠商、金額、網址、理由），不可超過剩餘預算；核准後依結果繼續（付款、下單等實際操作若無 API，改用 request_human_approval 以 human_action_required 列出步驟請真人完成）。\n' +
@@ -313,6 +313,8 @@ export function buildMissionPrompt(mission: MissionRow): string {
     'G. 社群發文用 publish_to_social、Meta 廣告用 meta_ads_launch；這兩個工具會自動依任務設定決定是否先送真人審核，你只要照常呼叫。' +
     `目前設定：自動發文 ${mission.auto_publish ? '開' : '關（逐篇審核）'}、自動投放廣告 ${mission.auto_ads ? '開' : '關（逐筆審核）'}。` +
     '觸及人數 KPI 優先用 meta_ads_insights 的 reach 作為數據來源；官網流量／瀏覽率 KPI 用 get_ga4_metrics、會員數 KPI 用 get_member_counts（LINE 好友＋官網會員分開列）；未設定時才請真人提供。\n' +
+    'H. 依計畫書逐項執行：每一輪只做「本輪目標」那一個工作項目；做完立刻呼叫 complete_task（附具體結果），確定做不到才用 skip_task；' +
+    '「本項已做過的動作」列出的事不要重做，直接接著做。需要真人做的項目用 request_human_approval（human_action_required）把步驟交給真人。\n' +
     'F. 期限到了或所有 KPI 都有結論時，呼叫 finish_run 附成果報告（達成/未達成、花費、學到的經驗），並先用 write_memory 記下經驗。\n'
   )
 }
