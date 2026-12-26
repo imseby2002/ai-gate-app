@@ -1,24 +1,33 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { Suspense, useEffect, useState } from 'react'
 import Link from 'next/link'
-import { Loader2, ArrowRight, KeyRound, ArrowLeft, Eye, EyeOff } from 'lucide-react'
+import { useSearchParams } from 'next/navigation'
+import { Loader2, ArrowRight, KeyRound, ArrowLeft, Eye, EyeOff, Smartphone } from 'lucide-react'
 import { useTranslations, useLocale } from 'next-intl'
 import { createClient } from '@/lib/supabase/client'
 import { getLocalizedSystemDef, SCOPE_SESSION_KEY, type SystemKey } from '@/lib/systems'
 import { LanguageSwitcher } from '@/components/layout/LanguageSwitcher'
+import { getOrCreateDeviceId, deviceLabelFromUA } from '@/lib/accountDevices/client'
+import type { UserDevice } from '@/lib/accountDevices/types'
+import { MAX_DEVICES_PER_ACCOUNT } from '@/lib/accountDevices/constants'
 
 function setScope(system: SystemKey) {
   sessionStorage.setItem(SCOPE_SESSION_KEY, system)
   document.cookie = 'ai_gate_scope=; path=/; max-age=0; samesite=lax'
 }
 
-export default function SystemAuth({ system }: { system: SystemKey }) {
+function SystemAuthForm({ system }: { system: SystemKey }) {
   const t = useTranslations('SystemAuth')
   const locale = useLocale()
   const def = getLocalizedSystemDef(system, locale)
+  const searchParams = useSearchParams()
+  const deviceLimitFromOAuth = searchParams.get('deviceLimit') === '1'
 
   const [mode, setMode] = useState<'login' | 'forgot'>('login')
+  const [deviceDevices, setDeviceDevices] = useState<UserDevice[] | null>(null)
+  const [deviceLimitMax, setDeviceLimitMax] = useState(MAX_DEVICES_PER_ACCOUNT)
+  const [removingDeviceId, setRemovingDeviceId] = useState<string | null>(null)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [loading, setLoading] = useState(false)
@@ -78,11 +87,39 @@ export default function SystemAuth({ system }: { system: SystemKey }) {
     })
   }, [system])
 
-  function enter() {
-    if (!allowed) {
-      setError(t('notAllowed', { name: def.label }))
-      return
+  // Google 登入在伺服器端的 /callback 被判定裝置數超過上限時，會帶著
+  // ?deviceLimit=1 導回這裡；補叫一次清單 API 顯示裝置管理畫面。
+  useEffect(() => {
+    if (!deviceLimitFromOAuth || !sessionEmail) return
+    fetch('/api/auth/devices').then(r => r.json()).then(data => {
+      setDeviceLimitMax(data.max ?? MAX_DEVICES_PER_ACCOUNT)
+      setDeviceDevices(data.devices ?? [])
+    }).catch(() => { /* ignore */ })
+  }, [deviceLimitFromOAuth, sessionEmail])
+
+  async function registerDevice(): Promise<boolean> {
+    const deviceId = getOrCreateDeviceId()
+    if (!deviceId) return true
+    try {
+      const res = await fetch('/api/auth/devices', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deviceId, label: deviceLabelFromUA(navigator.userAgent) }),
+      })
+      if (res.status === 403) {
+        const data = await res.json().catch(() => null)
+        setDeviceLimitMax(data?.max ?? MAX_DEVICES_PER_ACCOUNT)
+        setDeviceDevices(data?.devices ?? [])
+        return false
+      }
+      setDeviceDevices(null)
+      return true
+    } catch {
+      return true
     }
+  }
+
+  function proceedToSystem() {
     if (!isAdmin) setScope(system)
     // 用整頁導航而非 router.push()：同一個分頁若曾經在未登入狀態訪問過
     // def.home（例如 /apps），Next.js 的 client-side Router Cache 會把那次
@@ -91,13 +128,42 @@ export default function SystemAuth({ system }: { system: SystemKey }) {
     window.location.href = def.home
   }
 
+  async function enter() {
+    if (!allowed) {
+      setError(t('notAllowed', { name: def.label }))
+      return
+    }
+    const ok = await registerDevice()
+    if (!ok) return
+    proceedToSystem()
+  }
+
+  async function removeDevice(id: string) {
+    setRemovingDeviceId(id)
+    try {
+      await fetch(`/api/auth/devices/${id}`, { method: 'DELETE' })
+      const ok = await registerDevice()
+      if (ok) proceedToSystem()
+    } finally {
+      setRemovingDeviceId(null)
+    }
+  }
+
+  async function cancelDeviceLimit() {
+    try { await createClient().auth.signOut() } catch { /* ignore */ }
+    setDeviceDevices(null)
+    setSessionEmail(null)
+    setIsAdmin(false)
+    setPassword('')
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     setLoading(true); setError(''); setInfo(''); setCanResend(false)
     const supabase = createClient()
 
     const signIn = await supabase.auth.signInWithPassword({ email, password })
-    if (!signIn.error) { enter(); return }
+    if (!signIn.error) { await enter(); setLoading(false); return }
 
     if (signIn.error.message === 'Invalid login credentials') {
       const signUp = await supabase.auth.signUp({ 
@@ -118,7 +184,7 @@ export default function SystemAuth({ system }: { system: SystemKey }) {
         setLoading(false)
         return
       }
-      if (signUp.data.session) { enter(); return }
+      if (signUp.data.session) { await enter(); setLoading(false); return }
       if (signUp.data.user && (signUp.data.user.identities?.length ?? 0) === 0) {
         setError(t('passwordWrong'))
         setLoading(false)
@@ -168,6 +234,9 @@ export default function SystemAuth({ system }: { system: SystemKey }) {
     const isImTourist = window.location.hostname.endsWith('im-tourist.com')
     document.cookie =
       `oauth_sys=${system}; path=/; max-age=600; samesite=lax` +
+      (isImTourist ? '; domain=.im-tourist.com' : '')
+    document.cookie =
+      `oauth_device_id=${getOrCreateDeviceId()}; path=/; max-age=600; samesite=lax` +
       (isImTourist ? '; domain=.im-tourist.com' : '')
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
@@ -220,6 +289,36 @@ export default function SystemAuth({ system }: { system: SystemKey }) {
         <div className="bg-white rounded-2xl shadow-sm border p-8">
           {checking ? (
             <div className="flex justify-center py-6"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
+          ) : deviceDevices ? (
+            <div className="space-y-4">
+              <div className="text-center mb-2">
+                <div className="h-10 w-10 mx-auto mb-2 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center">
+                  <Smartphone className="h-5 w-5" />
+                </div>
+                <h3 className="font-bold text-base text-gray-900">{t('deviceLimitTitle', { max: deviceLimitMax })}</h3>
+                <p className="text-xs text-gray-500 mt-1 leading-relaxed">{t('deviceLimitDesc')}</p>
+              </div>
+
+              <div className="space-y-2">
+                {deviceDevices.map(d => (
+                  <div key={d.id} className="flex items-center justify-between gap-3 rounded-lg border p-3">
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-gray-900 truncate">{d.label || t('deviceUnknown')}</div>
+                      <div className="text-xs text-gray-400">{new Date(d.last_seen_at).toLocaleString(locale)}</div>
+                    </div>
+                    <button type="button" onClick={() => removeDevice(d.id)} disabled={removingDeviceId === d.id}
+                      className="text-xs font-medium text-red-600 hover:text-red-800 disabled:opacity-60 shrink-0 cursor-pointer">
+                      {removingDeviceId === d.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : t('deviceRemove')}
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              <button type="button" onClick={cancelDeviceLimit}
+                className="w-full text-center text-xs text-gray-500 hover:text-gray-800 font-medium py-1.5 cursor-pointer">
+                {t('deviceLimitCancel')}
+              </button>
+            </div>
           ) : sessionEmail ? (
             <div className="space-y-4 text-center">
               <p className="text-sm text-gray-600">
@@ -375,5 +474,17 @@ export default function SystemAuth({ system }: { system: SystemKey }) {
         </div>
       </div>
     </div>
+  )
+}
+
+export default function SystemAuth({ system }: { system: SystemKey }) {
+  return (
+    <Suspense fallback={
+      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-blue-50 to-indigo-50">
+        <Loader2 className="h-6 w-6 animate-spin text-indigo-600" />
+      </div>
+    }>
+      <SystemAuthForm system={system} />
+    </Suspense>
   )
 }

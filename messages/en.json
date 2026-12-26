@@ -373,6 +373,14 @@
       "resetPw": "Reset password to initial password",
       "resetPwConfirm": "Reset the login password of {email} to the company initial password? (e.g. when a former employee's account is taken over by a new hire)",
       "resetPwDone": "Password reset to the company initial password"
+    },
+    "devices": {
+      "title": "Logged-in Devices",
+      "desc": "This account can be signed in on up to {max} devices at once. Remove an old device to free up a slot.",
+      "empty": "No logged-in devices yet.",
+      "current": "(this device)",
+      "remove": "Remove",
+      "removing": "Removing…"
     }
   },
   "Chat": {
@@ -5167,7 +5175,12 @@
     "sending": "Sending...",
     "backToLogin": "Back to Sign In",
     "resetEmailSent": "Password reset email sent! Please check your inbox and click the link to set a new password (check spam folder if needed).",
-    "emailRequired": "Please enter your email"
+    "emailRequired": "Please enter your email",
+    "deviceLimitTitle": "Device limit reached ({max} devices)",
+    "deviceLimitDesc": "This account has reached its device limit. Remove an old device to continue.",
+    "deviceRemove": "Remove",
+    "deviceLimitCancel": "Sign out and use another account",
+    "deviceUnknown": "Unknown device"
   },
   "Legal": {
     "title": "Vietnam Legal & Business AI Assistant",

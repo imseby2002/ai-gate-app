@@ -373,6 +373,14 @@
       "resetPw": "重設密碼為初始密碼",
       "resetPwConfirm": "將 {email} 的登入密碼重設為公司初始密碼？（適用於離職換人接手帳號）",
       "resetPwDone": "密碼已重設為公司初始密碼"
+    },
+    "devices": {
+      "title": "登入裝置",
+      "desc": "此帳號最多可同時登入 {max} 台裝置，超過上限需先移除舊裝置才能用新裝置登入。",
+      "empty": "目前沒有已登入的裝置紀錄。",
+      "current": "（這台裝置）",
+      "remove": "移除",
+      "removing": "移除中…"
     }
   },
   "Chat": {
@@ -5167,7 +5175,12 @@
     "sending": "發送中…",
     "backToLogin": "返回登入",
     "resetEmailSent": "重設密碼信已寄出！請前往信箱點擊信中連結設定新密碼（若沒收到請查看垃圾信件匣）。",
-    "emailRequired": "請輸入電子郵件"
+    "emailRequired": "請輸入電子郵件",
+    "deviceLimitTitle": "裝置數量已達上限（{max} 台）",
+    "deviceLimitDesc": "此帳號同時登入的裝置數已達上限，請移除一台舊裝置後再繼續。",
+    "deviceRemove": "移除此裝置",
+    "deviceLimitCancel": "登出並換個帳號",
+    "deviceUnknown": "未知裝置"
   },
   "Legal": {
     "title": "Vietnam Legal & Business AI Assistant",
