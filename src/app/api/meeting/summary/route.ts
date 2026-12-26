@@ -18,6 +18,15 @@ export interface MeetingSummary {
 
 const CHUNK = 24000
 
+export type SummaryLang = 'zh-TW' | 'vi' | 'en'
+const pickLang = (v: unknown): SummaryLang => (v === 'vi' || v === 'en' ? v : 'zh-TW')
+
+const OUT: Record<SummaryLang, { rule: string; role: string }> = {
+  'zh-TW': { rule: '一律用台灣繁體中文輸出；越南文、英文發言也要整理成中文，人名、店名、品名保留原文。', role: '你是會議記錄整理助理，替總經理整理會議重點。' },
+  vi: { rule: 'Toàn bộ nội dung xuất ra bằng tiếng Việt (giá trị JSON viết bằng tiếng Việt); phát biểu tiếng Trung, tiếng Anh cũng phải tóm tắt sang tiếng Việt; giữ nguyên tên người, tên cửa hàng, tên sản phẩm.', role: '你是會議記錄整理助理，替管理階層整理會議重點，輸出語言為越南文。' },
+  en: { rule: 'Write every JSON value in English; summarize Chinese and Vietnamese speech in English; keep names of people, stores and products as spoken.', role: '你是會議記錄整理助理，替管理階層整理會議重點，輸出語言為英文。' },
+}
+
 const FORMAT = `只輸出一個 JSON 物件（不要 markdown 區塊、不要說明），欄位：
 {
   "overview": "3～5 句的會議總結",
@@ -28,8 +37,8 @@ const FORMAT = `只輸出一個 JSON 物件（不要 markdown 區塊、不要說
   "topics": [{"title": "議題", "summary": "這個議題討論了什麼、結論是什麼"}]
 }`
 
-const RULES = `規則：
-1. 一律用台灣繁體中文輸出；越南文、英文發言也要整理成中文，人名、店名、品名保留原文。
+const RULES = (lang: SummaryLang) => `規則：
+1. ${OUT[lang].rule}
 2. 只根據逐字稿內容，不可編造；沒有的欄位給空陣列。
 3. 逐字稿是語音辨識結果，可能有錯字，依前後文理解，但不確定的數字、人名不要自行補。
 4. 精簡、具體，保留數字、金額、日期、門市名稱。`
@@ -63,21 +72,26 @@ function parse(text: string): MeetingSummary {
 
 // GET /api/meeting/summary?meetingId=  讀取已整理的結果
 export async function GET(req: NextRequest) {
-  const meetingId = new URL(req.url).searchParams.get('meetingId') ?? ''
+  const sp = new URL(req.url).searchParams
+  const meetingId = sp.get('meetingId') ?? ''
+  const lang = pickLang(sp.get('lang'))
   const actor = await resolveMeetingActor(req, meetingId)
   if (!actor || actor.kind !== 'user') return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   const admin = createAdminClient()
   const [{ data: m }, { count }] = await Promise.all([
-    admin.from('meetings').select('ai_summary, ai_summary_at, ai_summary_lines').eq('id', meetingId).maybeSingle(),
+    admin.from('meetings').select('ai_summary, ai_summary_at, ai_summary_lines, ai_summaries').eq('id', meetingId).maybeSingle(),
     admin.from('meeting_lines').select('id', { count: 'exact', head: true }).eq('meeting_id', meetingId),
   ])
-  return NextResponse.json({ summary: m?.ai_summary ?? null, at: m?.ai_summary_at ?? null, lines: m?.ai_summary_lines ?? 0, total: count ?? 0 })
+  if (lang === 'zh-TW') return NextResponse.json({ lang, summary: m?.ai_summary ?? null, at: m?.ai_summary_at ?? null, lines: m?.ai_summary_lines ?? 0, total: count ?? 0 })
+  const e = ((m?.ai_summaries ?? {}) as Record<string, { summary?: MeetingSummary; at?: string; lines?: number }>)[lang]
+  return NextResponse.json({ lang, summary: e?.summary ?? null, at: e?.at ?? null, lines: e?.lines ?? 0, total: count ?? 0 })
 }
 
 // POST /api/meeting/summary { meetingId }  以 AI 整理整場逐字稿
 export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => ({}))
   const meetingId = String(body?.meetingId ?? '')
+  const lang = pickLang(body?.lang)
   const actor = await resolveMeetingActor(req, meetingId)
   if (!actor || actor.kind !== 'user') return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   const inst = getMeetingModel()
@@ -111,19 +125,25 @@ export async function POST(req: NextRequest) {
   try {
     let summary: MeetingSummary
     if (chunks.length === 1) {
-      summary = parse(await ask(inst, `你是會議記錄整理助理，替總經理整理會議重點。\n${RULES}\n${FORMAT}`, `${head}\n\n逐字稿：\n${chunks[0]}`))
+      summary = parse(await ask(inst, `${OUT[lang].role}\n${RULES(lang)}\n${FORMAT}`, `${head}\n\n逐字稿：\n${chunks[0]}`))
     } else {
       const parts: MeetingSummary[] = []
       for (let i = 0; i < chunks.length; i++) {
-        parts.push(parse(await ask(inst, `你是會議記錄整理助理。這是一場長會議的第 ${i + 1}/${chunks.length} 段逐字稿，請整理這一段。\n${RULES}\n${FORMAT}`, `${head}\n\n第 ${i + 1} 段逐字稿：\n${chunks[i]}`)))
+        parts.push(parse(await ask(inst, `你是會議記錄整理助理。這是一場長會議的第 ${i + 1}/${chunks.length} 段逐字稿，請整理這一段。\n${RULES(lang)}\n${FORMAT}`, `${head}\n\n第 ${i + 1} 段逐字稿：\n${chunks[i]}`)))
       }
       summary = parse(await ask(inst,
-        `你是會議記錄整理助理，替總經理整理會議重點。以下是同一場會議各段的整理結果（JSON），請合併成一份完整、不重複的整理，overview 要涵蓋整場。\n${RULES}\n${FORMAT}`,
+        `${OUT[lang].role}以下是同一場會議各段的整理結果（JSON），請合併成一份完整、不重複的整理，overview 要涵蓋整場。\n${RULES(lang)}\n${FORMAT}`,
         `${head}\n\n各段整理：\n${parts.map((p, i) => `第 ${i + 1} 段：${JSON.stringify(p)}`).join('\n')}`))
     }
     const at = new Date().toISOString()
-    await admin.from('meetings').update({ ai_summary: summary, ai_summary_at: at, ai_summary_lines: all.length, ai_summary_by: actor.id }).eq('id', meetingId)
-    return NextResponse.json({ summary, at, lines: all.length, total: all.length })
+    if (lang === 'zh-TW') {
+      await admin.from('meetings').update({ ai_summary: summary, ai_summary_at: at, ai_summary_lines: all.length, ai_summary_by: actor.id }).eq('id', meetingId)
+    } else {
+      const { data: cur } = await admin.from('meetings').select('ai_summaries').eq('id', meetingId).maybeSingle()
+      const map = { ...((cur?.ai_summaries ?? {}) as Record<string, unknown>), [lang]: { summary, at, lines: all.length, by: actor.id } }
+      await admin.from('meetings').update({ ai_summaries: map }).eq('id', meetingId)
+    }
+    return NextResponse.json({ lang, summary, at, lines: all.length, total: all.length })
   } catch (e) {
     console.warn('[meeting/summary] failed:', e)
     return NextResponse.json({ error: 'AI 整理失敗，請稍後再試' }, { status: 502 })
