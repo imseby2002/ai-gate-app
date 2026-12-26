@@ -1523,45 +1523,6 @@ export default function MeetingPage() {
         </Button>
       </div>
 
-      {/* 實體會議狀態與現場控制列 */}
-      {meeting.meeting_mode === 'in_person' && (
-        <div className="rounded-lg bg-amber-50/60 border border-amber-200/60 p-2 text-xs text-amber-900 dark:bg-amber-950/30 dark:text-amber-300 dark:border-amber-900/40 flex items-center justify-between gap-2 flex-wrap">
-          <div className="flex items-center gap-1.5">
-            <Radio className="h-3.5 w-3.5 shrink-0 text-amber-600" />
-            <span>{!isHost ? t('inPersonNotice') : '現場收音中：一人開麥即可辨識全場發言'}</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <div className="flex items-center gap-1 bg-background/90 px-2 py-0.5 rounded border text-xs">
-              <Users className="h-3 w-3 text-amber-600 dark:text-amber-400" />
-              <span className="text-muted-foreground">現場人數：</span>
-              <select
-                value={expectedSpeakers}
-                onChange={e => handleSpeakerCountChange(Number(e.target.value))}
-                className="bg-transparent font-semibold text-foreground focus:outline-none cursor-pointer"
-                title="調整現場發言人數上限（約束聲紋分離分群）"
-              >
-                {[2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 20, 25, 30, 36].map(n => (
-                  <option key={n} value={n}>{n} 人</option>
-                ))}
-              </select>
-            </div>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                setSpeakerModalActiveTab(null)
-                setSpeakerModalOpen(true)
-              }}
-              className="h-6 px-2 text-xs gap-1 bg-background"
-              title="管理與合併講者姓名"
-            >
-              <UserCheck className="h-3 w-3 text-amber-600 dark:text-amber-400" />
-              講者管理 / 合併
-            </Button>
-          </div>
-        </div>
-      )}
-
       {viewOnly && (
         <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
           {tr('viewOnlyNotice', { host: meeting.host_name || '' })}
@@ -1687,6 +1648,109 @@ export default function MeetingPage() {
             <UserPlus className="h-4 w-4" />{tr('inviteGuest')}
           </Button>
         )}
+      </div>
+
+      {/* 控制列（兩行）：第一行錄音／語言／檢視，第二行功能按鈕與現場控制 */}
+      <div className="border-y py-2 space-y-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          {viewOnly ? null : srSupported ? (
+            recording ? (
+              <Button size="sm" variant="destructive" onClick={stopRec} className="gap-1.5 shrink-0">
+                <MicOff className="h-4 w-4" />{t('stop')}
+              </Button>
+            ) : (
+              <Button size="sm" onClick={startRec} className="gap-1.5 shrink-0">
+                <Mic className="h-4 w-4" />{t('start')}
+              </Button>
+            )
+          ) : mounted ? (
+            <span className="text-xs text-muted-foreground">{t('unsupported')}</span>
+          ) : null}
+
+          <LangPicker value={inputLang} onChange={setInputLang} label={t('inputLangLabel')} options={INPUT_LANGS} disabled={recording} compact hideLabel />
+          <LangPicker value={targetLang} onChange={setTargetLang} label={t('targetLangLabel')} options={TRANSLATION_TARGET_OPTIONS} compact hideLabel
+            icon={<Languages className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />} />
+
+          {recording && (
+            <span className="flex items-center gap-1.5 text-xs text-red-500">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-red-500" />
+              {speechEngine === 'azure' ? (
+                <span className="font-medium text-blue-600 dark:text-blue-400 flex items-center gap-1">
+                  <Sparkles className="h-3 w-3" />
+                  {meeting.meeting_mode === 'in_person' ? 'AI 講者分離中' : 'AI 語音辨識'}
+                </span>
+              ) : (
+                t('listening')
+              )}
+            </span>
+          )}
+
+          {/* 檢視模式：只有選中的顯示文字，其他滑過看說明 */}
+          <div className="flex items-center rounded-lg border bg-muted/40 p-0.5 text-xs ml-auto">
+            {([
+              ['bilingual', t('viewBilingual'), <Languages key="i" className="h-3 w-3" />],
+              ['translation_only', t('viewTranslationOnly'), <Eye key="i" className="h-3 w-3" />],
+              ['original_only', t('viewOriginalOnly'), <span key="i" className="text-[11px] font-mono">Txt</span>],
+            ] as const).map(([mode, label, icon]) => (
+              <button key={mode} type="button" onClick={() => setViewMode(mode)} title={label}
+                className={`flex items-center gap-1 px-2 py-0.5 rounded transition-all ${viewMode === mode ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
+                {icon}{viewMode === mode && <span>{label}</span>}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {me && (
+            <Button size="sm" variant={showSummary ? 'default' : 'outline'} onClick={() => setShowSummary(v => !v)} className="h-7 px-2 text-xs gap-1">
+              <Sparkles className="h-3.5 w-3.5" />AI 整理
+            </Button>
+          )}
+          <Button size="sm" variant="outline" onClick={downloadRecord} disabled={downloading || lines.length === 0} className="h-7 px-2 text-xs gap-1">
+            <Download className="h-3.5 w-3.5" />{downloading ? t('downloading') : t('download')}
+          </Button>
+          {/* 視訊、聊天、邀請訪客（只能瀏覽者只看聊天） */}
+          {viewOnly ? null : video ? (
+            <Button size="sm" variant={camera ? 'outline' : 'destructive'} onClick={() => setCamera(c => !c)} className="h-7 px-2 text-xs gap-1">
+              {camera ? <Video className="h-3.5 w-3.5" /> : <VideoOff className="h-3.5 w-3.5" />}{camera ? tr('camOn') : tr('camOff')}
+            </Button>
+          ) : (
+            <Button size="sm" variant="outline" onClick={startVideo} className="h-7 px-2 text-xs gap-1">
+              <Video className="h-3.5 w-3.5" />{t('videoStart')}
+            </Button>
+          )}
+          {!viewOnly && <LocalRecorder fileName={`會議錄影_${meeting.title || meeting.room_code}`} compact />}
+          <Button size="sm" variant={showChat ? 'default' : 'outline'} onClick={() => setShowChat(v => !v)} className="h-7 px-2 text-xs gap-1">
+            <MessageSquare className="h-3.5 w-3.5" />{tr('chatTitle')}
+          </Button>
+          {me?.id === meeting.host_id && (
+            <Button size="sm" variant="outline" onClick={() => setInviteOpen(true)} className="h-7 px-2 text-xs gap-1">
+              <UserPlus className="h-3.5 w-3.5" />{tr('inviteGuest')}
+            </Button>
+          )}
+
+          {/* 實體會議：現場控制；說明文字滑過才顯示 */}
+          {meeting.meeting_mode === 'in_person' && (
+            <>
+              <span className="mx-1 h-4 w-px bg-border" />
+              <span className="flex items-center gap-1 text-xs text-amber-700 dark:text-amber-400 cursor-help underline decoration-dotted underline-offset-2"
+                title={!isHost ? t('inPersonNotice') : '現場收音中：一人開麥即可辨識全場發言'}>
+                <Radio className="h-3.5 w-3.5" />{!isHost ? '閱覽字幕' : '現場收音'}
+              </span>
+              <label className="flex items-center gap-1 h-7 px-2 rounded-md border text-xs" title="調整現場發言人數上限（約束聲紋分離分群）">
+                <Users className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                <select value={expectedSpeakers} onChange={e => handleSpeakerCountChange(Number(e.target.value))}
+                  className="bg-transparent font-semibold text-foreground focus:outline-none cursor-pointer">
+                  {[2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 20, 25, 30, 36].map(n => <option key={n} value={n}>{n} 人</option>)}
+                </select>
+              </label>
+              <Button size="sm" variant="outline" onClick={() => { setSpeakerModalActiveTab(null); setSpeakerModalOpen(true) }}
+                className="h-7 px-2 text-xs gap-1" title="管理與合併講者姓名">
+                <UserCheck className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />講者管理
+              </Button>
+            </>
+          )}
+        </div>
       </div>
 
       {micDenied && <p className="text-sm text-red-500">{t('micDenied')}</p>}
@@ -1958,7 +2022,7 @@ export default function MeetingPage() {
 
 // ── 語言選擇器 ────────────────────────────────────────────────────
 function LangPicker({
-  value, onChange, label, disabled, compact, options = TARGET_LANGS, icon,
+  value, onChange, label, disabled, compact, options = TARGET_LANGS, icon, hideLabel,
 }: {
   value: string
   onChange: (v: string) => void
@@ -1967,11 +2031,12 @@ function LangPicker({
   compact?: boolean
   options?: { code: string; label: string }[]
   icon?: React.ReactNode
+  hideLabel?: boolean
 }) {
   return (
-    <label className={`flex items-center gap-1.5 ${compact ? 'text-xs' : 'text-sm'}`}>
+    <label className={`flex items-center gap-1.5 ${compact ? 'text-xs' : 'text-sm'}`} title={label}>
       {icon}
-      <span className="text-muted-foreground whitespace-nowrap">{label}</span>
+      <span className={hideLabel ? 'sr-only' : 'text-muted-foreground whitespace-nowrap'}>{label}</span>
       <select
         value={value}
         onChange={e => onChange(e.target.value)}
