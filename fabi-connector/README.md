@@ -6,6 +6,12 @@
 
 送進 AI-GATE「POS 每日營收」（`/api/connector/pos/*`），日期一律以越南時間 00:00–23:59 計。
 
+另外（v1.1.0 起），若這個瀏覽器有登入 IVT 進銷存（ivt.ipos.vn），也會抓：
+- 出庫逐筆明細（`apiivt.ipos.vn/api/report/v1/inventory/stock-out-details`，gi_type 1～9）
+- 入庫逐筆明細（`apiivt.ipos.vn/api/report/v1/inventory/stock-in-details`，gr_type 1～10）
+
+送進 `/api/connector/ivt/*`（資料表 `ivt_stock_lines`）。IVT 的簽章約 1 分鐘有效，連接器會在背景開一個 IVT 分頁、重新整理取得 IVT 網頁自己的最新標頭，再把一天切成 48 個半小時時段同時抓；要抓的日期由系統決定（昨天、越南 22 點後的今天，及最近 7 天缺的日子）。
+
 - 不登入、不存帳密：沿用 FABI 網頁本身的登入狀態（監看 fabi.ipos.vn 自己發出的請求取得 access_token）。
 - 要抓的日期由系統決定：昨天、（越南 22 點後的）今天一律重抓，最近 14 天缺的日子自動補。
 - 電腦 23:20 沒開：開機後或每小時檢查一次，當天還沒成功就補跑。
@@ -16,9 +22,9 @@
 3. 按「載入解壓縮」，選剛才的資料夾。
 4. 在 AI-GATE「POS 每日營收」頁按「產生連接器金鑰」，複製金鑰。
 5. 點瀏覽器右上角擴充套件圖示 → 填系統網址與金鑰 → 儲存。
-6. 在這個瀏覽器開 fabi.ipos.vn 登入一次，再按「立即執行」測試。
+6. 在這個瀏覽器開 fabi.ipos.vn（有用 IVT 的話也開 ivt.ipos.vn）登入一次，再按「立即執行」測試。
 
 ## 打包
 ```bash
-cd fabi-connector && zip -r ../public/connector/fabi-connector.zip manifest.json background.js options.html options.js icon128.png README.md
+cd fabi-connector && zip -qr ../public/connector/fabi-connector.zip . -x 'README.md'
 ```
