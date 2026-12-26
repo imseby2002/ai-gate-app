@@ -1242,54 +1242,41 @@ export default function MeetingPage() {
               </div>
             )}
 
-            {/* 會議語言：主要語言（單選）＋其他會出現的語言（多選） */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground flex items-center gap-1">
-                <Languages className="h-3.5 w-3.5" />
-                {t('primaryLangLabel')}
+            {/* 會議語言：主要語言（下拉單選）＋其他會出現的語言（下拉多選），同一行 */}
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <label className="flex items-center gap-1 text-muted-foreground" title={t('primaryLangLabel')}>
+                <Languages className="h-3.5 w-3.5" />主要語言
+                <select
+                  value={primaryLang}
+                  onChange={e => { const v = e.target.value; setPrimaryLang(v); setOtherLangs(prev => prev.filter(x => x !== v)) }}
+                  className="h-7 rounded-md border bg-background px-2 font-medium text-foreground"
+                >
+                  {TARGET_LANGS.map(l => <option key={l.code} value={l.code}>{l.label}</option>)}
+                </select>
               </label>
-              <div className="flex flex-wrap gap-1.5">
-                {TARGET_LANGS.map(l => (
-                  <button
-                    key={l.code}
-                    type="button"
-                    onClick={() => {
-                      setPrimaryLang(l.code)
-                      setOtherLangs(prev => prev.filter(x => x !== l.code))
-                    }}
-                    className={`px-3 py-1 rounded-md text-xs border transition-all ${
-                      primaryLang === l.code
-                        ? 'border-primary bg-primary text-primary-foreground font-medium'
-                        : 'bg-background text-muted-foreground hover:bg-muted'
-                    }`}
-                  >
-                    {l.label}
-                  </button>
-                ))}
-              </div>
-              <label className="text-xs font-medium text-muted-foreground block pt-1">
-                {t('otherLangsLabel')}
-              </label>
-              <div className="flex flex-wrap gap-1.5">
-                {TARGET_LANGS.filter(l => l.code !== primaryLang).map(l => {
-                  const active = otherLangs.includes(l.code)
-                  return (
-                    <button
-                      key={l.code}
-                      type="button"
-                      onClick={() => setOtherLangs(prev => (active ? prev.filter(x => x !== l.code) : [...prev, l.code]))}
-                      className={`flex items-center gap-1 px-3 py-1 rounded-md text-xs border transition-all ${
-                        active
-                          ? 'border-primary bg-primary/10 font-medium text-primary'
-                          : 'bg-background text-muted-foreground hover:bg-muted'
-                      }`}
-                    >
-                      {active && <CheckCircle2 className="h-3 w-3" />}
-                      {l.label}
-                    </button>
-                  )
-                })}
-              </div>
+              <details className="relative" title={t('otherLangsLabel')}>
+                <summary className="list-none cursor-pointer h-7 flex items-center gap-1 rounded-md border bg-background px-2 text-muted-foreground">
+                  其他語言：
+                  <span className="font-medium text-foreground">
+                    {otherLangs.filter(x => x !== primaryLang).length
+                      ? TARGET_LANGS.filter(l => otherLangs.includes(l.code) && l.code !== primaryLang).map(l => l.label).join('、')
+                      : '無'}
+                  </span>
+                  <span className="text-[10px]">▾</span>
+                </summary>
+                <div className="absolute z-20 mt-1 min-w-[160px] rounded-md border bg-background p-1 shadow-md">
+                  {TARGET_LANGS.filter(l => l.code !== primaryLang).map(l => {
+                    const active = otherLangs.includes(l.code)
+                    return (
+                      <label key={l.code} className="flex items-center gap-2 px-2 py-1 rounded hover:bg-muted cursor-pointer">
+                        <input type="checkbox" checked={active}
+                          onChange={() => setOtherLangs(prev => (active ? prev.filter(x => x !== l.code) : [...prev, l.code]))} />
+                        {l.label}
+                      </label>
+                    )
+                  })}
+                </div>
+              </details>
             </div>
 
             {/* 主責與跨部門選單（支援多選） */}
