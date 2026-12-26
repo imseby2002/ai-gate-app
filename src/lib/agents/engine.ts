@@ -2,7 +2,7 @@
 // Vercel serverless 沒有長駐 process，因此一次「思考」被拆成有步數上限的一個 tick，
 // 由 cron（/api/cron/agent-tick）或核准回覆（resumeRunAfterApproval）觸發續跑。
 import { tool, jsonSchema } from 'ai'
-import { generateTextByChain, directCostUsd } from '@/lib/ai/proxy-fallback'
+import { generateTextByChain, directCostUsd, FreeChannelUnavailableError } from '@/lib/ai/proxy-fallback'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { createAgentContext } from './runtime'
 import { CORE_AGENT_TOOLS } from './tools'
@@ -14,6 +14,12 @@ import type { AgentToolDef } from './types'
 
 const MAX_STEPS_PER_TICK = 4
 export const TICK_MODEL_TIMEOUT_MS = 230_000
+const FREE_CHANNEL_RETRY_MINUTES = 10
+// 省錢：唯讀工具短時間內不重讀、工具結果過長時截斷後再給模型
+const CACHEABLE_READ_TOOLS = new Set(['get_company_context', 'read_role_memory', 'list_marketing_resources'])
+const READ_CACHE_HOURS = 6
+const READ_CACHE_SUMMARY_CHARS = 1500
+const TOOL_OUTPUT_MAX_CHARS = 8000
 const MAX_ATTEMPTS = 3
 // 連續錯誤有 MAX_ATTEMPTS 擋著，但一個不出錯、只是一直不呼叫 finish_run／不觸發
 // 核准的 run 不會被那個機制擋下，會被 cron 每分鐘一直撿起來無限期執行，唯一煞車
@@ -245,6 +251,21 @@ export async function tickRun(run: AgentRunRow, opts: { timeoutMs?: number } = {
             await ctx.logStep({ phase: 'approval_requested', toolId: id, toolInput: input, toolOutput: { approvalId } })
             return { status: 'awaiting_human_approval', approvalId }
           }
+          // 省錢：公司資料、記憶、資源盤點這類唯讀工具，同一任務短時間內已讀過就回精簡版，不重讀整份
+          if (CACHEABLE_READ_TOOLS.has(id)) {
+            const { data: prev } = await admin.from('agent_run_steps')
+              .select('tool_output, created_at')
+              .eq('run_id', run.id).eq('tool_id', id).eq('phase', 'tool_call')
+              .gte('created_at', new Date(Date.now() - READ_CACHE_HOURS * 3600_000).toISOString())
+              .order('created_at', { ascending: false }).limit(1).maybeSingle()
+            if (prev?.tool_output && !(prev.tool_output as { error?: unknown }).error && !(prev.tool_output as { cached?: unknown }).cached) {
+              return {
+                cached: true,
+                note: `本任務 ${READ_CACHE_HOURS} 小時內已讀過（${String(prev.created_at).slice(0, 16)}），內容未變，以下為精簡版；不需要再呼叫此工具。`,
+                summary: JSON.stringify(prev.tool_output).slice(0, READ_CACHE_SUMMARY_CHARS),
+              }
+            }
+          }
           let output: unknown
           try {
             toolsExecutedThisTick++
@@ -253,6 +274,11 @@ export async function tickRun(run: AgentRunRow, opts: { timeoutMs?: number } = {
             output = { error: e instanceof Error ? e.message : String(e) }
           }
           await ctx.logStep({ phase: 'tool_call', toolId: id, toolInput: input, toolOutput: output })
+          // 省錢：同一輪後續每一步都會重送工具結果，過長的結果只給模型前段（完整內容仍存在步驟紀錄）
+          const text = JSON.stringify(output) ?? ''
+          if (text.length > TOOL_OUTPUT_MAX_CHARS) {
+            return { truncated: true, note: `結果過長，只顯示前 ${TOOL_OUTPUT_MAX_CHARS} 字`, preview: text.slice(0, TOOL_OUTPUT_MAX_CHARS) }
+          }
           return output
         },
       })
@@ -299,7 +325,7 @@ export async function tickRun(run: AgentRunRow, opts: { timeoutMs?: number } = {
         steps.length >= MAX_STEPS_PER_TICK ||
         gatedCallsThisTick.length > 0 ||
         steps.some(s => s.toolCalls?.some(tc => suspendingIds.has(tc.toolName))),
-    }, { canFallback: () => toolsExecutedThisTick === 0 && gatedCallsThisTick.length === 0, timeoutMs: opts.timeoutMs ?? TICK_MODEL_TIMEOUT_MS, feature: 'agent' })
+    }, { canFallback: () => toolsExecutedThisTick === 0 && gatedCallsThisTick.length === 0, timeoutMs: opts.timeoutMs ?? TICK_MODEL_TIMEOUT_MS, feature: 'agent', freeOnly: true })
 
     const usage = (result.usage ?? {}) as unknown as Record<string, number | undefined>
     const inputTokens = usage.inputTokens ?? usage.promptTokens ?? 0
@@ -376,6 +402,15 @@ export async function tickRun(run: AgentRunRow, opts: { timeoutMs?: number } = {
     })
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e)
+    // 省錢：免費通道（CLIProxy）暫時不能用時不改用付費模型，也不算失敗次數，等一段時間再試
+    if (e instanceof FreeChannelUnavailableError) {
+      await unlock(admin, run.id, {
+        status: 'queued',
+        last_error: message,
+        next_tick_at: new Date(Date.now() + FREE_CHANNEL_RETRY_MINUTES * 60_000).toISOString(),
+      })
+      return
+    }
     const attempts = (run.attempt_count ?? 0) + 1
     await ctx.logStep({ phase: 'error', thought: message })
 

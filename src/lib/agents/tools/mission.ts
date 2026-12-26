@@ -287,11 +287,47 @@ export const scheduleNextCheckTool: AgentToolDef = {
   },
 }
 
+// 省錢：圖片與影片一定付費（不經 CLIProxy），每個任務 24 小時內的產出數量設上限
+const DAILY_IMAGE_LIMIT = 4
+const DAILY_VIDEO_LIMIT = 1
+
+const DAY_MS = 24 * 3600_000
+
+/** 本任務 24 小時內某工具的成功次數（依步驟紀錄；成功與否由 isOk 判斷工具輸出） */
+async function recentToolSuccesses(runId: string, toolId: string, isOk: (output: Record<string, unknown>) => boolean): Promise<number> {
+  const { data } = await createAdminClient().from('agent_run_steps')
+    .select('tool_output')
+    .eq('run_id', runId).eq('tool_id', toolId).in('phase', ['tool_call', 'tool_result'])
+    .gte('created_at', new Date(Date.now() - DAY_MS).toISOString())
+  return (data ?? []).filter(r => r.tool_output && isOk(r.tool_output as Record<string, unknown>)).length
+}
+
+// 模型常在同一步平行呼叫多次生圖（曾一輪連發 9 張）：步驟紀錄在工具結束後才寫入，平行呼叫查不到彼此，
+// 所以另在本程序內同步登記「已開始」的次數，與資料庫的成功次數取較大者判斷是否超過上限
+const localQuotaUse = new Map<string, number[]>()
+
+async function reserveQuota(
+  key: string, limit: number, dbCount: () => Promise<number>,
+): Promise<{ ok: boolean; used: number; release: () => void }> {
+  const now = Date.now()
+  const mine = (localQuotaUse.get(key) ?? []).filter(t => now - t < DAY_MS)
+  mine.push(now)
+  localQuotaUse.set(key, mine)
+  const release = () => {
+    const arr = localQuotaUse.get(key) ?? []
+    const i = arr.indexOf(now)
+    if (i >= 0) arr.splice(i, 1)
+  }
+  const used = Math.max(await dbCount(), mine.length - 1)
+  if (used >= limit) { release(); return { ok: false, used, release: () => {} } }
+  return { ok: true, used, release }
+}
+
 interface GenerateImageInput { prompt: string; aspect_ratio?: string }
 
 export const generateMarketingImageTool: AgentToolDef = {
   id: 'generate_marketing_image',
-  description: '用 AI 生成行銷配圖（英文提示詞效果最好，可直接用 create_content_set 回傳的 image_prompt），回傳圖片網址，供發文或廣告素材使用。',
+  description: `用 AI 生成行銷配圖（英文提示詞效果最好，可直接用 create_content_set 回傳的 image_prompt），回傳圖片網址，供發文或廣告素材使用。圖片一定付費：每個任務每天最多 ${DAILY_IMAGE_LIMIT} 張，一篇貼文配一張即可，同一張圖可重複用於多個平台。`,
   inputSchema: {
     type: 'object',
     properties: {
@@ -302,8 +338,22 @@ export const generateMarketingImageTool: AgentToolDef = {
   },
   async execute(rawInput, ctx) {
     const input = rawInput as unknown as GenerateImageInput
-    const url = await ctx.generateImage(input.prompt, input.aspect_ratio ?? '1:1')
-    if (!url) throw new Error('圖片生成失敗')
+    const quota = await reserveQuota(`${ctx.runId}:image`, DAILY_IMAGE_LIMIT,
+      () => recentToolSuccesses(ctx.runId, 'generate_marketing_image', o => !!o.imageUrl))
+    if (!quota.ok) {
+      return {
+        ok: false,
+        error: `本任務 24 小時內已產生 ${quota.used} 張圖，已達每日上限 ${DAILY_IMAGE_LIMIT} 張（圖片一定付費）。請重複使用已產生的圖片網址，或排到明天再產；真的需要更多請用 request_human_approval 說明理由。`,
+      }
+    }
+    let url: Awaited<ReturnType<typeof ctx.generateImage>>
+    try {
+      url = await ctx.generateImage(input.prompt, input.aspect_ratio ?? '1:1')
+    } catch (e) {
+      quota.release()
+      throw e
+    }
+    if (!url) { quota.release(); throw new Error('圖片生成失敗') }
     // Nano Banana Pro 成本 × 方案倍率
     await ctx.deductCredits(priceFromCost(IMAGE_PROVIDER_COSTS.flux, await getCostMultiplier(ctx.userId)), `agent-image:${ctx.runId}`)
     return { imageUrl: url }
@@ -379,6 +429,14 @@ export const generateMarketingVideoTool: AgentToolDef = {
     if (!prompt) throw new Error('prompt 不可為空')
     const { features } = await getMarketingEntitlements(createAdminClient(), ctx.userId)
     if (!features.videoGen) return { ok: false, error: '目前行銷方案未開放影片產出（需 PRO 以上）' }
+    const videoQuota = await reserveQuota(`${ctx.runId}:video`, DAILY_VIDEO_LIMIT,
+      () => recentToolSuccesses(ctx.runId, 'generate_marketing_video', o => o.ok === true && !!o.request_id))
+    if (!videoQuota.ok) {
+      return {
+        ok: false,
+        error: `本任務 24 小時內已送出 ${videoQuota.used} 支影片，已達每日上限 ${DAILY_VIDEO_LIMIT} 支（影片一定付費）。請先用 check_marketing_video 取得已送出的影片，或排到明天；真的需要更多請用 request_human_approval 說明理由。`,
+      }
+    }
 
     const imageUrl = String(input.image_url ?? '').trim()
     const model = imageUrl ? 'kling-img2video' : 'kling-standard'
@@ -389,7 +447,13 @@ export const generateMarketingVideoTool: AgentToolDef = {
     if (imageUrl) falInput.image_url = imageUrl
     else falInput.aspect_ratio = aspect
 
-    const { request_id } = await falForAgent().queue.submit(AGENT_VIDEO_ENDPOINTS[model], { input: falInput })
+    let request_id: string
+    try {
+      ({ request_id } = await falForAgent().queue.submit(AGENT_VIDEO_ENDPOINTS[model], { input: falInput }))
+    } catch (e) {
+      videoQuota.release()
+      throw e
+    }
     // 供應商在送出後就計費：送出成功即扣點（成本 × 方案倍率，與行銷中心相同）
     await ctx.deductCredits(videoCost(model, Number(duration), await getCostMultiplier(ctx.userId)), `agent-video:${ctx.runId}`)
     return {

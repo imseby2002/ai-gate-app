@@ -159,7 +159,7 @@ export async function generateDirectivePlan(directiveId: string): Promise<Direct
       system,
       maxOutputTokens: 8000,
       messages: [{ role: 'user', content: user }],
-    }, { feature: 'missions', timeoutMs: 180000 })
+    }, { feature: 'missions', timeoutMs: 180000, freeOnly: true })
     if (res.costUsd > 0) await deductCredits(directive.user_id, res.costUsd, `agent-directive-plan:${directive.id}`)
 
     const plan = extractJson(res.text)
