@@ -1529,127 +1529,6 @@ export default function MeetingPage() {
         </p>
       )}
 
-      {/* 控制列：麥克風、輸入辨識語言、翻譯目標語言、視訊、三段式檢視切換 */}
-      <div className="flex items-center gap-2 border-y py-2 flex-wrap">
-        {viewOnly ? null : srSupported ? (
-          recording ? (
-            <Button size="sm" variant="destructive" onClick={stopRec} className="gap-1.5 shrink-0">
-              <MicOff className="h-4 w-4" />{t('stop')}
-            </Button>
-          ) : (
-            <Button size="sm" onClick={startRec} className="gap-1.5 shrink-0">
-              <Mic className="h-4 w-4" />{t('start')}
-            </Button>
-          )
-        ) : mounted ? (
-          <span className="text-xs text-muted-foreground">{t('unsupported')}</span>
-        ) : null}
-
-        <LangPicker
-          value={inputLang}
-          onChange={setInputLang}
-          label={t('inputLangLabel')}
-          options={INPUT_LANGS}
-          disabled={recording}
-          compact
-        />
-
-        <LangPicker
-          value={targetLang}
-          onChange={setTargetLang}
-          label={t('targetLangLabel')}
-          options={TRANSLATION_TARGET_OPTIONS}
-          compact
-          icon={<Languages className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />}
-        />
-
-        {recording && (
-          <span className="flex items-center gap-1.5 text-xs text-red-500">
-            <span className="h-2 w-2 animate-pulse rounded-full bg-red-500" />
-            {speechEngine === 'azure' ? (
-              <span className="font-medium text-blue-600 dark:text-blue-400 flex items-center gap-1">
-                <Sparkles className="h-3 w-3" />
-                {meeting.meeting_mode === 'in_person' ? 'AI 講者分離中' : 'AI 語音辨識'}
-              </span>
-            ) : (
-              t('listening')
-            )}
-          </span>
-        )}
-
-        {/* 檢視模式三段式切換 */}
-        <div className="flex items-center rounded-lg border bg-muted/40 p-0.5 text-xs ml-auto">
-          <button
-            type="button"
-            onClick={() => setViewMode('bilingual')}
-            className={`flex items-center gap-1 px-2 py-0.5 rounded transition-all ${
-              viewMode === 'bilingual'
-                ? 'bg-background font-medium text-foreground shadow-sm'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-            title="原文與譯文雙語對照"
-          >
-            <Languages className="h-3 w-3" />
-            <span className="hidden sm:inline">{t('viewBilingual')}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('translation_only')}
-            className={`flex items-center gap-1 px-2 py-0.5 rounded transition-all ${
-              viewMode === 'translation_only'
-                ? 'bg-background font-medium text-foreground shadow-sm'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-            title="純淨翻譯字幕"
-          >
-            <Eye className="h-3 w-3" />
-            <span className="hidden sm:inline">{t('viewTranslationOnly')}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('original_only')}
-            className={`flex items-center gap-1 px-2 py-0.5 rounded transition-all ${
-              viewMode === 'original_only'
-                ? 'bg-background font-medium text-foreground shadow-sm'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-            title="純原文紀錄"
-          >
-            <span className="text-[11px] font-mono">Txt</span>
-            <span className="hidden sm:inline">{t('viewOriginalOnly')}</span>
-          </button>
-        </div>
-
-        {me && (
-          <Button size="sm" variant={showSummary ? 'default' : 'outline'} onClick={() => setShowSummary(v => !v)} className="gap-1.5">
-            <Sparkles className="h-4 w-4" />AI 整理
-          </Button>
-        )}
-        <Button size="sm" variant="outline" onClick={downloadRecord} disabled={downloading || lines.length === 0} className="gap-1.5">
-          <Download className="h-4 w-4" />{downloading ? t('downloading') : t('download')}
-        </Button>
-
-        {/* 視訊、聊天、邀請訪客（只能瀏覽者只看聊天） */}
-        {viewOnly ? null : video ? (
-          <Button size="sm" variant={camera ? 'outline' : 'destructive'} onClick={() => setCamera(c => !c)} className="gap-1.5">
-            {camera ? <Video className="h-4 w-4" /> : <VideoOff className="h-4 w-4" />}{camera ? tr('camOn') : tr('camOff')}
-          </Button>
-        ) : (
-          <Button size="sm" variant="outline" onClick={startVideo} className="gap-1.5">
-            <Video className="h-4 w-4" />{t('videoStart')}
-          </Button>
-        )}
-        {!viewOnly && <LocalRecorder fileName={`會議錄影_${meeting.title || meeting.room_code}`} />}
-        <Button size="sm" variant={showChat ? 'default' : 'outline'} onClick={() => setShowChat(v => !v)} className="gap-1.5">
-          <MessageSquare className="h-4 w-4" />{tr('chatTitle')}
-        </Button>
-        {me?.id === meeting.host_id && (
-          <Button size="sm" variant="outline" onClick={() => setInviteOpen(true)} className="gap-1.5">
-            <UserPlus className="h-4 w-4" />{tr('inviteGuest')}
-          </Button>
-        )}
-      </div>
-
       {/* 控制列（兩行）：第一行錄音／語言／檢視，第二行功能按鈕與現場控制 */}
       <div className="border-y py-2 space-y-2">
         <div className="flex items-center gap-2 flex-wrap">
@@ -1683,6 +1562,22 @@ export default function MeetingPage() {
                 t('listening')
               )}
             </span>
+          )}
+
+          {meeting.meeting_mode === 'in_person' && (
+            <>
+              <label className="flex items-center gap-1 h-7 px-2 rounded-md border text-xs" title="調整現場發言人數上限（約束聲紋分離分群）">
+                <Users className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                <select value={expectedSpeakers} onChange={e => handleSpeakerCountChange(Number(e.target.value))}
+                  className="bg-transparent font-semibold text-foreground focus:outline-none cursor-pointer">
+                  {[2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 20, 25, 30, 36].map(n => <option key={n} value={n}>{n} 人</option>)}
+                </select>
+              </label>
+              <Button size="sm" variant="outline" onClick={() => { setSpeakerModalActiveTab(null); setSpeakerModalOpen(true) }}
+                className="h-7 px-2 text-xs gap-1" title="管理與合併講者姓名">
+                <UserCheck className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />講者管理
+              </Button>
+            </>
           )}
 
           {/* 檢視模式：只有選中的顯示文字，其他滑過看說明 */}
@@ -1737,17 +1632,6 @@ export default function MeetingPage() {
                 title={!isHost ? t('inPersonNotice') : '現場收音中：一人開麥即可辨識全場發言'}>
                 <Radio className="h-3.5 w-3.5" />{!isHost ? '閱覽字幕' : '現場收音'}
               </span>
-              <label className="flex items-center gap-1 h-7 px-2 rounded-md border text-xs" title="調整現場發言人數上限（約束聲紋分離分群）">
-                <Users className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
-                <select value={expectedSpeakers} onChange={e => handleSpeakerCountChange(Number(e.target.value))}
-                  className="bg-transparent font-semibold text-foreground focus:outline-none cursor-pointer">
-                  {[2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 20, 25, 30, 36].map(n => <option key={n} value={n}>{n} 人</option>)}
-                </select>
-              </label>
-              <Button size="sm" variant="outline" onClick={() => { setSpeakerModalActiveTab(null); setSpeakerModalOpen(true) }}
-                className="h-7 px-2 text-xs gap-1" title="管理與合併講者姓名">
-                <UserCheck className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />講者管理
-              </Button>
             </>
           )}
         </div>
