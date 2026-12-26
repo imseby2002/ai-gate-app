@@ -58,6 +58,10 @@
       "schedule": "* * * * *"
     },
     {
+      "path": "/api/cron/agent-directives",
+      "schedule": "*/5 * * * *"
+    },
+    {
       "path": "/api/cron/cs-followup",
       "schedule": "*/30 * * * *"
     },

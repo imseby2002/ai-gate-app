@@ -115,7 +115,7 @@ export async function buildMarketingInventory(admin: Admin, ownerId: string): Pr
   }
 }
 
-function extractJson(text: string): Record<string, unknown> {
+export function extractJson(text: string): Record<string, unknown> {
   let t = text.trim()
   const fence = t.match(/```(?:json)?\s*([\s\S]*?)```/)
   if (fence) t = fence[1].trim()
