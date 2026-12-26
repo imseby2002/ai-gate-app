@@ -90,3 +90,18 @@ node run.mjs video-render --loop   # 常駐，建議用 systemd 或 pm2 守護
 
 ### 授權聲明
 分鏡流程、旁白／畫面提示詞規範與版型概念參考 [Pixelle-Video](https://github.com/AIDC-AI/Pixelle-Video)（Copyright (C) 2025 AIDC-AI，Apache License 2.0）。本目錄程式碼與版型 HTML/CSS 為本專案自行撰寫，未複製其原始碼。
+
+## Agent Bot Runner（`agent-bot-runner.mjs`）
+放在**公司自己的電腦**（Mac／Windows／Linux，Node 18+，不需 `npm install`）。員工在網頁 `/bots` 送出的任務，由這台電腦已登入的 `claude`（Claude Code）或 `gemini`（Gemini CLI）執行，用的是該帳號的月租額度。只有後台「公司管理」勾選了「Agent Bot（月租額度）」的公司可用。
+
+1. 這台電腦先安裝並登入 CLI：`claude`（登入 Claude Pro/Max 帳號）、`gemini`（Google 帳號登入），至少一個。
+2. 公司負責人／管理員在網頁 `/bots` →「產生配對碼」。
+3. 配對（設定存在 `~/.ai-gate-bot.json`）：
+```bash
+node worker/agent-bot-runner.mjs --pair ABCD-EFGH --server https://www.im-tourist.com --name 辦公室Mac
+```
+4. 常駐執行：
+```bash
+node worker/agent-bot-runner.mjs
+```
+任務在空的暫存資料夾執行，內容只經 stdin 傳給 CLI；不開放需要授權的工具動作。
