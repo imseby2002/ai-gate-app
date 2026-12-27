@@ -16,6 +16,36 @@ interface Data {
   stores: { code: string; name: string }[]
   rows: Row[]
   today: string
+  alert: { alert_enabled: boolean; alert_chat: string | null; alert_device_id: string | null; last_alerts: Record<string, string> } | null
+  relayDevices: { id: string; name: string; last_seen_at: string | null }[]
+}
+
+// 連接器登入失敗時的 LINE 通知設定（透過手機中繼）
+function AlertSettings({ data, busy, post, reload }: { data: Data; busy: boolean; post: (b: Record<string, unknown>) => Promise<unknown>; reload: () => void }) {
+  const [enabled, setEnabled] = useState(data.alert?.alert_enabled ?? true)
+  const [chat, setChat] = useState(data.alert?.alert_chat ?? '')
+  const [device, setDevice] = useState(data.alert?.alert_device_id ?? '')
+  const last = Object.entries(data.alert?.last_alerts ?? {}).sort((a, b) => b[1].localeCompare(a[1]))[0]
+  return (
+    <div className="border-t pt-3 space-y-2">
+      <div className="text-xs font-medium text-gray-700">登入失敗通知（LINE 手機中繼）</div>
+      <p className="text-xs text-gray-500">連接器發現 FABI 或 IVT 被登出時，由系統透過你的 LINE 手機中繼發訊息到指定聊天室；同一種通知 6 小時內只發一次。</p>
+      {data.relayDevices.length === 0 && <p className="text-xs text-amber-600">尚未配對 LINE 手機中繼裝置；設定可以先存，配對完成後才會發送。</p>}
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <label className="flex items-center gap-1"><input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)} />啟用</label>
+        <input value={chat} onChange={e => setChat(e.target.value)} placeholder="LINE 聊天室／群組名稱" className="h-8 w-56 rounded border border-gray-200 px-2" />
+        <select value={device} onChange={e => setDevice(e.target.value)} className="h-8 rounded border border-gray-200 px-2">
+          <option value="">第一支已配對手機</option>
+          {data.relayDevices.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
+        </select>
+        <button disabled={busy} onClick={async () => { if (await post({ action: 'set_alert', alert_enabled: enabled, alert_chat: chat, alert_device_id: device })) { alert('已儲存'); reload() } }}
+          className="h-8 px-3 rounded bg-emerald-600 text-white disabled:opacity-50">儲存</button>
+        <button disabled={busy || !data.alert?.alert_chat} onClick={async () => { if (await post({ action: 'test_alert' })) alert('已排入手機中繼，手機上線後會發送') }}
+          className="h-8 px-3 rounded border border-gray-200 disabled:opacity-50">發送測試</button>
+      </div>
+      {last && <p className="text-xs text-gray-400">最近一次通知：{new Date(last[1]).toLocaleString('zh-TW')}（{last[0]}）</p>}
+    </div>
+  )
 }
 
 interface Item {
@@ -437,6 +467,7 @@ export default function SalesDailyPage() {
               </tbody>
             </table>
           )}
+          <AlertSettings key={JSON.stringify(data.alert)} data={data} busy={busy} post={post} reload={load} />
         </div>
       )}
 
