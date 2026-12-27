@@ -131,7 +131,7 @@ async function runFabi(trigger, app, key, only) {
   if (!dates.length) { await chrome.storage.local.set({ lastSuccessDay: vnDate() }); return 'FABI：沒有需要抓的日期' }
 
   await setStatus(`${trigger}執行中（FABI）：共 ${dates.length} 天（${dates[0]}～${dates[dates.length - 1]}），請勿關閉 FABI 分頁`, true)
-  const auth = await ensureFabiAuth(false)
+  const auth = await ensureFabiAuth()
   const done = []
   try {
     for (const date of dates) {
@@ -222,20 +222,15 @@ async function appFetch(app, key, path, init = {}) {
   return j
 }
 
-// 取得 FABI 分頁與登入狀態：優先用已開著的 FABI 分頁；沒有就在背景開一個報表分頁，讓 FABI 網頁自己刷新登入。
-// 之後的報表請求都在這個 FABI 分頁裡發出（與 FABI 網頁自己發的請求完全相同的來源與 Cookie）。
-async function ensureFabiAuth(force, tabId) {
+// 取得 FABI 分頁與登入狀態：一律在背景自己開一個 FABI 報表分頁（不用你開著的分頁：閒置太久的分頁會被瀏覽器暫停，
+// 在裡面發請求會卡住），讓 FABI 網頁自己刷新登入；之後的報表請求都在這個分頁裡發出，抓完自動關閉。
+async function ensureFabiAuth() {
   const keys = ['token', 'hdrs', 'tokenAt', 'company_uid', 'brand_uid']
-  const tabs = await chrome.tabs.query({ url: 'https://fabi.ipos.vn/*' })
-  const open = tabs.find(t => t.id === tabId) || tabs.find(t => t.id && !/\/login/.test(t.url || ''))
-  const s = await chrome.storage.local.get(keys)
-  if (!force && open && s.token && s.hdrs && s.company_uid && s.brand_uid && Date.now() - (s.tokenAt || 0) < 20 * 60_000) {
-    return { ...s, tabId: open.id, createdTab: false }
-  }
   const startedAt = Date.now()
   await chrome.storage.local.set({ fabiSeen: { n: 0, ok: 0, last: '' } })
-  const tab = open ? await chrome.tabs.reload(open.id).then(() => open) : await chrome.tabs.create({ url: FABI_PAGE, active: false })
-  const createdTab = !open
+  const tab = await chrome.tabs.create({ url: FABI_PAGE, active: false })
+  await chrome.tabs.update(tab.id, { autoDiscardable: false }).catch(() => {})
+  const createdTab = true
   try {
     for (let i = 0; i < 60; i++) {
       await sleep(1000)
@@ -458,7 +453,10 @@ async function freshIvtHeaders(state, dir, day0) {
     else if (t.url === url) await chrome.tabs.reload(state.tabId)
     else await chrome.tabs.update(state.tabId, { url })
   }
-  if (!state.tabId) state.tabId = (await chrome.tabs.create({ url, active: false })).id
+  if (!state.tabId) {
+    state.tabId = (await chrome.tabs.create({ url, active: false })).id
+    await chrome.tabs.update(state.tabId, { autoDiscardable: false }).catch(() => {})
+  }
   let clicked = 0
   for (let i = 0; i < 50; i++) {
     await sleep(1000)
