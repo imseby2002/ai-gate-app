@@ -367,13 +367,16 @@ async function runIvt(trigger, app, key, only) {
         const parts = Math.max(1, Math.ceil(rows.length / IVT_UPLOAD_ROWS))
         let total = 0
         for (let p = 0; p < parts; p++) {
+          const slice = rows.slice(p * IVT_UPLOAD_ROWS, (p + 1) * IVT_UPLOAD_ROWS)
           const res = await appFetch(app, key, '/api/connector/ivt/ingest', {
             method: 'POST',
-            body: JSON.stringify({ date, direction: dir, part: p, parts, expected, rows: rows.slice(p * IVT_UPLOAD_ROWS, (p + 1) * IVT_UPLOAD_ROWS) }),
+            body: JSON.stringify({ date, direction: dir, part: p, parts, expected, received: p * IVT_UPLOAD_ROWS, rows: slice }),
           })
           if (res.total != null) total = res.total
         }
-        line.push(`${dir === 'out' ? '出庫' : '入庫'} ${total.toLocaleString('vi-VN')} 筆${total !== expected ? `（IVT 顯示 ${expected}）` : ''}`)
+        // 完整逐筆存到 Google Drive（CSV，gzip 壓縮）
+        const files = await archiveIvtDay(app, key, date, dir, rows)
+        line.push(`${dir === 'out' ? '出庫' : '入庫'} ${total.toLocaleString('vi-VN')} 筆${total !== expected ? `（IVT 顯示 ${expected}）` : ''}，Drive ${files} 檔`)
       }
       done.push(`${date}：${line.join(' / ')}`)
     }
@@ -461,4 +464,46 @@ async function fetchIvtDay(state, date, dir) {
     for (const x of r.rows) rows.push(x)
   }
   return { rows, expected }
+}
+
+// ── IVT 完整逐筆存檔：轉成 CSV（UTF-8 BOM）並 gzip，每個檔壓縮後不超過約 3.5MB（伺服器單次上傳上限 4.5MB）
+const IVT_ARCHIVE_MAX_BYTES = 3.5 * 1024 * 1024
+
+function ivtCsv(rows) {
+  const cols = []
+  const seen = new Set()
+  for (const r of rows) for (const k of Object.keys(r)) if (!seen.has(k)) { seen.add(k); cols.push(k) }
+  const cell = (v) => {
+    if (v === null || v === undefined) return ''
+    const t = typeof v === 'object' ? JSON.stringify(v) : String(v)
+    return /[",\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t
+  }
+  const out = ['\uFEFF' + cols.join(',')]
+  for (const r of rows) out.push(cols.map(c => cell(r[c])).join(','))
+  return out.join('\r\n')
+}
+async function gzipText(text) {
+  const stream = new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))
+  return new Uint8Array(await new Response(stream).arrayBuffer())
+}
+
+async function archiveIvtDay(app, key, date, dir, rows) {
+  let chunks = [rows]
+  let blobs = [await gzipText(ivtCsv(rows))]
+  for (let k = 2; blobs.some(b => b.byteLength > IVT_ARCHIVE_MAX_BYTES) && k <= 50; k++) {
+    const per = Math.ceil(rows.length / k)
+    chunks = Array.from({ length: k }, (_, i) => rows.slice(i * per, (i + 1) * per)).filter(c => c.length)
+    blobs = await Promise.all(chunks.map(c => gzipText(ivtCsv(c))))
+  }
+  for (let i = 0; i < blobs.length; i++) {
+    const qs = new URLSearchParams({ date, direction: dir, idx: String(i), total: String(blobs.length), rows: String(chunks[i].length) })
+    const r = await fetch(`${app}/api/connector/ivt/archive?${qs}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/gzip', Authorization: `Bearer ${key}`, 'x-connector-version': chrome.runtime.getManifest().version },
+      body: blobs[i],
+    })
+    const j = await r.json().catch(() => ({}))
+    if (!r.ok) throw new Error(`Drive 存檔失敗：${j.error || r.status}`)
+  }
+  return blobs.length
 }

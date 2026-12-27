@@ -1,7 +1,16 @@
-// IVT（iPOS 進銷存）出入庫逐筆明細：FABI 連接器分批送進來，存到 ivt_stock_lines。
+// IVT（iPOS 進銷存）出入庫明細：FABI 連接器分批送進來。
+// - POS 銷售耗用（出庫 gi_type 7）彙總到 ivt_pos_usage_daily（每日 × 倉庫 × 品項），永久保留
+// - 其他出入庫逐筆存到 ivt_stock_lines，保留 IVT_LINES_KEEP_DAYS 天
+// - 完整逐筆每天由連接器壓成 CSV（gzip）送來，存到系統 Google Drive（ivt_archive_files 記錄）
 // 倉庫以 pos_store_map（source = 'ivt'，store_uid = warehouse_uid）對應到系統門市代號。
 import { createAdminClient } from '@/lib/supabase/admin'
 import { matchStore, vnDate } from '@/lib/pos-daily/fabi'
+import { deleteDriveFile, findOrCreateFolder, getSystemDriveToken, uploadToDrive } from '@/lib/backup/drive-fs'
+
+export const IVT_LINES_KEEP_DAYS = 60
+export const IVT_POS_GI_TYPE = 7
+const DRIVE_ROOT = 'AI-GATE 系統存檔'
+const DRIVE_IVT = 'IVT 進銷存'
 
 type Admin = ReturnType<typeof createAdminClient>
 export type IvtDirection = 'out' | 'in'
@@ -32,14 +41,23 @@ export const IVT_GR_TYPES: Record<number, { vi: string; zh: string }> = {
 
 const addDays = (date: string, n: number) => new Date(Date.parse(`${date}T00:00:00Z`) + n * 86400_000).toISOString().slice(0, 10)
 
-/** 這次要抓哪些日期：昨天與（越南 22 點後的）今天一律重抓，再補最近 lookback 天出／入庫任一方向未完整的日子 */
+/** 這次要抓哪些日期：昨天與（越南 22 點後的）今天一律重抓，再補最近 lookback 天出／入庫或 Drive 存檔未完整的日子 */
 export async function planIvtDates(admin: Admin, ownerId: string, lookback = 7): Promise<string[]> {
   const today = vnDate()
   const hourVN = new Date(Date.now() + 7 * 3600_000).getUTCHours()
   const from = addDays(today, -lookback)
-  const { data } = await admin.from('ivt_sync_days').select('sync_date, direction').eq('owner_id', ownerId).gte('sync_date', from)
+  const [{ data }, { data: files }] = await Promise.all([
+    admin.from('ivt_sync_days').select('sync_date, direction').eq('owner_id', ownerId).gte('sync_date', from),
+    admin.from('ivt_archive_files').select('sync_date, direction, idx, total').eq('owner_id', ownerId).gte('sync_date', from),
+  ])
+  const archived = new Map<string, number>()
+  for (const f of files ?? []) archived.set(`${f.sync_date}|${f.direction}`, (archived.get(`${f.sync_date}|${f.direction}`) ?? 0) + 1)
+  const fileTotal = new Map((files ?? []).map(f => [`${f.sync_date}|${f.direction}`, Number(f.total)]))
   const have = new Map<string, number>()
-  for (const r of data ?? []) have.set(String(r.sync_date), (have.get(String(r.sync_date)) ?? 0) + 1)
+  for (const r of data ?? []) {
+    const k = `${r.sync_date}|${r.direction}`
+    if ((archived.get(k) ?? 0) >= (fileTotal.get(k) ?? 1)) have.set(String(r.sync_date), (have.get(String(r.sync_date)) ?? 0) + 1)
+  }
   const out = new Set<string>()
   if (hourVN >= 22) out.add(today)
   out.add(addDays(today, -1))
@@ -114,7 +132,7 @@ export function normalizeLine(r: Raw, direction: IvtDirection, ownerId: string, 
 }
 
 /** 寫入某一天某方向的第 part 批（共 parts 批）；第 0 批先清掉這一天，最後一批記錄完成 */
-export async function ingestIvtPart(admin: Admin, ownerId: string, b: { date: string; direction: IvtDirection; part: number; parts: number; expected?: number | null; rows: Raw[] }) {
+export async function ingestIvtPart(admin: Admin, ownerId: string, b: { date: string; direction: IvtDirection; part: number; parts: number; expected?: number | null; received?: number; rows: Raw[] }) {
   const { date, direction, part, parts } = b
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('日期格式錯誤')
   if (direction !== 'out' && direction !== 'in') throw new Error('方向錯誤')
@@ -122,6 +140,10 @@ export async function ingestIvtPart(admin: Admin, ownerId: string, b: { date: st
 
   if (part === 0) {
     await admin.from('ivt_sync_days').delete().eq('owner_id', ownerId).eq('sync_date', date).eq('direction', direction)
+    if (direction === 'out') {
+      const { error } = await admin.from('ivt_pos_usage_daily').delete().eq('owner_id', ownerId).eq('move_date', date)
+      if (error) throw new Error(error.message)
+    }
     for (;;) {
       // 分段刪除，避免一次刪太多逾時
       const { data } = await admin.from('ivt_stock_lines').select('id').eq('owner_id', ownerId).eq('move_date', date).eq('direction', direction).limit(5000)
@@ -131,25 +153,95 @@ export async function ingestIvtPart(admin: Admin, ownerId: string, b: { date: st
     }
   }
 
-  const rows = (b.rows ?? []).filter(r => r && typeof r === 'object').map(r => normalizeLine(r, direction, ownerId, date))
-  for (let i = 0; i < rows.length; i += 1000) {
-    const { error } = await admin.from('ivt_stock_lines').insert(rows.slice(i, i + 1000))
+  const all = (b.rows ?? []).filter(r => r && typeof r === 'object').map(r => normalizeLine(r, direction, ownerId, date))
+  const isPos = (r: ReturnType<typeof normalizeLine>) => direction === 'out' && r.doc_type === IVT_POS_GI_TYPE
+  const lines = all.filter(r => !isPos(r))
+  for (let i = 0; i < lines.length; i += 1000) {
+    const { error } = await admin.from('ivt_stock_lines').insert(lines.slice(i, i + 1000))
     if (error) throw new Error(error.message)
   }
 
-  await registerWarehouses(admin, ownerId, rows)
+  // POS 銷售耗用：這一批先彙總，再累加到每日彙總表
+  const agg = new Map<string, Record<string, unknown> & { line_count: number; quantity: number; main_unit_qty: number; amount: number; amount_cost: number }>()
+  for (const r of all) {
+    if (!isPos(r)) continue
+    const wh = r.from_warehouse_uid ?? ''
+    const itemKey = r.item_uid ?? r.item_id ?? ''
+    const k = `${wh}|${itemKey}`
+    const a = agg.get(k) ?? {
+      owner_id: ownerId, move_date: date, warehouse_uid: wh, warehouse_name: r.from_warehouse_name, item_key: itemKey,
+      item_uid: r.item_uid, item_id: r.item_id, item_name: r.item_name, item_class_name: r.item_class_name,
+      unit_name: r.unit_name, main_unit_name: r.main_unit_name, line_count: 0, quantity: 0, main_unit_qty: 0, amount: 0, amount_cost: 0,
+    }
+    a.line_count += 1
+    a.quantity += r.quantity
+    a.main_unit_qty += r.main_unit_qty
+    a.amount += r.amount
+    a.amount_cost += r.amount_cost
+    agg.set(k, a)
+  }
+  const aggRows = Array.from(agg.values())
+  for (let i = 0; i < aggRows.length; i += 2000) {
+    const { error } = await admin.rpc('ivt_pos_usage_add', { p_rows: aggRows.slice(i, i + 2000) })
+    if (error) throw new Error(error.message)
+  }
 
+  await registerWarehouses(admin, ownerId, all)
+
+  // 每一批回報收到幾筆，最後一批的 total 由連接器累加（POS 耗用不逐筆存，無法用資料表筆數核對）
+  const received = (b.received ?? 0) + all.length
   let total: number | null = null
   if (part === parts - 1) {
-    const { count } = await admin.from('ivt_stock_lines').select('id', { count: 'exact', head: true }).eq('owner_id', ownerId).eq('move_date', date).eq('direction', direction)
-    total = count ?? 0
+    total = received
+    await pruneOldLines(admin, ownerId)
     const { error } = await admin.from('ivt_sync_days').upsert({
       owner_id: ownerId, sync_date: date, direction, rows: total,
       expected: Number.isFinite(Number(b.expected)) ? Number(b.expected) : null, completed_at: new Date().toISOString(),
     }, { onConflict: 'owner_id,sync_date,direction' })
     if (error) throw new Error(error.message)
   }
-  return { date, direction, part, parts, inserted: rows.length, total }
+  return { date, direction, part, parts, inserted: all.length, lines: lines.length, posGroups: aggRows.length, received, total }
+}
+
+/** 刪掉超過保留天數的逐筆明細（完整逐筆已存在 Google Drive） */
+async function pruneOldLines(admin: Admin, ownerId: string) {
+  const cutoff = addDays(vnDate(), -IVT_LINES_KEEP_DAYS)
+  for (let i = 0; i < 50; i++) {
+    const { data } = await admin.from('ivt_stock_lines').select('id').eq('owner_id', ownerId).lt('move_date', cutoff).limit(5000)
+    if (!data?.length) break
+    const { error } = await admin.from('ivt_stock_lines').delete().in('id', data.map(x => x.id))
+    if (error) throw new Error(error.message)
+  }
+}
+
+/** 連接器送來的完整逐筆 CSV（gzip），存到系統 Google Drive：AI-GATE 系統存檔 / IVT 進銷存 / owner-{前 8 碼} / YYYY-MM /
+ *  同一天同方向重抓時，第 0 個檔先刪掉舊檔 */
+export async function archiveIvtFile(admin: Admin, ownerId: string, a: { date: string; direction: IvtDirection; idx: number; total: number; rows: number; data: Buffer }) {
+  const { date, direction, idx, total } = a
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('日期格式錯誤')
+  if (direction !== 'out' && direction !== 'in') throw new Error('方向錯誤')
+  if (!Number.isInteger(idx) || !Number.isInteger(total) || idx < 0 || total < 1 || idx >= total) throw new Error('檔案編號錯誤')
+  if (!a.data.length || a.data[0] !== 0x1f || a.data[1] !== 0x8b) throw new Error('檔案不是 gzip 格式')
+
+  const token = await getSystemDriveToken()
+  if (idx === 0) {
+    const { data: old } = await admin.from('ivt_archive_files').select('drive_file_id').eq('owner_id', ownerId).eq('sync_date', date).eq('direction', direction)
+    for (const f of old ?? []) await deleteDriveFile(token, f.drive_file_id as string).catch(() => {})
+    await admin.from('ivt_archive_files').delete().eq('owner_id', ownerId).eq('sync_date', date).eq('direction', direction)
+  }
+  const company = `owner-${ownerId.slice(0, 8)}`
+  const root = await findOrCreateFolder(token, DRIVE_ROOT)
+  const ivt = await findOrCreateFolder(token, DRIVE_IVT, root)
+  const comp = await findOrCreateFolder(token, company, ivt)
+  const month = await findOrCreateFolder(token, date.slice(0, 7), comp)
+  const name = `${date}_${direction === 'out' ? '出庫' : '入庫'}${total > 1 ? `_${idx + 1}of${total}` : ''}.csv.gz`
+  const fileId = await uploadToDrive(token, month, name, a.data, 'application/gzip')
+  const { error } = await admin.from('ivt_archive_files').upsert({
+    owner_id: ownerId, sync_date: date, direction, idx, total, drive_file_id: fileId, name, rows: Math.max(0, Math.floor(a.rows || 0)), bytes: a.data.length,
+    uploaded_at: new Date().toISOString(),
+  }, { onConflict: 'owner_id,sync_date,direction,idx' })
+  if (error) throw new Error(error.message)
+  return { name, fileId, bytes: a.data.length }
 }
 
 /** 新出現的倉庫記到 pos_store_map（source = 'ivt'），依名稱自動對應系統門市 */

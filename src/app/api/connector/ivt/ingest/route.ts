@@ -1,5 +1,5 @@
 // POST /api/connector/ivt/ingest — FABI 連接器分批送入 IVT 某一天某方向的出入庫逐筆明細（Bearer posk_...）
-// body: { date: 'YYYY-MM-DD', direction: 'out' | 'in', part: 0..parts-1, parts, expected, rows: [...IVT 明細] }
+// body: { date: 'YYYY-MM-DD', direction: 'out' | 'in', part: 0..parts-1, parts, expected, received（之前各批累計筆數）, rows: [...IVT 明細] }
 import { NextRequest, NextResponse } from 'next/server'
 import { requirePosKey } from '@/lib/pos-daily/fabi'
 import { ingestIvtPart } from '@/lib/ivt/stock'
@@ -14,7 +14,7 @@ export async function POST(req: NextRequest) {
   const label = `IVT ${b.date} ${b.direction === 'in' ? '入庫' : '出庫'}`
   try {
     const r = await ingestIvtPart(k.admin, k.ownerId, {
-      date: String(b.date ?? ''), direction: b.direction, part: Number(b.part), parts: Number(b.parts), expected: b.expected ?? null, rows: b.rows,
+      date: String(b.date ?? ''), direction: b.direction, part: Number(b.part), parts: Number(b.parts), expected: b.expected ?? null, received: Number(b.received) || 0, rows: b.rows,
     })
     if (r.total !== null) {
       await k.admin.from('pos_connector_keys').update({ last_seen_at: new Date().toISOString(), last_status: `${label} 匯入 ${r.total} 筆` }).eq('id', k.keyId)
