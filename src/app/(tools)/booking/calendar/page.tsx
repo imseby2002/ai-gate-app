@@ -151,23 +151,60 @@ export default function CalendarPage() {
       .catch(() => {})
   }, [])
 
-  const fetchData = useCallback(async () => {
-    setLoading(true)
-    const from = `${year}-${String(month + 1).padStart(2, '0')}-01`
-    const lastDay = getDaysInMonth(year, month)
-    const to = `${year}-${String(month + 1).padStart(2, '0')}-${lastDay}`
+  // 月份資料快取（stale-while-revalidate）：換月時若已抓過，立即顯示舊資料不閃空白，
+  // 同時背景重抓更新。相鄰月份預抓，讓連續翻月幾乎即時。key = 年-月-房源篩選
+  const cacheRef = useRef<Map<string, { bookings: Booking[]; blocked: string[] }>>(new Map())
+  const monthKey = (y: number, m: number, fp: string) => `${y}-${m}-${fp}`
+  const activeKeyRef = useRef('')
+
+  const loadMonth = useCallback(async (y: number, m: number, fp: string) => {
+    const from = `${y}-${String(m + 1).padStart(2, '0')}-01`
+    const lastDay = getDaysInMonth(y, m)
+    const to = `${y}-${String(m + 1).padStart(2, '0')}-${lastDay}`
     const params = new URLSearchParams({ from, to, limit: '500', slim: '1' })
-    if (filterProp) params.set('property_id', filterProp)
+    if (fp) params.set('property_id', fp)
     const [bk, bl] = await Promise.all([
       fetch(`/api/booking/bookings?${params}`).then(r => r.json()),
       fetch(`/api/booking/blocked?from=${from}&to=${to}`).then(r => r.json()),
     ])
-    setBookings(bk.bookings ?? [])
-    setBlocked(new Set((bl.blocked ?? []).map((b: { property_id: string; date: string }) => `${b.property_id}|${b.date}`)))
+    const data = {
+      bookings: (bk.bookings ?? []) as Booking[],
+      blocked: ((bl.blocked ?? []) as { property_id: string; date: string }[]).map(b => `${b.property_id}|${b.date}`),
+    }
+    cacheRef.current.set(monthKey(y, m, fp), data)
+    return data
+  }, [])
+
+  const fetchData = useCallback(async () => {
+    const key = monthKey(year, month, filterProp)
+    activeKeyRef.current = key
+    const cached = cacheRef.current.get(key)
+    if (cached) {
+      // 先用快取秒顯示，背景再更新（不閃 loading）
+      setBookings(cached.bookings)
+      setBlocked(new Set(cached.blocked))
+      setLoading(false)
+    } else {
+      setLoading(true)
+    }
+    const fresh = await loadMonth(year, month, filterProp)
+    // 背景更新回來時，確認使用者還停在同一個月才套用（避免快速翻月時舊請求蓋新畫面）
+    if (activeKeyRef.current !== key) return
+    setBookings(fresh.bookings)
+    setBlocked(new Set(fresh.blocked))
     setLoading(false)
-  }, [year, month, filterProp])
+  }, [year, month, filterProp, loadMonth])
 
   useEffect(() => { fetchData() }, [fetchData])
+
+  // 預抓前後一個月，連續翻月幾乎即時（已在快取則略過）
+  useEffect(() => {
+    const prev = month === 0 ? { y: year - 1, m: 11 } : { y: year, m: month - 1 }
+    const next = month === 11 ? { y: year + 1, m: 0 } : { y: year, m: month + 1 }
+    for (const { y, m } of [prev, next]) {
+      if (!cacheRef.current.has(monthKey(y, m, filterProp))) loadMonth(y, m, filterProp).catch(() => {})
+    }
+  }, [year, month, filterProp, loadMonth])
 
   // 把目前檢視的年／月／選取日寫回網址（不重新載入），這樣點進訂單詳情再返回時能停在原本月份
   useEffect(() => {
