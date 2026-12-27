@@ -2,7 +2,7 @@ const $ = (id) => document.getElementById(id)
 
 async function refresh() {
   $('ver').textContent = `v${chrome.runtime.getManifest().version}`
-  const s = await chrome.storage.local.get(['appUrl', 'key', 'lastStatus', 'lastStatusAt', 'lastOk', 'company_uid', 'tokenAt', 'ivtSeen', 'ivtSeenAt'])
+  const s = await chrome.storage.local.get(['appUrl', 'key', 'lastStatus', 'lastStatusAt', 'lastOk', 'company_uid', 'tokenAt', 'ivtSeen', 'ivtSeenAt', 'backfill'])
   $('appUrl').value = s.appUrl || 'https://feelingtea.im-tourist.com'
   $('key').value = s.key || ''
   $('fabi').textContent = s.company_uid
@@ -11,6 +11,9 @@ async function refresh() {
   $('ivt').textContent = s.ivtSeen
     ? `IVT 已連結（最近一次取得登入狀態：${s.ivtSeenAt ? new Date(s.ivtSeenAt).toLocaleString() : '—'}）`
     : 'IVT 尚未偵測到登入：有使用 IVT 進銷存的話，請在這個瀏覽器開 ivt.ipos.vn 登入一次'
+  $('bfInfo').textContent = s.backfill?.dates?.length
+    ? `補抓進行中：剩 ${s.backfill.dates.length}/${s.backfill.total} 天（下一天 ${s.backfill.dates[0]}）`
+    : '選擇要補抓的日期（越南時間），會一天一天抓，已有的資料會被覆蓋更新。'
   const st = $('status')
   st.textContent = s.lastStatus ? `${new Date(s.lastStatusAt).toLocaleString()}\n${s.lastStatus}` : '尚未執行'
   st.className = 'status ' + (s.lastStatus ? (s.lastOk ? 'ok' : 'bad') : '')
@@ -32,4 +35,18 @@ $('run').onclick = async () => {
   refresh()
 }
 
+$('bfRun').onclick = async () => {
+  const from = $('bfFrom').value, to = $('bfTo').value
+  if (!from || !to) { alert('請選擇開始與結束日期'); return }
+  const days = Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1
+  if (days > 0 && !confirm(`要補抓 ${from} ～ ${to}，共 ${days} 天嗎？\n期間請不要關閉瀏覽器；中途關閉會在下次開啟後接著抓。`)) return
+  $('status').textContent = '補抓開始…可以關閉這個視窗，進度會顯示在這裡'
+  chrome.runtime.sendMessage({ type: 'backfill', from, to, fabi: $('bfFabi').checked, ivt: $('bfIvt').checked }).then(r => {
+    if (r && !r.ok && r.message) alert(r.message)
+    refresh()
+  })
+  setTimeout(refresh, 1500)
+}
+
+setInterval(refresh, 5000)
 refresh()

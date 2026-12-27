@@ -26,10 +26,21 @@
     <button id="save">儲存</button>
     <button id="run" class="alt">立即執行</button>
   </div>
+  <h1 style="margin-top:16px">補抓日期範圍</h1>
+  <div class="row" style="margin-top:4px">
+    <div style="flex:1"><label style="margin-top:0">開始</label><input id="bfFrom" type="date" /></div>
+    <div style="flex:1"><label style="margin-top:0">結束</label><input id="bfTo" type="date" /></div>
+  </div>
+  <div class="row" style="margin-top:6px;font-size:12px;align-items:center">
+    <label style="margin:0;display:flex;gap:4px;align-items:center;color:#111"><input id="bfFabi" type="checkbox" checked style="width:auto" />FABI 營收</label>
+    <label style="margin:0;display:flex;gap:4px;align-items:center;color:#111"><input id="bfIvt" type="checkbox" checked style="width:auto" />IVT 出入庫</label>
+  </div>
+  <div class="row"><button id="bfRun">開始補抓</button></div>
+  <div id="bfInfo" class="hint"></div>
   <div id="fabi" class="hint"></div>
   <div id="ivt" class="hint"></div>
   <div id="status" class="status">—</div>
-  <div class="hint">每天越南時間 23:20 自動執行；電腦當時沒開機，下次開機或每小時會自動補抓。只需要在這個瀏覽器登入 fabi.ipos.vn（與 ivt.ipos.vn）一次，不會存你的密碼。</div>
+  <div class="hint">每天越南時間 23:20 自動執行；補抓時一天約 1～2 分鐘，中途關閉瀏覽器會在下次開啟後接著抓。電腦當時沒開機，下次開機或每小時會自動補抓。只需要在這個瀏覽器登入 fabi.ipos.vn（與 ivt.ipos.vn）一次，不會存你的密碼。</div>
   <script src="options.js"></script>
 </body>
 </html>

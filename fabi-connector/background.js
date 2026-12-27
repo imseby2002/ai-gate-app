@@ -76,13 +76,16 @@ const vnDate = (ms = Date.now()) => new Date(ms + VN_OFFSET_MS).toISOString().sl
 // 開機或每小時檢查：上次成功不是今天（越南時間）就補跑一次，伺服器會決定缺哪些日期
 async function maybeCatchUp() {
   const s = await chrome.storage.local.get(['lastSuccessDay', 'ivtLastSuccessDay', 'ivtSeen'])
-  if (s.lastSuccessDay !== vnDate() || (s.ivtSeen && s.ivtLastSuccessDay !== vnDate())) run('補跑')
+  if (s.lastSuccessDay !== vnDate() || (s.ivtSeen && s.ivtLastSuccessDay !== vnDate())) await run('補跑')
+  const { backfill } = await chrome.storage.local.get('backfill')
+  if (backfill?.dates?.length) runBackfill('補抓續跑')
 }
 
 // ── 主流程 ─────────────────────────────────────────────────
 let running = false
 chrome.runtime.onMessage.addListener((msg, _s, reply) => {
   if (msg?.type === 'run') { run('手動').then(r => reply(r)); return true }
+  if (msg?.type === 'backfill') { startBackfill(msg).then(r => reply(r)); return true }
 })
 
 async function setStatus(text, ok) {
@@ -117,9 +120,8 @@ async function run(trigger) {
   }
 }
 
-async function runFabi(trigger, app, key) {
-  const plan = await appFetch(app, key, '/api/connector/pos/plan')
-  const dates = plan.dates || []
+async function runFabi(trigger, app, key, only) {
+  const dates = only || (await appFetch(app, key, '/api/connector/pos/plan')).dates || []
   if (!dates.length) { await chrome.storage.local.set({ lastSuccessDay: vnDate() }); return 'FABI：沒有需要抓的日期' }
 
   await setStatus(`${trigger}執行中（FABI）：共 ${dates.length} 天（${dates[0]}～${dates[dates.length - 1]}），請勿關閉 FABI 分頁`, true)
@@ -135,8 +137,60 @@ async function runFabi(trigger, app, key) {
   } finally {
     if (auth.createdTab) chrome.tabs.remove(auth.tabId).catch(() => {})
   }
-  await chrome.storage.local.set({ lastSuccessDay: vnDate() })
+  if (!only) await chrome.storage.local.set({ lastSuccessDay: vnDate() })
   return `FABI\n${done.join('\n')}`
+}
+
+// ── 補抓日期範圍 ───────────────────────────────────────────
+// 待抓日期存在 storage（backfill.dates），一天一天抓，抓完一天就移除；
+// 中途瀏覽器關閉或失敗，下次開機或每小時檢查時會從剩下的日期接著抓。
+const BACKFILL_MAX_DAYS = 400
+async function startBackfill({ from, to, fabi, ivt }) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from || '') || !/^\d{4}-\d{2}-\d{2}$/.test(to || '')) return { ok: false, message: '請選擇起訖日期' }
+  if (!fabi && !ivt) return { ok: false, message: '請至少勾選 FABI 或 IVT' }
+  const a = Date.parse(`${from}T00:00:00Z`), b = Date.parse(`${to}T00:00:00Z`)
+  if (b < a) return { ok: false, message: '結束日期不能早於開始日期' }
+  if (to > vnDate()) return { ok: false, message: '結束日期不能晚於今天（越南時間）' }
+  const dates = []
+  for (let t = a; t <= b; t += 86400_000) dates.push(new Date(t).toISOString().slice(0, 10))
+  if (dates.length > BACKFILL_MAX_DAYS) return { ok: false, message: `一次最多 ${BACKFILL_MAX_DAYS} 天` }
+  await chrome.storage.local.set({ backfill: { dates, fabi: !!fabi, ivt: !!ivt, total: dates.length } })
+  return runBackfill('補抓')
+}
+
+async function runBackfill(trigger) {
+  if (running) return { ok: false, message: '正在執行中，完成後會接著補抓' }
+  running = true
+  try {
+    const cfg = await chrome.storage.local.get(['appUrl', 'key'])
+    if (!cfg.appUrl || !cfg.key) throw new Error('尚未設定系統網址與連接器金鑰（點擴充套件圖示設定）')
+    const app = cfg.appUrl.replace(/\/+$/, '')
+    for (;;) {
+      const { backfill } = await chrome.storage.local.get('backfill')
+      const date = backfill?.dates?.[0]
+      if (!date) break
+      const left = backfill.dates.length
+      await setStatus(`${trigger}中：${date}（剩 ${left}/${backfill.total} 天），請勿關閉瀏覽器`, true)
+      if (backfill.fabi) await runFabi(trigger, app, cfg.key, [date])
+      if (backfill.ivt) await runIvt(trigger, app, cfg.key, [date])
+      const cur = (await chrome.storage.local.get('backfill')).backfill
+      if (cur?.dates?.[0] === date) await chrome.storage.local.set({ backfill: { ...cur, dates: cur.dates.slice(1) } })
+    }
+    const { backfill } = await chrome.storage.local.get('backfill')
+    const msg = `${trigger}完成：共 ${backfill?.total ?? 0} 天（${backfill?.fabi ? 'FABI ' : ''}${backfill?.ivt ? 'IVT' : ''}）`
+    await chrome.storage.local.remove('backfill')
+    await setStatus(msg, true)
+    notify('FABI 連接器', msg)
+    return { ok: true, message: msg }
+  } catch (e) {
+    const { backfill } = await chrome.storage.local.get('backfill')
+    const msg = `${trigger}失敗（停在 ${backfill?.dates?.[0] ?? '—'}，剩 ${backfill?.dates?.length ?? 0} 天，之後會每小時自動接著抓）：${e?.message || e}`
+    await setStatus(msg, false)
+    notify('FABI 連接器', msg)
+    return { ok: false, message: msg }
+  } finally {
+    running = false
+  }
 }
 
 async function appFetch(app, key, path, init = {}) {
@@ -293,11 +347,13 @@ chrome.webRequest.onCompleted.addListener(
 )
 chrome.webRequest.onErrorOccurred.addListener((d) => { ivtPending.delete(d.requestId) }, { urls: [`${IVT_API}/*`] })
 
-async function runIvt(trigger, app, key) {
+async function runIvt(trigger, app, key, only) {
   const { ivtSeen } = await chrome.storage.local.get('ivtSeen')
-  if (!ivtSeen) return 'IVT：尚未偵測到 IVT 登入，略過（有使用 IVT 的話，請在這個瀏覽器開 ivt.ipos.vn 登入一次）'
-  const plan = await appFetch(app, key, '/api/connector/ivt/plan')
-  const dates = plan.dates || []
+  if (!ivtSeen) {
+    if (only) throw new Error('尚未偵測到 IVT 登入，請在這個瀏覽器開 ivt.ipos.vn 登入一次')
+    return 'IVT：尚未偵測到 IVT 登入，略過（有使用 IVT 的話，請在這個瀏覽器開 ivt.ipos.vn 登入一次）'
+  }
+  const dates = only || (await appFetch(app, key, '/api/connector/ivt/plan')).dates || []
   if (!dates.length) { await chrome.storage.local.set({ ivtLastSuccessDay: vnDate() }); return 'IVT：沒有需要抓的日期' }
 
   const state = { tabId: null }
@@ -324,7 +380,7 @@ async function runIvt(trigger, app, key) {
   } finally {
     if (state.tabId) chrome.tabs.remove(state.tabId).catch(() => {})
   }
-  await chrome.storage.local.set({ ivtLastSuccessDay: vnDate() })
+  if (!only) await chrome.storage.local.set({ ivtLastSuccessDay: vnDate() })
   return `IVT\n${done.join('\n')}`
 }
 
