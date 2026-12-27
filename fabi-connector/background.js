@@ -349,6 +349,8 @@ const IVT_PAGE = 'https://ivt.ipos.vn/dashboard'
 const IVT_SLOT_SEC = 1800
 const IVT_PAGE_SIZE = 5000
 const IVT_UPLOAD_ROWS = 1500
+const IVT_CONCURRENCY = 6
+const IVT_SIGN_BUDGET_MS = 40_000
 const IVT_REPORTS = {
   out: { page: 'https://ivt.ipos.vn/report/balance/reports-gi-detail', path: '/api/report/v1/inventory/stock-out-details', q: 'item_uid=&item_class_uid=&from_warehouse_uid=&to_warehouse_uid=&gi_types=&customer_uid=&supplier_uid=&product_uid=' },
   in: { page: 'https://ivt.ipos.vn/report/balance/reports-gr-detail', path: '/api/report/v1/inventory/stock-in-details', q: 'item_uid=&item_class_uid=&from_warehouse_uid=&to_warehouse_uid=&gr_types=&customer_uid=&supplier_uid=' },
@@ -465,7 +467,7 @@ async function freshIvtHeaders(state, dir, day0) {
     if (t.url && /\/login/.test(t.url) && i > 5) throw new Error('IVT 未登入或登入已過期，請在這個瀏覽器開 ivt.ipos.vn 登入一次')
     const { ivtByPath } = await chrome.storage.local.get('ivtByPath')
     const hit = ivtByPath?.[rep.path]
-    if (hit && hit.at >= startedAt) return hit.hdrs
+    if (hit && hit.at >= startedAt) return { hdrs: hit.hdrs, at: hit.at }
     if (t.status === 'complete' && (i === 12 || i === 30) && clicked < 2) {
       clicked++
       await withTimeout(chrome.scripting.executeScript({
@@ -495,13 +497,16 @@ async function fetchIvtDay(state, date, dir) {
   const slots = Array.from({ length: 86400 / IVT_SLOT_SEC }, (_, i) => i)
   const got = new Map()
   let pending = slots, lastErr = ''
-  for (let attempt = 0; attempt < 3 && pending.length; attempt++) {
-    const hdrs = await freshIvtHeaders(state, dir, day0)
-    await setStatus(`執行中（IVT）：${new Date((day0 + 7 * 3600) * 1000).toISOString().slice(0, 10)} ${dir === 'out' ? '出庫' : '入庫'}，第 ${attempt + 1} 輪抓 ${pending.length} 個時段`, true)
+  let fails = 0
+  // 每一輪：拿到新簽章後，同時最多 IVT_CONCURRENCY 個時段；簽章取得 IVT_SIGN_BUDGET_MS 後不再開始新的時段
+  // （瀏覽器對同一主機的同時連線有限，太多請求排隊會在簽章過期後才送出），剩下的下一輪換新簽章再抓
+  for (let attempt = 0; attempt < 15 && pending.length && fails < 3; attempt++) {
+    const { hdrs, at } = await freshIvtHeaders(state, dir, day0)
+    await setStatus(`執行中（IVT）：${new Date((day0 + 7 * 3600) * 1000).toISOString().slice(0, 10)} ${dir === 'out' ? '出庫' : '入庫'}，第 ${attempt + 1} 輪，已完成 ${got.size}/${slots.length} 個時段`, true)
     const [res] = await withTimeout(chrome.scripting.executeScript({
       target: { tabId: state.tabId },
       world: 'MAIN',
-      func: async (base, q, day0, slotSec, pageSize, list, h) => {
+      func: async (base, q, day0, slotSec, pageSize, list, h, deadline, concurrency) => {
         const strip = (o) => { const r = {}; for (const k in o) { const v = o[k]; if (v !== null && v !== undefined && v !== '') r[k] = v } return r }
         const one = async (i) => {
           const from = day0 + i * slotSec, to = from + slotSec - 1
@@ -525,14 +530,27 @@ async function fetchIvtDay(state, date, dir) {
           }
           return { i, err: '分頁超過 50 次' }
         }
-        return Promise.all(list.map(one))
+        const out = []
+        let next = 0
+        const worker = async () => {
+          while (next < list.length) {
+            if (Date.now() > deadline) return
+            const i = list[next++]
+            out.push(await one(i))
+          }
+        }
+        await Promise.all(Array.from({ length: concurrency }, worker))
+        return out
       },
-      args: [IVT_API + rep.path, rep.q, day0, IVT_SLOT_SEC, IVT_PAGE_SIZE, pending, hdrs],
+      args: [IVT_API + rep.path, rep.q, day0, IVT_SLOT_SEC, IVT_PAGE_SIZE, pending, hdrs, at + IVT_SIGN_BUDGET_MS, IVT_CONCURRENCY],
     }), 180_000, 'IVT 報表請求')
     const out = res?.result || []
     for (const r of out) if (!r.err) got.set(r.i, r)
     const failed = out.filter(r => r.err)
     if (failed.length) lastErr = failed[0].err
+    // 簽章逾時（SIGN_TIME_SKEW）屬正常，換新簽章再抓；其他錯誤連續 3 輪才放棄
+    const hard = failed.filter(r => !/SIGN_TIME_SKEW/.test(r.err))
+    fails = hard.length && !out.some(r => !r.err) ? fails + 1 : 0
     pending = pending.filter(i => !got.has(i))
   }
   if (pending.length) throw new Error(`${date} ${dir === 'out' ? '出庫' : '入庫'}有 ${pending.length} 個時段抓不到：${lastErr}`)
