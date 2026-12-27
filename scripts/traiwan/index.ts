@@ -16,7 +16,7 @@
  *   TRAIWAN_DAYS_AHEAD（預設 150）掃描未來天數
  */
 
-import { chromium, Page } from 'playwright'
+import { chromium, Page, BrowserContext } from 'playwright'
 import { ImapFlow } from 'imapflow'
 import { simpleParser } from 'mailparser'
 import { createClient } from '@supabase/supabase-js'
@@ -205,6 +205,38 @@ async function getInPage(page: Page, url: string): Promise<string> {
   }, url)
 }
 
+// ─── session 重用：登入後的 cookie 存 Supabase，下次直接帶入，失效才重登 ────────
+// 把每 2 小時一次的「必登入」降到「cookie 過期才登入」，大幅減少登入次數＝降低被鎖號風險。
+function sessionKey(): string { return `traiwan:${process.env.TRAIWAN_USER_ID || 'default'}` }
+function sessionAdmin() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY
+  if (!url || !key) return null
+  return createClient(url, key, { auth: { persistSession: false } })
+}
+async function loadSavedState(): Promise<Record<string, unknown> | undefined> {
+  const admin = sessionAdmin(); if (!admin) return undefined
+  try {
+    const { data } = await admin.from('automation_sessions').select('storage_state').eq('key', sessionKey()).maybeSingle()
+    if (data?.storage_state) { console.log('♻ 載入已存 TRAIWAN session'); return data.storage_state as Record<string, unknown> }
+  } catch (e) { console.log('⚠ 讀取 session 失敗：', String(e)) }
+  return undefined
+}
+async function saveState(context: BrowserContext): Promise<void> {
+  const admin = sessionAdmin(); if (!admin) return
+  try {
+    const state = await context.storageState()
+    await admin.from('automation_sessions').upsert(
+      { key: sessionKey(), storage_state: state, updated_at: new Date().toISOString() }, { onConflict: 'key' })
+    console.log('💾 已更新 TRAIWAN session cookie')
+  } catch (e) { console.log('⚠ 儲存 session 失敗：', String(e)) }
+}
+// 以同 session 打一支需登入的 API（已售清單）判斷 cookie 是否仍有效
+async function sessionValid(page: Page): Promise<boolean> {
+  try { const xml = await postInPage(page, SOLD_LIST_URL, { date: TODAY }); return /SUCCESS/i.test(xml) }
+  catch { return false }
+}
+
 // ─── 擷取 ────────────────────────────────────────────────────────────────────
 
 async function scrape(): Promise<{ records: TraiwanBooking[]; okDays: number; outDiag: OutDiag }> {
@@ -212,10 +244,12 @@ async function scrape(): Promise<{ records: TraiwanBooking[]; okDays: number; ou
     headless: false,
     args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-blink-features=AutomationControlled', '--disable-dev-shm-usage'],
   })
+  const savedState = await loadSavedState()
   const context = await browser.newContext({
     locale: 'zh-TW', timezoneId: TZ,
     userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
     viewport: { width: 1280, height: 800 },
+    ...(savedState ? { storageState: savedState as unknown as Awaited<ReturnType<BrowserContext['storageState']>> } : {}),
   })
   await context.addInitScript(() => {
     Object.defineProperty(navigator, 'webdriver', { get: () => false })
@@ -225,9 +259,17 @@ async function scrape(): Promise<{ records: TraiwanBooking[]; okDays: number; ou
   const page = await context.newPage()
 
   try {
-    await login(page)
-    // 進日曆頁，確立該路徑 session
+    // 先用帶入的 cookie 試探；有效就略過登入（省 reCAPTCHA＋Gmail 驗證碼），失效才完整登入
     await page.goto(CALENDAR_URL, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => {})
+    let authed = savedState ? await sessionValid(page) : false
+    if (authed) {
+      console.log('♻ 既有 session 有效，略過登入')
+    } else {
+      await login(page)
+      await page.goto(CALENDAR_URL, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => {})
+      authed = await sessionValid(page)
+    }
+    if (authed) await saveState(context)   // 存/更新 cookie，延續 rolling session
     await page.waitForTimeout(1000)
 
     // 逐日掃描已售清單 → 以內部訂單 id 聚合
