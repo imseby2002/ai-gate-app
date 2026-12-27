@@ -349,6 +349,8 @@ const IVT_PAGE = 'https://ivt.ipos.vn/dashboard'
 const IVT_SLOT_SEC = 1800
 const IVT_PAGE_SIZE = 5000
 const IVT_UPLOAD_ROWS = 1500
+const IVT_CONCURRENCY = 6
+const IVT_SIGN_BUDGET_MS = 40_000
 const IVT_REPORTS = {
   out: { page: 'https://ivt.ipos.vn/report/balance/reports-gi-detail', path: '/api/report/v1/inventory/stock-out-details', q: 'item_uid=&item_class_uid=&from_warehouse_uid=&to_warehouse_uid=&gi_types=&customer_uid=&supplier_uid=&product_uid=' },
   in: { page: 'https://ivt.ipos.vn/report/balance/reports-gr-detail', path: '/api/report/v1/inventory/stock-in-details', q: 'item_uid=&item_class_uid=&from_warehouse_uid=&to_warehouse_uid=&gr_types=&customer_uid=&supplier_uid=' },
@@ -356,17 +358,32 @@ const IVT_REPORTS = {
 const isIvtHeader = (n) => ['accept', 'access-token', 'user-token', 'secret-key', 'x-secret', 'x-timestamp', 'x-timezone', 'language'].includes(n) || n.startsWith('device-')
 
 const ivtPending = new Map()
+const ivtRecent = [] // 最近看到的 IVT 請求（診斷用）
 chrome.webRequest.onBeforeSendHeaders.addListener(
   (d) => {
     if (d.method !== 'GET') return
+    ivtRecent.push({ at: Date.now(), path: new URL(d.url).pathname.split('/').slice(-2).join('/'), status: '送出' })
+    if (ivtRecent.length > 30) ivtRecent.shift()
     const hdrs = {}
     for (const x of d.requestHeaders || []) {
       const n = x.name.toLowerCase()
       if (x.value && isIvtHeader(n)) hdrs[n] = x.value
     }
     if (!hdrs['access-token'] || !hdrs['x-secret'] || !hdrs['x-timestamp']) return
-    ivtPending.set(d.requestId, { hdrs, path: new URL(d.url).pathname })
+    const path = new URL(d.url).pathname
+    ivtPending.set(d.requestId, { hdrs, path })
     if (ivtPending.size > 200) ivtPending.delete(ivtPending.keys().next().value)
+    // 報表 API：IVT 網頁一送出就記下標頭（簽章在送出時就有效，不必等報表查詢跑完）
+    if (Object.values(IVT_REPORTS).some(r => r.path === path)) {
+      const ts = Number(hdrs['x-timestamp']) || 0
+      chrome.storage.local.get('ivtByPath').then(({ ivtByPath }) => {
+        const byPath = ivtByPath || {}
+        if (ts > (byPath[path]?.ts || 0)) {
+          byPath[path] = { hdrs, ts, at: Date.now() }
+          chrome.storage.local.set({ ivtByPath: byPath })
+        }
+      })
+    }
   },
   { urls: [`${IVT_API}/*`] },
   ['requestHeaders', 'extraHeaders'],
@@ -375,16 +392,12 @@ chrome.webRequest.onCompleted.addListener(
   async (d) => {
     const p = ivtPending.get(d.requestId)
     ivtPending.delete(d.requestId)
+    ivtRecent.push({ at: Date.now(), path: new URL(d.url).pathname.split('/').slice(-2).join('/'), status: String(d.statusCode) })
+    if (ivtRecent.length > 30) ivtRecent.shift()
     if (!p || d.statusCode < 200 || d.statusCode >= 300) return
-    const { hdrs, path } = p
+    const { hdrs } = p
     const ts = Number(hdrs['x-timestamp']) || 0
-    const { ivtTs, ivtByPath } = await chrome.storage.local.get(['ivtTs', 'ivtByPath'])
-    // IVT 的簽章與 API 路徑綁定：報表 API 的標頭依路徑分開存，抓報表時只用同一路徑、IVT 網頁自己剛發出的標頭
-    const byPath = ivtByPath || {}
-    if (Object.values(IVT_REPORTS).some(r => r.path === path) && ts > (byPath[path]?.ts || 0)) {
-      byPath[path] = { hdrs, ts, at: Date.now() }
-      await chrome.storage.local.set({ ivtByPath: byPath })
-    }
+    const { ivtTs } = await chrome.storage.local.get('ivtTs')
     if (ts > (ivtTs || 0)) chrome.storage.local.set({ ivtHdrs: hdrs, ivtTs: ts, ivtSeen: true, ivtSeenAt: Date.now() })
   },
   { urls: [`${IVT_API}/*`] },
@@ -438,6 +451,7 @@ async function freshIvtHeaders(state, dir, day0) {
   const rep = IVT_REPORTS[dir]
   const url = `${rep.page}?results_per_page=50&page=1&from_date=${day0 * 1000}&to_date=${(day0 + 86399) * 1000}`
   const startedAt = Date.now()
+  await setStatus(`執行中（IVT）：開啟 ${dir === 'out' ? 'Chi tiết xuất' : 'Chi tiết nhập'} 報表頁，等 IVT 網頁查詢以取得簽章（最多約 50 秒）`, true)
   if (state.tabId) {
     const t = await chrome.tabs.get(state.tabId).catch(() => null)
     if (!t) state.tabId = null
@@ -453,21 +467,25 @@ async function freshIvtHeaders(state, dir, day0) {
     if (t.url && /\/login/.test(t.url) && i > 5) throw new Error('IVT 未登入或登入已過期，請在這個瀏覽器開 ivt.ipos.vn 登入一次')
     const { ivtByPath } = await chrome.storage.local.get('ivtByPath')
     const hit = ivtByPath?.[rep.path]
-    if (hit && hit.at >= startedAt) return hit.hdrs
+    if (hit && hit.at >= startedAt) return { hdrs: hit.hdrs, at: hit.at }
     if (t.status === 'complete' && (i === 12 || i === 30) && clicked < 2) {
       clicked++
-      await chrome.scripting.executeScript({
+      await withTimeout(chrome.scripting.executeScript({
         target: { tabId: state.tabId },
         world: 'MAIN',
+        injectImmediately: true,
         func: () => {
           const b = Array.from(document.querySelectorAll('button')).find(x => (x.textContent || '').trim() === 'Lọc')
           if (b) b.click()
           return !!b
         },
-      }).catch(() => {})
+      }), 10_000, '按 Lọc').catch(() => {})
     }
   }
-  throw new Error(`等不到 IVT 報表請求（${dir === 'out' ? 'Chi tiết xuất' : 'Chi tiết nhập'}），請確認在這個瀏覽器開 ivt.ipos.vn 報表頁可以正常查詢`)
+  const t = await chrome.tabs.get(state.tabId).catch(() => null)
+  const seen = ivtRecent.filter(x => x.at >= startedAt).map(x => `${x.path}:${x.status}`).slice(-8).join('、') || '無'
+  throw new Error(`等不到 IVT 報表請求（${dir === 'out' ? 'Chi tiết xuất' : 'Chi tiết nhập'}），請確認在這個瀏覽器開 ivt.ipos.vn 報表頁可以正常查詢`
+    + `（分頁 ${String(t?.url || '—').replace('https://ivt.ipos.vn', '').slice(0, 60)}／${t?.status || '—'}；按 Lọc ${clicked} 次；這段時間的 IVT 請求：${seen}）`)
 }
 
 // 抓越南時間某一天某方向的全部明細：48 個半小時時段在簽章有效期內同時送出；
@@ -479,13 +497,16 @@ async function fetchIvtDay(state, date, dir) {
   const slots = Array.from({ length: 86400 / IVT_SLOT_SEC }, (_, i) => i)
   const got = new Map()
   let pending = slots, lastErr = ''
-  for (let attempt = 0; attempt < 3 && pending.length; attempt++) {
-    const hdrs = await freshIvtHeaders(state, dir, day0)
-    await setStatus(`執行中（IVT）：${new Date((day0 + 7 * 3600) * 1000).toISOString().slice(0, 10)} ${dir === 'out' ? '出庫' : '入庫'}，第 ${attempt + 1} 輪抓 ${pending.length} 個時段`, true)
+  let fails = 0
+  // 每一輪：拿到新簽章後，同時最多 IVT_CONCURRENCY 個時段；簽章取得 IVT_SIGN_BUDGET_MS 後不再開始新的時段
+  // （瀏覽器對同一主機的同時連線有限，太多請求排隊會在簽章過期後才送出），剩下的下一輪換新簽章再抓
+  for (let attempt = 0; attempt < 15 && pending.length && fails < 3; attempt++) {
+    const { hdrs, at } = await freshIvtHeaders(state, dir, day0)
+    await setStatus(`執行中（IVT）：${new Date((day0 + 7 * 3600) * 1000).toISOString().slice(0, 10)} ${dir === 'out' ? '出庫' : '入庫'}，第 ${attempt + 1} 輪，已完成 ${got.size}/${slots.length} 個時段`, true)
     const [res] = await withTimeout(chrome.scripting.executeScript({
       target: { tabId: state.tabId },
       world: 'MAIN',
-      func: async (base, q, day0, slotSec, pageSize, list, h) => {
+      func: async (base, q, day0, slotSec, pageSize, list, h, deadline, concurrency) => {
         const strip = (o) => { const r = {}; for (const k in o) { const v = o[k]; if (v !== null && v !== undefined && v !== '') r[k] = v } return r }
         const one = async (i) => {
           const from = day0 + i * slotSec, to = from + slotSec - 1
@@ -509,14 +530,27 @@ async function fetchIvtDay(state, date, dir) {
           }
           return { i, err: '分頁超過 50 次' }
         }
-        return Promise.all(list.map(one))
+        const out = []
+        let next = 0
+        const worker = async () => {
+          while (next < list.length) {
+            if (Date.now() > deadline) return
+            const i = list[next++]
+            out.push(await one(i))
+          }
+        }
+        await Promise.all(Array.from({ length: concurrency }, worker))
+        return out
       },
-      args: [IVT_API + rep.path, rep.q, day0, IVT_SLOT_SEC, IVT_PAGE_SIZE, pending, hdrs],
+      args: [IVT_API + rep.path, rep.q, day0, IVT_SLOT_SEC, IVT_PAGE_SIZE, pending, hdrs, at + IVT_SIGN_BUDGET_MS, IVT_CONCURRENCY],
     }), 180_000, 'IVT 報表請求')
     const out = res?.result || []
     for (const r of out) if (!r.err) got.set(r.i, r)
     const failed = out.filter(r => r.err)
     if (failed.length) lastErr = failed[0].err
+    // 簽章逾時（SIGN_TIME_SKEW）屬正常，換新簽章再抓；其他錯誤連續 3 輪才放棄
+    const hard = failed.filter(r => !/SIGN_TIME_SKEW/.test(r.err))
+    fails = hard.length && !out.some(r => !r.err) ? fails + 1 : 0
     pending = pending.filter(i => !got.has(i))
   }
   if (pending.length) throw new Error(`${date} ${dir === 'out' ? '出庫' : '入庫'}有 ${pending.length} 個時段抓不到：${lastErr}`)
