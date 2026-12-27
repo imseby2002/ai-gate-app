@@ -1,5 +1,6 @@
 // IVT（iPOS 進銷存）出入庫明細：FABI 連接器分批送進來。
-// - POS 銷售耗用（出庫 gi_type 7）彙總到 ivt_pos_usage_daily（每日 × 倉庫 × 品項），永久保留
+// - POS 銷售耗用（出庫 gi_type 7）彙總到 ivt_pos_usage_daily（每日 × 倉庫 × 品項），保留 IVT_LINES_KEEP_DAYS 天；
+//   更早的併入 ivt_pos_usage_monthly（每月 × 倉庫 × 品項），永久保留
 // - 其他出入庫逐筆存到 ivt_stock_lines，保留 IVT_LINES_KEEP_DAYS 天
 // - 完整逐筆每天由連接器壓成 CSV（gzip）送來，存到系統 Google Drive（ivt_archive_files 記錄）
 // 倉庫以 pos_store_map（source = 'ivt'，store_uid = warehouse_uid）對應到系統門市代號。
@@ -138,9 +139,17 @@ export async function ingestIvtPart(admin: Admin, ownerId: string, b: { date: st
   if (direction !== 'out' && direction !== 'in') throw new Error('方向錯誤')
   if (!Number.isInteger(part) || !Number.isInteger(parts) || part < 0 || parts < 1 || part >= parts) throw new Error('批次編號錯誤')
 
+  // 超過保留天數的日期（補抓舊資料）：逐筆不進資料庫（只存 Drive）；POS 耗用若該日已併入每月彙總就不再累加
+  const isOld = date < addDays(vnDate(), -IVT_LINES_KEEP_DAYS)
+  let skipPos = false
+  if (isOld && direction === 'out') {
+    const { data: rolled } = await admin.from('ivt_pos_rolled_days').select('move_date').eq('owner_id', ownerId).eq('move_date', date).maybeSingle()
+    skipPos = !!rolled
+  }
+
   if (part === 0) {
     await admin.from('ivt_sync_days').delete().eq('owner_id', ownerId).eq('sync_date', date).eq('direction', direction)
-    if (direction === 'out') {
+    if (direction === 'out' && !skipPos) {
       const { error } = await admin.from('ivt_pos_usage_daily').delete().eq('owner_id', ownerId).eq('move_date', date)
       if (error) throw new Error(error.message)
     }
@@ -155,7 +164,7 @@ export async function ingestIvtPart(admin: Admin, ownerId: string, b: { date: st
 
   const all = (b.rows ?? []).filter(r => r && typeof r === 'object').map(r => normalizeLine(r, direction, ownerId, date))
   const isPos = (r: ReturnType<typeof normalizeLine>) => direction === 'out' && r.doc_type === IVT_POS_GI_TYPE
-  const lines = all.filter(r => !isPos(r))
+  const lines = isOld ? [] : all.filter(r => !isPos(r))
   for (let i = 0; i < lines.length; i += 1000) {
     const { error } = await admin.from('ivt_stock_lines').insert(lines.slice(i, i + 1000))
     if (error) throw new Error(error.message)
@@ -164,7 +173,7 @@ export async function ingestIvtPart(admin: Admin, ownerId: string, b: { date: st
   // POS 銷售耗用：這一批先彙總，再累加到每日彙總表
   const agg = new Map<string, Record<string, unknown> & { line_count: number; quantity: number; main_unit_qty: number; amount: number; amount_cost: number }>()
   for (const r of all) {
-    if (!isPos(r)) continue
+    if (skipPos || !isPos(r)) continue
     const wh = r.from_warehouse_uid ?? ''
     const itemKey = r.item_uid ?? r.item_id ?? ''
     const k = `${wh}|${itemKey}`
@@ -193,19 +202,21 @@ export async function ingestIvtPart(admin: Admin, ownerId: string, b: { date: st
   let total: number | null = null
   if (part === parts - 1) {
     total = received
-    await pruneOldLines(admin, ownerId)
     const { error } = await admin.from('ivt_sync_days').upsert({
       owner_id: ownerId, sync_date: date, direction, rows: total,
       expected: Number.isFinite(Number(b.expected)) ? Number(b.expected) : null, completed_at: new Date().toISOString(),
     }, { onConflict: 'owner_id,sync_date,direction' })
     if (error) throw new Error(error.message)
+    await pruneOldLines(admin, ownerId)
   }
-  return { date, direction, part, parts, inserted: all.length, lines: lines.length, posGroups: aggRows.length, received, total }
+  return { date, direction, part, parts, inserted: all.length, lines: lines.length, posGroups: aggRows.length, skippedPos: skipPos, received, total }
 }
 
-/** 刪掉超過保留天數的逐筆明細（完整逐筆已存在 Google Drive） */
+/** 刪掉超過保留天數的逐筆明細（完整逐筆已存在 Google Drive），並把超過保留天數的 POS 每日彙總併入每月彙總 */
 async function pruneOldLines(admin: Admin, ownerId: string) {
   const cutoff = addDays(vnDate(), -IVT_LINES_KEEP_DAYS)
+  const { error: rollErr } = await admin.rpc('ivt_pos_usage_rollup', { p_owner: ownerId, p_cutoff: cutoff })
+  if (rollErr) throw new Error(rollErr.message)
   for (let i = 0; i < 50; i++) {
     const { data } = await admin.from('ivt_stock_lines').select('id').eq('owner_id', ownerId).lt('move_date', cutoff).limit(5000)
     if (!data?.length) break
