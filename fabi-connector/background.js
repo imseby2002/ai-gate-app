@@ -87,6 +87,14 @@ async function maybeCatchUp() {
 
 // ── 主流程 ─────────────────────────────────────────────────
 let running = false
+// MV3 背景程式閒置約 30 秒沒有任何擴充功能 API 呼叫或事件就會被瀏覽器停掉；
+// 等待一個慢的報表請求時會被誤判閒置而中斷，所以執行期間每 20 秒呼叫一次 API 保持運作
+let keepAliveTimer = null, keepAliveUsers = 0
+function keepAlive(on) {
+  keepAliveUsers = Math.max(0, keepAliveUsers + (on ? 1 : -1))
+  if (keepAliveUsers > 0 && !keepAliveTimer) keepAliveTimer = setInterval(() => { chrome.runtime.getPlatformInfo(() => {}) }, 20_000)
+  if (keepAliveUsers === 0 && keepAliveTimer) { clearInterval(keepAliveTimer); keepAliveTimer = null }
+}
 chrome.runtime.onMessage.addListener((msg, _s, reply) => {
   if (msg?.type === 'run') { run('手動').then(r => reply(r)); return true }
   if (msg?.type === 'backfill') { startBackfill(msg).then(r => reply(r)); return true }
@@ -102,6 +110,7 @@ function notify(title, message) {
 async function run(trigger) {
   if (running) return { ok: false, message: '正在執行中' }
   running = true
+  keepAlive(true)
   const parts = [], errors = []
   try {
     const cfg = await chrome.storage.local.get(['appUrl', 'key'])
@@ -121,6 +130,7 @@ async function run(trigger) {
     return { ok: false, message: msg }
   } finally {
     running = false
+    keepAlive(false)
     // 有排隊中的補抓就接著做
     chrome.storage.local.get('backfill').then(({ backfill }) => { if (backfill?.dates?.length) runBackfill('補抓') })
   }
@@ -181,6 +191,7 @@ async function startBackfill({ from, to, fabi, ivt }) {
 async function runBackfill(trigger) {
   if (running) return { ok: false, message: '正在執行中，完成後會接著補抓' }
   running = true
+  keepAlive(true)
   try {
     const cfg = await chrome.storage.local.get(['appUrl', 'key'])
     if (!cfg.appUrl || !cfg.key) throw new Error('尚未設定系統網址與連接器金鑰（點擴充套件圖示設定）')
@@ -212,6 +223,7 @@ async function runBackfill(trigger) {
     return { ok: false, message: msg }
   } finally {
     running = false
+    keepAlive(false)
   }
 }
 
