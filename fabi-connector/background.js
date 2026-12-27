@@ -356,17 +356,32 @@ const IVT_REPORTS = {
 const isIvtHeader = (n) => ['accept', 'access-token', 'user-token', 'secret-key', 'x-secret', 'x-timestamp', 'x-timezone', 'language'].includes(n) || n.startsWith('device-')
 
 const ivtPending = new Map()
+const ivtRecent = [] // 最近看到的 IVT 請求（診斷用）
 chrome.webRequest.onBeforeSendHeaders.addListener(
   (d) => {
     if (d.method !== 'GET') return
+    ivtRecent.push({ at: Date.now(), path: new URL(d.url).pathname.split('/').slice(-2).join('/'), status: '送出' })
+    if (ivtRecent.length > 30) ivtRecent.shift()
     const hdrs = {}
     for (const x of d.requestHeaders || []) {
       const n = x.name.toLowerCase()
       if (x.value && isIvtHeader(n)) hdrs[n] = x.value
     }
     if (!hdrs['access-token'] || !hdrs['x-secret'] || !hdrs['x-timestamp']) return
-    ivtPending.set(d.requestId, { hdrs, path: new URL(d.url).pathname })
+    const path = new URL(d.url).pathname
+    ivtPending.set(d.requestId, { hdrs, path })
     if (ivtPending.size > 200) ivtPending.delete(ivtPending.keys().next().value)
+    // 報表 API：IVT 網頁一送出就記下標頭（簽章在送出時就有效，不必等報表查詢跑完）
+    if (Object.values(IVT_REPORTS).some(r => r.path === path)) {
+      const ts = Number(hdrs['x-timestamp']) || 0
+      chrome.storage.local.get('ivtByPath').then(({ ivtByPath }) => {
+        const byPath = ivtByPath || {}
+        if (ts > (byPath[path]?.ts || 0)) {
+          byPath[path] = { hdrs, ts, at: Date.now() }
+          chrome.storage.local.set({ ivtByPath: byPath })
+        }
+      })
+    }
   },
   { urls: [`${IVT_API}/*`] },
   ['requestHeaders', 'extraHeaders'],
@@ -375,16 +390,12 @@ chrome.webRequest.onCompleted.addListener(
   async (d) => {
     const p = ivtPending.get(d.requestId)
     ivtPending.delete(d.requestId)
+    ivtRecent.push({ at: Date.now(), path: new URL(d.url).pathname.split('/').slice(-2).join('/'), status: String(d.statusCode) })
+    if (ivtRecent.length > 30) ivtRecent.shift()
     if (!p || d.statusCode < 200 || d.statusCode >= 300) return
-    const { hdrs, path } = p
+    const { hdrs } = p
     const ts = Number(hdrs['x-timestamp']) || 0
-    const { ivtTs, ivtByPath } = await chrome.storage.local.get(['ivtTs', 'ivtByPath'])
-    // IVT 的簽章與 API 路徑綁定：報表 API 的標頭依路徑分開存，抓報表時只用同一路徑、IVT 網頁自己剛發出的標頭
-    const byPath = ivtByPath || {}
-    if (Object.values(IVT_REPORTS).some(r => r.path === path) && ts > (byPath[path]?.ts || 0)) {
-      byPath[path] = { hdrs, ts, at: Date.now() }
-      await chrome.storage.local.set({ ivtByPath: byPath })
-    }
+    const { ivtTs } = await chrome.storage.local.get('ivtTs')
     if (ts > (ivtTs || 0)) chrome.storage.local.set({ ivtHdrs: hdrs, ivtTs: ts, ivtSeen: true, ivtSeenAt: Date.now() })
   },
   { urls: [`${IVT_API}/*`] },
@@ -438,6 +449,7 @@ async function freshIvtHeaders(state, dir, day0) {
   const rep = IVT_REPORTS[dir]
   const url = `${rep.page}?results_per_page=50&page=1&from_date=${day0 * 1000}&to_date=${(day0 + 86399) * 1000}`
   const startedAt = Date.now()
+  await setStatus(`執行中（IVT）：開啟 ${dir === 'out' ? 'Chi tiết xuất' : 'Chi tiết nhập'} 報表頁，等 IVT 網頁查詢以取得簽章（最多約 50 秒）`, true)
   if (state.tabId) {
     const t = await chrome.tabs.get(state.tabId).catch(() => null)
     if (!t) state.tabId = null
@@ -456,18 +468,22 @@ async function freshIvtHeaders(state, dir, day0) {
     if (hit && hit.at >= startedAt) return hit.hdrs
     if (t.status === 'complete' && (i === 12 || i === 30) && clicked < 2) {
       clicked++
-      await chrome.scripting.executeScript({
+      await withTimeout(chrome.scripting.executeScript({
         target: { tabId: state.tabId },
         world: 'MAIN',
+        injectImmediately: true,
         func: () => {
           const b = Array.from(document.querySelectorAll('button')).find(x => (x.textContent || '').trim() === 'Lọc')
           if (b) b.click()
           return !!b
         },
-      }).catch(() => {})
+      }), 10_000, '按 Lọc').catch(() => {})
     }
   }
-  throw new Error(`等不到 IVT 報表請求（${dir === 'out' ? 'Chi tiết xuất' : 'Chi tiết nhập'}），請確認在這個瀏覽器開 ivt.ipos.vn 報表頁可以正常查詢`)
+  const t = await chrome.tabs.get(state.tabId).catch(() => null)
+  const seen = ivtRecent.filter(x => x.at >= startedAt).map(x => `${x.path}:${x.status}`).slice(-8).join('、') || '無'
+  throw new Error(`等不到 IVT 報表請求（${dir === 'out' ? 'Chi tiết xuất' : 'Chi tiết nhập'}），請確認在這個瀏覽器開 ivt.ipos.vn 報表頁可以正常查詢`
+    + `（分頁 ${String(t?.url || '—').replace('https://ivt.ipos.vn', '').slice(0, 60)}／${t?.status || '—'}；按 Lọc ${clicked} 次；這段時間的 IVT 請求：${seen}）`)
 }
 
 // 抓越南時間某一天某方向的全部明細：48 個半小時時段在簽章有效期內同時送出；
