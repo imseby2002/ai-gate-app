@@ -104,8 +104,8 @@ async function run(trigger) {
     if (!cfg.appUrl || !cfg.key) throw new Error('尚未設定系統網址與連接器金鑰（點擴充套件圖示設定）')
     const app = cfg.appUrl.replace(/\/+$/, '')
     // FABI 與 IVT 各自執行，一邊失敗不影響另一邊
-    try { parts.push(await runFabi(trigger, app, cfg.key)) } catch (e) { errors.push(`FABI：${e?.message || e}`) }
-    try { const r = await runIvt(trigger, app, cfg.key); if (r) parts.push(r) } catch (e) { errors.push(`IVT：${e?.message || e}`) }
+    try { parts.push(await runFabi(trigger, app, cfg.key)) } catch (e) { errors.push(`FABI：${e?.message || e}`); await reportLoginFailure(app, cfg.key, 'fabi_login', e) }
+    try { const r = await runIvt(trigger, app, cfg.key); if (r) parts.push(r) } catch (e) { errors.push(`IVT：${e?.message || e}`); await reportLoginFailure(app, cfg.key, 'ivt_login', e) }
     if (errors.length) throw new Error([...parts, ...errors].join('\n'))
     const msg = `${trigger}完成：\n${parts.join('\n')}`
     await setStatus(msg, true)
@@ -139,6 +139,20 @@ async function runFabi(trigger, app, key, only) {
   }
   if (!only) await chrome.storage.local.set({ lastSuccessDay: vnDate() })
   return `FABI\n${done.join('\n')}`
+}
+
+// ── 登入失敗通知：只在「未登入／登入過期」類錯誤時回報主 app，由主 app 透過 LINE 手機中繼通知（主 app 端 6 小時節流）
+const LOGIN_FAIL_RE = /未登入|登入已過期|重新登入|等不到 (FABI|IVT) 登入狀態|拒絕存取/
+async function reportLoginFailure(app, key, kind, err) {
+  const message = String(err?.message || err || '')
+  if (!LOGIN_FAIL_RE.test(message)) return
+  try {
+    await fetch(`${app}/api/connector/pos/alert`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}`, 'x-connector-version': chrome.runtime.getManifest().version },
+      body: JSON.stringify({ kind, message: message.slice(0, 300) }),
+    })
+  } catch { /* 通知失敗不影響主流程 */ }
 }
 
 // ── 補抓日期範圍 ───────────────────────────────────────────
@@ -183,6 +197,8 @@ async function runBackfill(trigger) {
     notify('FABI 連接器', msg)
     return { ok: true, message: msg }
   } catch (e) {
+    const c = await chrome.storage.local.get(['appUrl', 'key'])
+    if (c.appUrl && c.key) await reportLoginFailure(c.appUrl.replace(/\/+$/, ''), c.key, /IVT/.test(String(e?.message || e)) ? 'ivt_login' : 'fabi_login', e)
     const { backfill } = await chrome.storage.local.get('backfill')
     const msg = `${trigger}失敗（停在 ${backfill?.dates?.[0] ?? '—'}，剩 ${backfill?.dates?.length ?? 0} 天，之後會每小時自動接著抓）：${e?.message || e}`
     await setStatus(msg, false)
