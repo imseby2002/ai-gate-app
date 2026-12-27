@@ -19,7 +19,7 @@
 >
 > 例外：`phone-relay/` 目錄為 AI-GATE 手機中繼（使用者自己常開的 Android 手機上的 App，Kotlin），可用無障礙服務操作手機上的個人 LINE，把客服系統排入的通知（例如表單通知）自動發到使用者指定的聊天室／群組，允許於該目錄內使用 Android／Gradle 相依套件。只發送伺服器排入的通知，不做讀取他人訊息、自動回覆客人或養號。此例外僅限 `phone-relay/`，主 app（`src/`）只提供 `/api/phone-relay/*` 任務 API。
 >
-> 例外：`fabi-connector/` 目錄為 FABI（iPOS）瀏覽器擴充套件連接器，安裝在使用者自己的 Edge/Chrome，沿用使用者手動登入 FABI 的狀態，每天抓取門市營收與品項報表送到主 app。不登入、不存帳密、不繞過 FABI 的自動化登入限制。此例外僅限 `fabi-connector/`，主 app（`src/`）只提供 `/api/connector/pos/*` 與「POS 每日營收」頁。
+> 例外：`fabi-connector/` 目錄為 FABI／IVT（iPOS）瀏覽器擴充套件連接器，安裝在使用者自己的 Edge/Chrome，沿用使用者手動登入 FABI（POS）與 IVT（進銷存）的狀態，每天抓取門市營收、品項報表與 IVT 出入庫逐筆明細送到主 app。不登入、不存帳密、不繞過 FABI／IVT 的自動化登入限制；IVT 簽章只沿用 IVT 網頁自己發出的請求標頭，不自行計算。此例外僅限 `fabi-connector/`，主 app（`src/`）只提供 `/api/connector/pos/*`、`/api/connector/ivt/*`、「POS 每日營收」頁與進銷存相關頁面。
 >
 > 例外：主 app 已核准使用動畫套件 `motion`（Motion，MIT），用於公開官網進階動畫。除此之外主 app 仍不得引入新套件。
 

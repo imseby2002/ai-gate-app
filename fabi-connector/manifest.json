@@ -1,16 +1,32 @@
 {
   "manifest_version": 3,
   "name": "AI-GATE FABI 連接器",
-  "version": "1.0.7",
-  "description": "每天越南時間 23:20，用你已登入的 FABI 帳號抓取門市營收（A02）與品項報表（B04），送進 AI-GATE 系統。",
-  "permissions": ["alarms", "storage", "webRequest", "tabs", "notifications", "scripting"],
+  "version": "1.1.0",
+  "description": "每天越南時間 23:20，用你已登入的 FABI／IVT 帳號抓取門市營收（A02）、品項報表（B04）與進銷存出入庫明細，送進 AI-GATE 系統。",
+  "permissions": [
+    "alarms",
+    "storage",
+    "webRequest",
+    "tabs",
+    "notifications",
+    "scripting"
+  ],
   "host_permissions": [
     "https://fabi.ipos.vn/*",
     "https://posapi.ipos.vn/*",
+    "https://ivt.ipos.vn/*",
+    "https://apiivt.ipos.vn/*",
     "https://*.im-tourist.com/*"
   ],
-  "background": { "service_worker": "background.js" },
-  "action": { "default_title": "AI-GATE FABI 連接器", "default_popup": "options.html" },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "AI-GATE FABI 連接器",
+    "default_popup": "options.html"
+  },
   "options_page": "options.html",
-  "icons": { "128": "icon128.png" }
+  "icons": {
+    "128": "icon128.png"
+  }
 }

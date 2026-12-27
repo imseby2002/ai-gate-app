@@ -75,8 +75,8 @@ const vnDate = (ms = Date.now()) => new Date(ms + VN_OFFSET_MS).toISOString().sl
 
 // 開機或每小時檢查：上次成功不是今天（越南時間）就補跑一次，伺服器會決定缺哪些日期
 async function maybeCatchUp() {
-  const { lastSuccessDay } = await chrome.storage.local.get('lastSuccessDay')
-  if (lastSuccessDay !== vnDate()) run('補跑')
+  const s = await chrome.storage.local.get(['lastSuccessDay', 'ivtLastSuccessDay', 'ivtSeen'])
+  if (s.lastSuccessDay !== vnDate() || (s.ivtSeen && s.ivtLastSuccessDay !== vnDate())) run('補跑')
 }
 
 // ── 主流程 ─────────────────────────────────────────────────
@@ -95,30 +95,16 @@ function notify(title, message) {
 async function run(trigger) {
   if (running) return { ok: false, message: '正在執行中' }
   running = true
+  const parts = [], errors = []
   try {
     const cfg = await chrome.storage.local.get(['appUrl', 'key'])
     if (!cfg.appUrl || !cfg.key) throw new Error('尚未設定系統網址與連接器金鑰（點擴充套件圖示設定）')
     const app = cfg.appUrl.replace(/\/+$/, '')
-
-    const plan = await appFetch(app, cfg.key, '/api/connector/pos/plan')
-    const dates = plan.dates || []
-    if (!dates.length) { await setStatus(`${trigger}：沒有需要抓的日期`, true); return { ok: true } }
-
-    await setStatus(`${trigger}執行中：共 ${dates.length} 天（${dates[0]}～${dates[dates.length - 1]}），請勿關閉 FABI 分頁`, true)
-    const auth = await ensureFabiAuth(false)
-    const done = []
-    try {
-      for (const date of dates) {
-        const r = await fetchDay(auth, date)
-        const res = await appFetch(app, cfg.key, '/api/connector/pos/ingest', { method: 'POST', body: JSON.stringify(r) })
-        done.push(`${date}：${res.stores} 店 / Net ${Math.round(res.net).toLocaleString('vi-VN')}${res.unmapped?.length ? `（${res.unmapped.length} 店未對應）` : ''}`)
-        await setStatus(`${trigger}執行中：已完成 ${done.length}/${dates.length} 天（最新 ${date}），請勿關閉 FABI 分頁`, true)
-      }
-    } finally {
-      if (auth.createdTab) chrome.tabs.remove(auth.tabId).catch(() => {})
-    }
-    await chrome.storage.local.set({ lastSuccessDay: vnDate() })
-    const msg = `${trigger}完成：\n${done.join('\n')}`
+    // FABI 與 IVT 各自執行，一邊失敗不影響另一邊
+    try { parts.push(await runFabi(trigger, app, cfg.key)) } catch (e) { errors.push(`FABI：${e?.message || e}`) }
+    try { const r = await runIvt(trigger, app, cfg.key); if (r) parts.push(r) } catch (e) { errors.push(`IVT：${e?.message || e}`) }
+    if (errors.length) throw new Error([...parts, ...errors].join('\n'))
+    const msg = `${trigger}完成：\n${parts.join('\n')}`
     await setStatus(msg, true)
     return { ok: true, message: msg }
   } catch (e) {
@@ -129,6 +115,28 @@ async function run(trigger) {
   } finally {
     running = false
   }
+}
+
+async function runFabi(trigger, app, key) {
+  const plan = await appFetch(app, key, '/api/connector/pos/plan')
+  const dates = plan.dates || []
+  if (!dates.length) { await chrome.storage.local.set({ lastSuccessDay: vnDate() }); return 'FABI：沒有需要抓的日期' }
+
+  await setStatus(`${trigger}執行中（FABI）：共 ${dates.length} 天（${dates[0]}～${dates[dates.length - 1]}），請勿關閉 FABI 分頁`, true)
+  const auth = await ensureFabiAuth(false)
+  const done = []
+  try {
+    for (const date of dates) {
+      const r = await fetchDay(auth, date)
+      const res = await appFetch(app, key, '/api/connector/pos/ingest', { method: 'POST', body: JSON.stringify(r) })
+      done.push(`${date}：${res.stores} 店 / Net ${Math.round(res.net).toLocaleString('vi-VN')}${res.unmapped?.length ? `（${res.unmapped.length} 店未對應）` : ''}`)
+      await setStatus(`${trigger}執行中（FABI）：已完成 ${done.length}/${dates.length} 天（最新 ${date}），請勿關閉 FABI 分頁`, true)
+    }
+  } finally {
+    if (auth.createdTab) chrome.tabs.remove(auth.tabId).catch(() => {})
+  }
+  await chrome.storage.local.set({ lastSuccessDay: vnDate() })
+  return `FABI\n${done.join('\n')}`
 }
 
 async function appFetch(app, key, path, init = {}) {
@@ -239,3 +247,162 @@ async function fetchDay(auth, date) {
 }
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms))
+
+// ══ IVT（iPOS 進銷存）出入庫逐筆明細 ═════════════════════════════
+// 沿用你在這個瀏覽器自己登入 ivt.ipos.vn 的狀態：監看 IVT 網頁自己發出、成功的 apiivt 請求，
+// 取得它當下帶的登入與簽章標頭。IVT 的簽章（x-secret / x-timestamp）約 1 分鐘內有效，
+// 所以每次抓之前先讓背景的 IVT 分頁重新整理一次取得新標頭，再把一天切成 48 個半小時時段同時送出。
+
+const IVT_API = 'https://apiivt.ipos.vn'
+const IVT_PAGE = 'https://ivt.ipos.vn/dashboard'
+const IVT_SLOT_SEC = 1800
+const IVT_PAGE_SIZE = 5000
+const IVT_UPLOAD_ROWS = 1500
+const IVT_REPORTS = {
+  out: { path: '/api/report/v1/inventory/stock-out-details', q: 'item_uid=&item_class_uid=&from_warehouse_uid=&to_warehouse_uid=&gi_types=&customer_uid=&supplier_uid=&product_uid=' },
+  in: { path: '/api/report/v1/inventory/stock-in-details', q: 'item_uid=&item_class_uid=&from_warehouse_uid=&to_warehouse_uid=&gr_types=&customer_uid=&supplier_uid=' },
+}
+const isIvtHeader = (n) => ['accept', 'access-token', 'user-token', 'secret-key', 'x-secret', 'x-timestamp', 'x-timezone', 'language'].includes(n) || n.startsWith('device-')
+
+const ivtPending = new Map()
+chrome.webRequest.onBeforeSendHeaders.addListener(
+  (d) => {
+    if (d.method !== 'GET') return
+    const hdrs = {}
+    for (const x of d.requestHeaders || []) {
+      const n = x.name.toLowerCase()
+      if (x.value && isIvtHeader(n)) hdrs[n] = x.value
+    }
+    if (!hdrs['access-token'] || !hdrs['x-secret'] || !hdrs['x-timestamp']) return
+    ivtPending.set(d.requestId, hdrs)
+    if (ivtPending.size > 200) ivtPending.delete(ivtPending.keys().next().value)
+  },
+  { urls: [`${IVT_API}/*`] },
+  ['requestHeaders', 'extraHeaders'],
+)
+chrome.webRequest.onCompleted.addListener(
+  async (d) => {
+    const hdrs = ivtPending.get(d.requestId)
+    ivtPending.delete(d.requestId)
+    if (!hdrs || d.statusCode < 200 || d.statusCode >= 300) return
+    const ts = Number(hdrs['x-timestamp']) || 0
+    const { ivtTs } = await chrome.storage.local.get('ivtTs')
+    if (ts > (ivtTs || 0)) chrome.storage.local.set({ ivtHdrs: hdrs, ivtTs: ts, ivtSeen: true, ivtSeenAt: Date.now() })
+  },
+  { urls: [`${IVT_API}/*`] },
+)
+chrome.webRequest.onErrorOccurred.addListener((d) => { ivtPending.delete(d.requestId) }, { urls: [`${IVT_API}/*`] })
+
+async function runIvt(trigger, app, key) {
+  const { ivtSeen } = await chrome.storage.local.get('ivtSeen')
+  if (!ivtSeen) return 'IVT：尚未偵測到 IVT 登入，略過（有使用 IVT 的話，請在這個瀏覽器開 ivt.ipos.vn 登入一次）'
+  const plan = await appFetch(app, key, '/api/connector/ivt/plan')
+  const dates = plan.dates || []
+  if (!dates.length) { await chrome.storage.local.set({ ivtLastSuccessDay: vnDate() }); return 'IVT：沒有需要抓的日期' }
+
+  const state = { tabId: null }
+  const done = []
+  try {
+    for (const date of dates) {
+      const line = []
+      for (const dir of ['out', 'in']) {
+        await setStatus(`${trigger}執行中（IVT）：${date} ${dir === 'out' ? '出庫' : '入庫'}（第 ${done.length + 1}/${dates.length} 天），請勿關閉 IVT 分頁`, true)
+        const { rows, expected } = await fetchIvtDay(state, date, dir)
+        const parts = Math.max(1, Math.ceil(rows.length / IVT_UPLOAD_ROWS))
+        let total = 0
+        for (let p = 0; p < parts; p++) {
+          const res = await appFetch(app, key, '/api/connector/ivt/ingest', {
+            method: 'POST',
+            body: JSON.stringify({ date, direction: dir, part: p, parts, expected, rows: rows.slice(p * IVT_UPLOAD_ROWS, (p + 1) * IVT_UPLOAD_ROWS) }),
+          })
+          if (res.total != null) total = res.total
+        }
+        line.push(`${dir === 'out' ? '出庫' : '入庫'} ${total.toLocaleString('vi-VN')} 筆${total !== expected ? `（IVT 顯示 ${expected}）` : ''}`)
+      }
+      done.push(`${date}：${line.join(' / ')}`)
+    }
+  } finally {
+    if (state.tabId) chrome.tabs.remove(state.tabId).catch(() => {})
+  }
+  await chrome.storage.local.set({ ivtLastSuccessDay: vnDate() })
+  return `IVT\n${done.join('\n')}`
+}
+
+// 讓背景的 IVT 分頁（自己開的，不動你開著的分頁）重新整理，等 IVT 網頁自己發出請求，取得新的簽章標頭
+async function freshIvtHeaders(state) {
+  const startedAt = Date.now()
+  if (state.tabId) {
+    const t = await chrome.tabs.get(state.tabId).catch(() => null)
+    if (t) await chrome.tabs.reload(state.tabId)
+    else state.tabId = null
+  }
+  if (!state.tabId) state.tabId = (await chrome.tabs.create({ url: IVT_PAGE, active: false })).id
+  for (let i = 0; i < 45; i++) {
+    await sleep(1000)
+    const t = await chrome.tabs.get(state.tabId).catch(() => null)
+    if (!t) throw new Error('IVT 分頁被關閉了')
+    if (t.url && /\/login/.test(t.url) && i > 5) throw new Error('IVT 未登入或登入已過期，請在這個瀏覽器開 ivt.ipos.vn 登入一次')
+    const s = await chrome.storage.local.get(['ivtHdrs', 'ivtSeenAt'])
+    if (s.ivtHdrs && s.ivtSeenAt >= startedAt && t.status === 'complete') return s.ivtHdrs
+  }
+  throw new Error('等不到 IVT 登入狀態，請確認 ivt.ipos.vn 可以正常開啟')
+}
+
+// 抓越南時間某一天某方向的全部明細：48 個半小時時段在簽章有效期內同時送出；
+// 失敗的時段（例如簽章逾時）換新標頭後重抓，最多 3 輪
+async function fetchIvtDay(state, date, dir) {
+  const [y, m, d] = date.split('-').map(Number)
+  const day0 = Math.floor((Date.UTC(y, m - 1, d) - VN_OFFSET_MS) / 1000)
+  const rep = IVT_REPORTS[dir]
+  const slots = Array.from({ length: 86400 / IVT_SLOT_SEC }, (_, i) => i)
+  const got = new Map()
+  let pending = slots, lastErr = ''
+  for (let attempt = 0; attempt < 3 && pending.length; attempt++) {
+    const hdrs = await freshIvtHeaders(state)
+    const [res] = await chrome.scripting.executeScript({
+      target: { tabId: state.tabId },
+      world: 'MAIN',
+      func: async (base, q, day0, slotSec, pageSize, list, h) => {
+        const strip = (o) => { const r = {}; for (const k in o) { const v = o[k]; if (v !== null && v !== undefined && v !== '') r[k] = v } return r }
+        const one = async (i) => {
+          const from = day0 + i * slotSec, to = from + slotSec - 1
+          const rows = []
+          let cursor = '', expected = null
+          for (let page = 0; page < 50; page++) {
+            const url = `${base}?from_date=${from}&to_date=${to}&${q}&page_size=${pageSize}${cursor ? '&cursor=' + encodeURIComponent(cursor) : ''}`
+            try {
+              const r = await fetch(url, { headers: h, credentials: 'omit', cache: 'no-store' })
+              const text = await r.text()
+              if (!r.ok) return { i, err: `${r.status} ${text.slice(0, 160)}` }
+              const j = JSON.parse(text)
+              const data = Array.isArray(j.data) ? j.data : []
+              if (expected === null) expected = Number(j.num_results) || 0
+              for (const x of data) rows.push(strip(x))
+              cursor = j.next_cursor
+              if (!cursor || !data.length) return { i, rows, expected }
+            } catch (e) {
+              return { i, err: String(e).slice(0, 160) }
+            }
+          }
+          return { i, err: '分頁超過 50 次' }
+        }
+        return Promise.all(list.map(one))
+      },
+      args: [IVT_API + rep.path, rep.q, day0, IVT_SLOT_SEC, IVT_PAGE_SIZE, pending, hdrs],
+    })
+    const out = res?.result || []
+    for (const r of out) if (!r.err) got.set(r.i, r)
+    const failed = out.filter(r => r.err)
+    if (failed.length) lastErr = failed[0].err
+    pending = pending.filter(i => !got.has(i))
+  }
+  if (pending.length) throw new Error(`${date} ${dir === 'out' ? '出庫' : '入庫'}有 ${pending.length} 個時段抓不到：${lastErr}`)
+  const rows = []
+  let expected = 0
+  for (const i of slots) {
+    const r = got.get(i)
+    expected += r.expected || 0
+    for (const x of r.rows) rows.push(x)
+  }
+  return { rows, expected }
+}
