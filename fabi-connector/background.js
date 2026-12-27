@@ -420,7 +420,7 @@ async function runIvt(trigger, app, key, only) {
   const dates = only || (await appFetch(app, key, '/api/connector/ivt/plan')).dates || []
   if (!dates.length) { await chrome.storage.local.set({ ivtLastSuccessDay: vnDate() }); return 'IVT：沒有需要抓的日期' }
 
-  const state = { tabId: null }
+  const state = { tabs: {} } // 出庫、入庫各用一個報表分頁，避免每次換方向都重新載入整頁
   const done = []
   try {
     for (const date of dates) {
@@ -445,7 +445,7 @@ async function runIvt(trigger, app, key, only) {
       done.push(`${date}：${line.join(' / ')}`)
     }
   } finally {
-    if (state.tabId) chrome.tabs.remove(state.tabId).catch(() => {})
+    for (const st of Object.values(state.tabs)) if (st.tabId) chrome.tabs.remove(st.tabId).catch(() => {})
   }
   if (!only) await chrome.storage.local.set({ ivtLastSuccessDay: vnDate() })
   return `IVT\n${done.join('\n')}`
@@ -456,46 +456,83 @@ async function runIvt(trigger, app, key, only) {
 // 報表頁若沒有自動查詢，會在頁面上按一次「Lọc」（只按查詢，不做登入）。
 async function freshIvtHeaders(state, dir, day0) {
   const rep = IVT_REPORTS[dir]
-  const url = `${rep.page}?results_per_page=50&page=1&from_date=${day0 * 1000}&to_date=${(day0 + 86399) * 1000}`
+  const pagePath = new URL(rep.page).pathname
+  const query = { results_per_page: '50', page: '1', from_date: String(day0 * 1000), to_date: String((day0 + 86399) * 1000) }
+  const url = `${rep.page}?${new URLSearchParams(query)}`
+  const name = dir === 'out' ? 'Chi tiết xuất' : 'Chi tiết nhập'
   const startedAt = Date.now()
-  await setStatus(`執行中（IVT）：開啟 ${dir === 'out' ? 'Chi tiết xuất' : 'Chi tiết nhập'} 報表頁，等 IVT 網頁查詢以取得簽章（最多約 50 秒）`, true)
+  const waitHit = async (seconds, onTick) => {
+    for (let i = 0; i < seconds; i++) {
+      await sleep(1000)
+      const t = await chrome.tabs.get(state.tabId).catch(() => null)
+      if (!t) throw new Error('IVT 分頁被關閉了')
+      if (t.url && /\/login/.test(t.url) && i > 5) throw new Error('IVT 未登入或登入已過期，請在這個瀏覽器開 ivt.ipos.vn 登入一次')
+      const { ivtByPath } = await chrome.storage.local.get('ivtByPath')
+      const hit = ivtByPath?.[rep.path]
+      if (hit && hit.at >= startedAt) return { hdrs: hit.hdrs, at: hit.at }
+      if (onTick) await onTick(i, t)
+    }
+    return null
+  }
+  // 讓已載入的報表頁用它自己的路由重新查詢（等同在頁面上換條件查詢，不重新載入整頁）
+  const routeQuery = async () => {
+    const [r] = await withTimeout(chrome.scripting.executeScript({
+      target: { tabId: state.tabId },
+      world: 'MAIN',
+      injectImmediately: true,
+      func: (path, q) => {
+        const vm = document.querySelector('#app')?.__vue__
+        const router = vm?.$router
+        if (!router || location.pathname !== path) return false
+        router.push({ path, query: { ...q, time: String(Date.now()) } }).catch(() => {})
+        return true
+      },
+      args: [pagePath, query],
+    }), 10_000, '報表頁查詢').catch(() => [{ result: false }])
+    return !!r?.result
+  }
+  const clickFilter = () => withTimeout(chrome.scripting.executeScript({
+    target: { tabId: state.tabId },
+    world: 'MAIN',
+    injectImmediately: true,
+    func: () => {
+      const el = Array.from(document.querySelectorAll('button, .el-button, [role="button"]')).find(x => (x.textContent || '').trim() === 'Lọc')
+      if (el) el.click()
+      return !!el
+    },
+  }), 10_000, '按 Lọc').catch(() => {})
+
+  // 1. 分頁已經停在這張報表：直接用頁面路由重新查詢（最快）
   if (state.tabId) {
     const t = await chrome.tabs.get(state.tabId).catch(() => null)
     if (!t) state.tabId = null
-    else if (t.url === url) await chrome.tabs.reload(state.tabId)
-    else await chrome.tabs.update(state.tabId, { url })
+    else if (t.status === 'complete' && t.url && new URL(t.url).pathname === pagePath) {
+      await setStatus(`執行中（IVT）：在 ${name} 報表頁重新查詢以取得簽章`, true)
+      if (await routeQuery()) {
+        const hit = await waitHit(30)
+        if (hit) return hit
+      }
+    }
   }
-  if (!state.tabId) {
+  // 2. 開啟（或換到）報表頁：報表頁第一次載入要先讀品項、倉庫等清單，可能要 1～2 分鐘
+  await setStatus(`執行中（IVT）：開啟 ${name} 報表頁，等 IVT 網頁查詢以取得簽章（第一次載入最多約 2 分半）`, true)
+  if (state.tabId) await chrome.tabs.update(state.tabId, { url })
+  else {
     state.tabId = (await chrome.tabs.create({ url, active: false })).id
     await chrome.tabs.update(state.tabId, { autoDiscardable: false }).catch(() => {})
   }
-  let clicked = 0
-  for (let i = 0; i < 50; i++) {
-    await sleep(1000)
-    const t = await chrome.tabs.get(state.tabId).catch(() => null)
-    if (!t) throw new Error('IVT 分頁被關閉了')
-    if (t.url && /\/login/.test(t.url) && i > 5) throw new Error('IVT 未登入或登入已過期，請在這個瀏覽器開 ivt.ipos.vn 登入一次')
-    const { ivtByPath } = await chrome.storage.local.get('ivtByPath')
-    const hit = ivtByPath?.[rep.path]
-    if (hit && hit.at >= startedAt) return { hdrs: hit.hdrs, at: hit.at }
-    if (t.status === 'complete' && (i === 12 || i === 30) && clicked < 2) {
-      clicked++
-      await withTimeout(chrome.scripting.executeScript({
-        target: { tabId: state.tabId },
-        world: 'MAIN',
-        injectImmediately: true,
-        func: () => {
-          const b = Array.from(document.querySelectorAll('button')).find(x => (x.textContent || '').trim() === 'Lọc')
-          if (b) b.click()
-          return !!b
-        },
-      }), 10_000, '按 Lọc').catch(() => {})
+  let tries = 0
+  const hit = await waitHit(150, async (i, t) => {
+    if (t.status === 'complete' && (i === 60 || i === 100) && tries < 2) {
+      tries++
+      if (!(await routeQuery())) await clickFilter()
     }
-  }
+  })
+  if (hit) return hit
   const t = await chrome.tabs.get(state.tabId).catch(() => null)
   const seen = ivtRecent.filter(x => x.at >= startedAt).map(x => `${x.path}:${x.status}`).slice(-8).join('、') || '無'
-  throw new Error(`等不到 IVT 報表請求（${dir === 'out' ? 'Chi tiết xuất' : 'Chi tiết nhập'}），請確認在這個瀏覽器開 ivt.ipos.vn 報表頁可以正常查詢`
-    + `（分頁 ${String(t?.url || '—').replace('https://ivt.ipos.vn', '').slice(0, 60)}／${t?.status || '—'}；按 Lọc ${clicked} 次；這段時間的 IVT 請求：${seen}）`)
+  throw new Error(`等不到 IVT 報表請求（${name}），請確認在這個瀏覽器開 ivt.ipos.vn 報表頁可以正常查詢`
+    + `（分頁 ${String(t?.url || '—').replace('https://ivt.ipos.vn', '').slice(0, 60)}／${t?.status || '—'}；重新查詢 ${tries} 次；這段時間的 IVT 請求：${seen}）`)
 }
 
 // 在 IVT 報表分頁裡發一個請求（與 IVT 網頁相同來源），單一請求最多 30 秒
@@ -526,6 +563,7 @@ async function fetchIvtDay(state, date, dir) {
   const day0 = Math.floor((Date.UTC(y, m - 1, d) - VN_OFFSET_MS) / 1000)
   const rep = IVT_REPORTS[dir]
   const base = IVT_API + rep.path
+  const st = state.tabs[dir] || (state.tabs[dir] = { tabId: null })
   const strip = (o) => { const r = {}; for (const k in o) { const v = o[k]; if (v !== null && v !== undefined && v !== '') r[k] = v } return r }
   let items = Array.from({ length: 86400 / IVT_SLOT_SEC }, (_, i) => ({ from: day0 + i * IVT_SLOT_SEC, to: day0 + (i + 1) * IVT_SLOT_SEC - 1, slow: 0, hard: 0 }))
   const done = []
@@ -537,7 +575,7 @@ async function fetchIvtDay(state, date, dir) {
     for (let page = 0; page < 50; page++) {
       if (Date.now() > stopAt) return { retry: true, why: '簽章時間到' }
       const url = `${base}?from_date=${it.from}&to_date=${it.to}&${rep.q}&page_size=${IVT_PAGE_SIZE}${cursor ? '&cursor=' + encodeURIComponent(cursor) : ''}`
-      const r = await ivtPageFetch(state.tabId, url, hdrs)
+      const r = await ivtPageFetch(st.tabId, url, hdrs)
       if (r.status !== 200) {
         if (/SIGN_TIME_SKEW/.test(r.text)) return { retry: true, why: 'SIGN_TIME_SKEW' }
         if (r.status === 0) return { retry: true, slow: true, why: r.text }
@@ -555,7 +593,7 @@ async function fetchIvtDay(state, date, dir) {
   }
 
   for (let attempt = 0; attempt < 25 && items.length; attempt++) {
-    const { hdrs, at } = await freshIvtHeaders(state, dir, day0)
+    const { hdrs, at } = await freshIvtHeaders(st, dir, day0)
     const startBy = at + IVT_SIGN_BUDGET_MS
     const stopAt = at + IVT_SIGN_BUDGET_MS + 15_000
     await setStatus(`執行中（IVT）：${date} ${dir === 'out' ? '出庫' : '入庫'}，第 ${attempt + 1} 輪，已完成 ${done.length} 段、剩 ${items.length} 段`, true)
