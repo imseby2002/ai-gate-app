@@ -257,14 +257,18 @@ async function scrape(): Promise<{ records: TraiwanBooking[]; okDays: number; ou
         const payment = tag(b, 'payment')
 
         // 多房一張訂單：以 訂單+房型 聚合，避免同單多房只留第一間
+        // room_price 為「單晚」房價 → 累加每一晚（含多房多晚），得整筆住宿總額
+        const nightPrice = priceStr ? Number(priceStr) : null
         const key = `${order}|${roomName}`
         const prev = byOrder.get(key)
-        if (prev) { prev.dates.add(date) }
-        else {
+        if (prev) {
+          prev.dates.add(date)
+          if (nightPrice != null) prev.room_price = (prev.room_price ?? 0) + nightPrice
+        } else {
           byOrder.set(key, {
             traiwan_order: order, room_name: roomName, guest_name: guest, guest_phone: phone,
             source, platform: mapTraiwanPlatform(source),
-            room_price: priceStr ? Number(priceStr) : null,
+            room_price: nightPrice,
             paid: payment === 'BACK_PAYMENT_PAID',
             dates: new Set([date]),
           })
@@ -293,8 +297,10 @@ async function scrape(): Promise<{ records: TraiwanBooking[]; okDays: number; ou
         channel_id = (html.match(/<channel_order_id>\s*(?:<!\[CDATA\[)?\s*([0-9]{4,})/i) ?? [])[1] ?? ''
         const text = stripTags(html)
         if (!channel_id) channel_id = (text.match(/通路訂單\s*編號[^0-9]*([0-9]{4,})/) ?? [])[1] ?? ''
-        const pax = text.match(/入住旅客[：:]\s*(\d+)\s*位/)
-        num_guests = pax ? Number(pax[1]) : null
+        // 入住旅客：「3位成人」或「2位成人 1位兒童」→ 取成人數，有兒童一併加總。
+        // 此資訊在詳情頁的 <script>/XML 區塊，stripTags 會整段移除，故直接在原始 html 上比對。
+        const pax = html.match(/入住旅客[：:]\s*(\d+)\s*位(?:成人)?(?:[^0-9<]*?(\d+)\s*位(?:兒童|孩童|小孩))?/)
+        num_guests = pax ? Number(pax[1]) + (pax[2] ? Number(pax[2]) : 0) : null
         const note = text.match(/備註\s*(.{0,120}?)\s*(?:入住旅客|後台備註|若想以 ?Email|Agoda|訂單資訊|$)/)
         special = (note?.[1] ?? '').trim()
         detailCache.set(acc.traiwan_order, { channel_id, num_guests, special })
