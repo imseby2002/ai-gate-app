@@ -15,7 +15,10 @@ async function refresh() {
     ? `補抓進行中：剩 ${s.backfill.dates.length}/${s.backfill.total} 天（下一天 ${s.backfill.dates[0]}）`
     : '選擇要補抓的日期（越南時間），會一天一天抓，已有的資料會被覆蓋更新。'
   const st = $('status')
-  st.textContent = s.lastStatus ? `${new Date(s.lastStatusAt).toLocaleString()}\n${s.lastStatus}` : '尚未執行'
+  const stale = s.lastStatus && /執行中/.test(s.lastStatus) && Date.now() - (s.lastStatusAt || 0) > 6 * 60_000
+  st.textContent = s.lastStatus
+    ? `${new Date(s.lastStatusAt).toLocaleString()}\n${s.lastStatus}${stale ? `\n\n⚠ 已 ${Math.round((Date.now() - s.lastStatusAt) / 60000)} 分鐘沒有進度，可能已中斷：請按「立即執行」重新開始（排隊中的補抓會接著做）` : ''}`
+    : '尚未執行'
   st.className = 'status ' + (s.lastStatus ? (s.lastOk ? 'ok' : 'bad') : '')
 }
 
