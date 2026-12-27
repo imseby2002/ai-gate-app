@@ -132,9 +132,11 @@ export async function upsertTraiwanBookings(
 
     if (existing) {
       const patch: Record<string, unknown> = {}
-      if (r.num_guests != null && !existing.num_guests) patch.num_guests = r.num_guests
+      // 人數/總價：TRAIWAN 為準，抓到新值且與現存不同就更正（修正先前因詳情抓取失敗而存成預設 1、
+      // 或只存單晚價的舊資料；null 時不覆蓋，保留現值）
+      if (r.num_guests != null && r.num_guests !== existing.num_guests) patch.num_guests = r.num_guests
       if (r.guest_phone && !existing.guest_phone) patch.guest_phone = r.guest_phone
-      if (r.room_price != null && existing.total_price == null) patch.total_price = r.room_price
+      if (r.room_price != null && Number(existing.total_price) !== r.room_price) patch.total_price = r.room_price
       if (r.special && !(existing.notes || '').includes(r.special)) {
         patch.notes = `${existing.notes ? existing.notes + ' ' : ''}[TRAIWAN特殊需求] ${r.special}`
       }
