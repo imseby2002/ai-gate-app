@@ -498,85 +498,94 @@ async function freshIvtHeaders(state, dir, day0) {
     + `（分頁 ${String(t?.url || '—').replace('https://ivt.ipos.vn', '').slice(0, 60)}／${t?.status || '—'}；按 Lọc ${clicked} 次；這段時間的 IVT 請求：${seen}）`)
 }
 
-// 抓越南時間某一天某方向的全部明細：48 個半小時時段在簽章有效期內同時送出；
-// 失敗的時段（例如簽章逾時）換新標頭後重抓，最多 3 輪
+// 在 IVT 報表分頁裡發一個請求（與 IVT 網頁相同來源），單一請求最多 30 秒
+async function ivtPageFetch(tabId, url, h) {
+  const [res] = await withTimeout(chrome.scripting.executeScript({
+    target: { tabId },
+    world: 'MAIN',
+    func: async (u, hh) => {
+      const ctl = new AbortController()
+      const timer = setTimeout(() => ctl.abort(), 30_000)
+      try {
+        const r = await fetch(u, { headers: hh, credentials: 'omit', cache: 'no-store', signal: ctl.signal })
+        return { status: r.status, text: await r.text() }
+      } catch (e) {
+        return { status: 0, text: String(e).slice(0, 160) }
+      } finally { clearTimeout(timer) }
+    },
+    args: [url, h],
+  }), 40_000, 'IVT 單一請求').catch(e => [{ result: { status: 0, text: `timeout ${e.message}` } }])
+  return res?.result || { status: 0, text: '沒有回應' }
+}
+
+// 抓越南時間某一天某方向的全部明細：一天切 48 個半小時時段；每輪拿到 IVT 網頁剛簽好的標頭後，
+// 同時最多 IVT_CONCURRENCY 個請求，簽章取得 IVT_SIGN_BUDGET_MS 後不再開始新時段；
+// 逾時或簽章過期的時段下一輪換新簽章重抓，同一時段逾時兩次就再切成 5 分鐘的小時段
 async function fetchIvtDay(state, date, dir) {
   const [y, m, d] = date.split('-').map(Number)
   const day0 = Math.floor((Date.UTC(y, m - 1, d) - VN_OFFSET_MS) / 1000)
   const rep = IVT_REPORTS[dir]
-  const slots = Array.from({ length: 86400 / IVT_SLOT_SEC }, (_, i) => i)
-  const got = new Map()
-  let pending = slots, lastErr = ''
-  let fails = 0
-  // 每一輪：拿到新簽章後，同時最多 IVT_CONCURRENCY 個時段；簽章取得 IVT_SIGN_BUDGET_MS 後不再開始新的時段
-  // （瀏覽器對同一主機的同時連線有限，太多請求排隊會在簽章過期後才送出），剩下的下一輪換新簽章再抓
-  for (let attempt = 0; attempt < 15 && pending.length && fails < 3; attempt++) {
-    const { hdrs, at } = await freshIvtHeaders(state, dir, day0)
-    await setStatus(`執行中（IVT）：${new Date((day0 + 7 * 3600) * 1000).toISOString().slice(0, 10)} ${dir === 'out' ? '出庫' : '入庫'}，第 ${attempt + 1} 輪，已完成 ${got.size}/${slots.length} 個時段`, true)
-    const [res] = await withTimeout(chrome.scripting.executeScript({
-      target: { tabId: state.tabId },
-      world: 'MAIN',
-      func: async (base, q, day0, slotSec, pageSize, list, h, deadline, concurrency) => {
-        const strip = (o) => { const r = {}; for (const k in o) { const v = o[k]; if (v !== null && v !== undefined && v !== '') r[k] = v } return r }
-        const one = async (i) => {
-          const from = day0 + i * slotSec, to = from + slotSec - 1
-          const rows = []
-          let cursor = '', expected = null
-          for (let page = 0; page < 50; page++) {
-            const url = `${base}?from_date=${from}&to_date=${to}&${q}&page_size=${pageSize}${cursor ? '&cursor=' + encodeURIComponent(cursor) : ''}`
-            try {
-              // 單一請求最多 30 秒，逾時就放棄這個時段，下一輪換新簽章再抓
-              const ctl = new AbortController()
-              const timer = setTimeout(() => ctl.abort(), 30_000)
-              let r, text
-              try {
-                r = await fetch(url, { headers: h, credentials: 'omit', cache: 'no-store', signal: ctl.signal })
-                text = await r.text()
-              } finally { clearTimeout(timer) }
-              if (!r.ok) return { i, err: `${r.status} ${text.slice(0, 160)}` }
-              const j = JSON.parse(text)
-              const data = Array.isArray(j.data) ? j.data : []
-              if (expected === null) expected = Number(j.num_results) || 0
-              for (const x of data) rows.push(strip(x))
-              cursor = j.next_cursor
-              if (!cursor || !data.length) return { i, rows, expected }
-            } catch (e) {
-              return { i, err: String(e).slice(0, 160) }
-            }
-          }
-          return { i, err: '分頁超過 50 次' }
-        }
-        const out = []
-        let next = 0
-        const worker = async () => {
-          while (next < list.length) {
-            if (Date.now() > deadline) return
-            const i = list[next++]
-            out.push(await one(i))
-          }
-        }
-        await Promise.all(Array.from({ length: concurrency }, worker))
-        return out
-      },
-      args: [IVT_API + rep.path, rep.q, day0, IVT_SLOT_SEC, IVT_PAGE_SIZE, pending, hdrs, at + IVT_SIGN_BUDGET_MS, IVT_CONCURRENCY],
-    }), 150_000, 'IVT 報表請求')
-    const out = res?.result || []
-    for (const r of out) if (!r.err) got.set(r.i, r)
-    const failed = out.filter(r => r.err)
-    if (failed.length) lastErr = failed[0].err
-    // 簽章逾時（SIGN_TIME_SKEW）屬正常，換新簽章再抓；其他錯誤連續 3 輪才放棄
-    const hard = failed.filter(r => !/SIGN_TIME_SKEW|AbortError|aborted/i.test(r.err))
-    fails = hard.length && !out.some(r => !r.err) ? fails + 1 : 0
-    pending = pending.filter(i => !got.has(i))
+  const base = IVT_API + rep.path
+  const strip = (o) => { const r = {}; for (const k in o) { const v = o[k]; if (v !== null && v !== undefined && v !== '') r[k] = v } return r }
+  let items = Array.from({ length: 86400 / IVT_SLOT_SEC }, (_, i) => ({ from: day0 + i * IVT_SLOT_SEC, to: day0 + (i + 1) * IVT_SLOT_SEC - 1, slow: 0, hard: 0 }))
+  const done = []
+  let lastErr = ''
+
+  const fetchSlot = async (it, hdrs, stopAt) => {
+    const rows = []
+    let cursor = '', expected = null
+    for (let page = 0; page < 50; page++) {
+      if (Date.now() > stopAt) return { retry: true, why: '簽章時間到' }
+      const url = `${base}?from_date=${it.from}&to_date=${it.to}&${rep.q}&page_size=${IVT_PAGE_SIZE}${cursor ? '&cursor=' + encodeURIComponent(cursor) : ''}`
+      const r = await ivtPageFetch(state.tabId, url, hdrs)
+      if (r.status !== 200) {
+        if (/SIGN_TIME_SKEW/.test(r.text)) return { retry: true, why: 'SIGN_TIME_SKEW' }
+        if (r.status === 0) return { retry: true, slow: true, why: r.text }
+        return { error: `${r.status} ${r.text.slice(0, 160)}` }
+      }
+      let j
+      try { j = JSON.parse(r.text) } catch { return { error: `回應不是 JSON：${r.text.slice(0, 80)}` } }
+      const data = Array.isArray(j.data) ? j.data : []
+      if (expected === null) expected = Number(j.num_results) || 0
+      for (const x of data) rows.push(strip(x))
+      cursor = j.next_cursor
+      if (!cursor || !data.length) return { rows, expected }
+    }
+    return { error: '分頁超過 50 次' }
   }
-  if (pending.length) throw new Error(`${date} ${dir === 'out' ? '出庫' : '入庫'}有 ${pending.length} 個時段抓不到：${lastErr}`)
+
+  for (let attempt = 0; attempt < 25 && items.length; attempt++) {
+    const { hdrs, at } = await freshIvtHeaders(state, dir, day0)
+    const startBy = at + IVT_SIGN_BUDGET_MS
+    const stopAt = at + IVT_SIGN_BUDGET_MS + 15_000
+    await setStatus(`執行中（IVT）：${date} ${dir === 'out' ? '出庫' : '入庫'}，第 ${attempt + 1} 輪，已完成 ${done.length} 段、剩 ${items.length} 段`, true)
+    const queue = items.slice()
+    const next = []
+    const worker = async () => {
+      while (queue.length && Date.now() < startBy) {
+        const it = queue.shift()
+        const r = await fetchSlot(it, hdrs, stopAt)
+        if (r.rows) { done.push(r); continue }
+        if (r.error) {
+          lastErr = r.error
+          if (++it.hard >= 3) throw new Error(`${date} ${dir === 'out' ? '出庫' : '入庫'}時段 ${new Date((it.from + 7 * 3600) * 1000).toISOString().slice(11, 16)} 抓不到：${r.error}`)
+          next.push(it)
+          continue
+        }
+        lastErr = r.why || lastErr
+        if (r.slow && ++it.slow >= 2 && it.to - it.from + 1 > 300) {
+          // 同一時段逾時兩次：切成 5 分鐘的小時段
+          for (let f = it.from; f <= it.to; f += 300) next.push({ from: f, to: Math.min(it.to, f + 299), slow: 0, hard: 0 })
+        } else next.push(it)
+      }
+    }
+    await Promise.all(Array.from({ length: IVT_CONCURRENCY }, worker))
+    items = [...next, ...queue]
+  }
+  if (items.length) throw new Error(`${date} ${dir === 'out' ? '出庫' : '入庫'}還有 ${items.length} 段抓不到：${lastErr}`)
   const rows = []
   let expected = 0
-  for (const i of slots) {
-    const r = got.get(i)
-    expected += r.expected || 0
-    for (const x of r.rows) rows.push(x)
-  }
+  for (const r of done) { expected += r.expected || 0; for (const x of r.rows) rows.push(x) }
   return { rows, expected }
 }
 
