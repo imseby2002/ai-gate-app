@@ -266,27 +266,50 @@ export default function DailyPage() {
   // 舊日期結果可能在較新日期的結果之後才回來，把畫面蓋回幾乎空白的舊資料——
   // 用遞增 id 只採用「最新一次」發出的請求結果，避免這種過時回應蓋掉正確資料。
   const requestIdRef = useRef(0)
+  // 換天資料快取（stale-while-revalidate）：切到看過的日期先秒顯示舊資料、不閃空白，
+  // 背景再更新；相鄰日預抓，讓連按上一天/下一天幾乎即時。寫入時清快取避免過時。
+  const cacheRef = useRef<Map<string, { rows: DailyRecord[]; unmatched: UnmatchedBooking[] }>>(new Map())
+  const bustCache = () => cacheRef.current.clear()
+
+  // 只抓資料寫入快取、不動畫面（給預抓用）
+  const fetchDay = useCallback(async (d: string) => {
+    const res = await fetch(`/api/booking/daily?date=${d}`)
+    const data = await res.json()
+    const entry = data.rooms
+      ? { rows: Array.isArray(data.rooms) ? data.rooms : [], unmatched: Array.isArray(data.unmatched) ? data.unmatched : [] }
+      : { rows: Array.isArray(data) ? data : [], unmatched: [] as UnmatchedBooking[] }
+    cacheRef.current.set(d, entry)
+    return entry
+  }, [])
 
   const load = useCallback(async () => {
     const myRequestId = ++requestIdRef.current
-    setLoading(true)
+    const cached = cacheRef.current.get(date)
+    if (cached) {
+      setRows(cached.rows)
+      setUnmatched(cached.unmatched)
+      setLoading(false)
+    } else {
+      setLoading(true)
+    }
     try {
-      const res = await fetch(`/api/booking/daily?date=${date}`)
-      const data = await res.json()
+      const entry = await fetchDay(date)
       if (myRequestId !== requestIdRef.current) return
-      if (data.rooms) {
-        setRows(Array.isArray(data.rooms) ? data.rooms : [])
-        setUnmatched(Array.isArray(data.unmatched) ? data.unmatched : [])
-      } else {
-        setRows(Array.isArray(data) ? data : [])
-        setUnmatched([])
-      }
+      setRows(entry.rows)
+      setUnmatched(entry.unmatched)
     } finally {
       if (myRequestId === requestIdRef.current) setLoading(false)
     }
-  }, [date])
+  }, [date, fetchDay])
 
   useEffect(() => { load() }, [load])
+
+  // 預抓前後一天（已在快取則略過）
+  useEffect(() => {
+    for (const d of [addDays(date, -1), addDays(date, 1)]) {
+      if (!cacheRef.current.has(d)) fetchDay(d).catch(() => {})
+    }
+  }, [date, fetchDay])
 
   // 大門密碼全棟共用，同步顯示於獨立輸入框（取任一房間的值）
   useEffect(() => { setGatePw(rows[0]?.gate_password ?? '') }, [rows])
@@ -299,6 +322,7 @@ export default function DailyPage() {
   async function commitGate() {
     const newVal = gatePw.trim() || null
     if ((rows[0]?.gate_password ?? null) === newVal) return
+    bustCache()
     setRows(prev => prev.map(r => ({ ...r, gate_password: newVal })))
     try {
       const res = await fetch('/api/booking/daily', {
@@ -321,6 +345,7 @@ export default function DailyPage() {
   // 續住：帶入前一天同房間的訂單資料（單號/旅客/房價/訂金/已付款/平台），
   // 若前一天有連動訂單，該訂單的退房日也會延後一晚，涵蓋今天。
   async function continueStay(id: string) {
+    bustCache()
     setSaving(id)
     try {
       const res = await fetch('/api/booking/daily', {
@@ -356,6 +381,7 @@ export default function DailyPage() {
       : (editVal || null)
 
     if (original[field] === newVal) return
+    bustCache()
 
     // 房門密碼：每房獨立，套用到「該房間」當天 + 之後所有日期
     if (field === 'room_password') {
@@ -402,6 +428,7 @@ export default function DailyPage() {
     const newVal = val || null
     const original = rows.find(r => r.id === id)
     if (!original || original.platform === newVal) return
+    bustCache()
     setRows(prev => prev.map(r => r.id === id ? { ...r, platform: newVal } : r))
     setSaving(id)
     try {
@@ -425,6 +452,7 @@ export default function DailyPage() {
 
   async function togglePaid(row: DailyRecord) {
     const newVal = !row.paid
+    bustCache()
     setRows(prev => prev.map(r => r.id === row.id ? { ...r, paid: newVal } : r))
     setSaving(row.id)
     try {
@@ -463,6 +491,7 @@ export default function DailyPage() {
   // 只刪除訂單（取消連結的訂單並清空訂單欄位），房號列固定保留
   async function clearOrder(row: DailyRecord) {
     if (!window.confirm(t('daily.confirmDeleteOrder', { room: row.room_name }))) return
+    bustCache()
     setSaving(row.id)
     try {
       const res = await fetch('/api/booking/daily', {
