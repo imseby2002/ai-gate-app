@@ -13,7 +13,7 @@
 送進 `/api/connector/ivt/*`：
 - POS 銷售耗用（出庫 gi_type 7）在系統存每日 × 倉庫 × 品項彙總（`ivt_pos_usage_daily`），永久保留
 - 其他出入庫逐筆存 `ivt_stock_lines`，保留 60 天
-- 完整逐筆每天轉成 CSV（gzip）存到系統 Google Drive：`AI-GATE 系統存檔 / IVT 進銷存 / owner-xxxx / YYYY-MM / YYYY-MM-DD_出庫.csv.gz`（記錄在 `ivt_archive_files`）IVT 的簽章約 1 分鐘有效，連接器會在背景開一個 IVT 分頁、重新整理取得 IVT 網頁自己的最新標頭，再把一天切成 48 個半小時時段同時抓；要抓的日期由系統決定（昨天、越南 22 點後的今天，及最近 7 天缺的日子）。
+- 完整逐筆每天轉成 CSV（gzip）存到系統 Google Drive：`AI-GATE 系統存檔 / IVT 進銷存 / owner-xxxx / YYYY-MM / YYYY-MM-DD_出庫.csv.gz`（記錄在 `ivt_archive_files`）IVT 的簽章約 1 分鐘有效且與 API 路徑綁定，連接器會在背景開 IVT 的 Chi tiết xuất／Chi tiết nhập 報表頁（必要時按一次「Lọc」），取得 IVT 網頁自己剛發出的報表請求標頭，再把一天切成 48 個半小時時段同時抓；要抓的日期由系統決定（昨天、越南 22 點後的今天，及最近 7 天缺的日子）。
 
 - 不登入、不存帳密：沿用 FABI 網頁本身的登入狀態（監看 fabi.ipos.vn 自己發出的請求取得 access_token）。
 - 要抓的日期由系統決定：昨天、（越南 22 點後的）今天一律重抓，最近 14 天缺的日子自動補。
