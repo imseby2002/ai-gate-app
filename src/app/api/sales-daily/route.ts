@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getUnitContextAny } from '@/lib/auth/unit-access'
 import { generatePosKey, sha256, rollupMonth, vnDate } from '@/lib/pos-daily/fabi'
 import { FABI_CONNECTOR_VERSION } from '@/lib/pos-daily/version'
+import { sendConnectorAlert } from '@/lib/pos-daily/alert'
 
 const ctx = () => getUnitContextAny(['finance', 'store'])
 const deny = (status: number) => NextResponse.json({ error: status === 401 ? 'Unauthorized' : 'Forbidden' }, { status })
@@ -55,7 +56,7 @@ export async function GET(req: NextRequest) {
   const days = Math.min(120, Math.max(1, Number(new URL(req.url).searchParams.get('days')) || 31))
   const from = new Date(Date.parse(`${vnDate()}T00:00:00Z`) - days * 86400_000).toISOString().slice(0, 10)
 
-  const [keys, maps, pnl, daily] = await Promise.all([
+  const [keys, maps, pnl, daily, alert, devices] = await Promise.all([
     c.isAdmin
       ? c.admin.from('pos_connector_keys').select('id, name, created_at, last_seen_at, last_status, revoked_at, connector_version').eq('owner_id', c.ownerId).order('created_at', { ascending: false })
       : Promise.resolve({ data: [] }),
@@ -64,9 +65,16 @@ export async function GET(req: NextRequest) {
     c.admin.from('pos_daily_stores')
       .select('sales_date, store_uid, store_name, store_code, tran_count, revenue_gross, revenue_net, discount_amount, partner_marketing_amount, imported_at')
       .eq('owner_id', c.ownerId).eq('source', 'fabi').gte('sales_date', from).order('sales_date', { ascending: false }).limit(5000),
+    c.isAdmin
+      ? c.admin.from('pos_connector_settings').select('alert_enabled, alert_chat, alert_device_id, last_alerts').eq('owner_id', c.ownerId).maybeSingle()
+      : Promise.resolve({ data: null }),
+    c.isAdmin
+      ? c.admin.from('phone_relay_devices').select('id, name, last_seen_at').eq('owner_id', c.ownerId).is('revoked_at', null).not('paired_at', 'is', null).order('created_at')
+      : Promise.resolve({ data: [] }),
   ])
   return NextResponse.json({
     latestVersion: FABI_CONNECTOR_VERSION, isAdmin: c.isAdmin, keys: keys.data ?? [], maps: maps.data ?? [], stores: pnl.data ?? [], rows: daily.data ?? [], today: vnDate(),
+    alert: alert.data ?? null, relayDevices: devices.data ?? [],
   })
 }
 
@@ -86,6 +94,26 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, key })
     }
     await c.admin.from('pos_connector_keys').update({ revoked_at: new Date().toISOString() }).eq('id', String(b.id ?? '')).eq('owner_id', c.ownerId)
+    return NextResponse.json({ ok: true })
+  }
+
+  if (b.action === 'set_alert' || b.action === 'test_alert') {
+    if (!c.isAdmin) return deny(403)
+    if (b.action === 'set_alert') {
+      const deviceId = String(b.alert_device_id ?? '').trim() || null
+      if (deviceId) {
+        const { data: d } = await c.admin.from('phone_relay_devices').select('id').eq('id', deviceId).eq('owner_id', c.ownerId).is('revoked_at', null).maybeSingle()
+        if (!d) return NextResponse.json({ error: '手機不存在或已移除' }, { status: 400 })
+      }
+      const { error } = await c.admin.from('pos_connector_settings').upsert({
+        owner_id: c.ownerId, alert_enabled: b.alert_enabled !== false, alert_chat: String(b.alert_chat ?? '').trim().slice(0, 100) || null,
+        alert_device_id: deviceId, updated_at: new Date().toISOString(),
+      }, { onConflict: 'owner_id' })
+      if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+      return NextResponse.json({ ok: true })
+    }
+    const r = await sendConnectorAlert(c.admin, c.ownerId, 'test', '', { force: true })
+    if (!r.ok) return NextResponse.json({ error: ('error' in r && r.error) || ('skipped' in r && r.skipped) || '發送失敗' }, { status: 400 })
     return NextResponse.json({ ok: true })
   }
 
