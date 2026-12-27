@@ -525,8 +525,14 @@ async function fetchIvtDay(state, date, dir) {
           for (let page = 0; page < 50; page++) {
             const url = `${base}?from_date=${from}&to_date=${to}&${q}&page_size=${pageSize}${cursor ? '&cursor=' + encodeURIComponent(cursor) : ''}`
             try {
-              const r = await fetch(url, { headers: h, credentials: 'omit', cache: 'no-store' })
-              const text = await r.text()
+              // 單一請求最多 30 秒，逾時就放棄這個時段，下一輪換新簽章再抓
+              const ctl = new AbortController()
+              const timer = setTimeout(() => ctl.abort(), 30_000)
+              let r, text
+              try {
+                r = await fetch(url, { headers: h, credentials: 'omit', cache: 'no-store', signal: ctl.signal })
+                text = await r.text()
+              } finally { clearTimeout(timer) }
               if (!r.ok) return { i, err: `${r.status} ${text.slice(0, 160)}` }
               const j = JSON.parse(text)
               const data = Array.isArray(j.data) ? j.data : []
@@ -553,13 +559,13 @@ async function fetchIvtDay(state, date, dir) {
         return out
       },
       args: [IVT_API + rep.path, rep.q, day0, IVT_SLOT_SEC, IVT_PAGE_SIZE, pending, hdrs, at + IVT_SIGN_BUDGET_MS, IVT_CONCURRENCY],
-    }), 180_000, 'IVT 報表請求')
+    }), 150_000, 'IVT 報表請求')
     const out = res?.result || []
     for (const r of out) if (!r.err) got.set(r.i, r)
     const failed = out.filter(r => r.err)
     if (failed.length) lastErr = failed[0].err
     // 簽章逾時（SIGN_TIME_SKEW）屬正常，換新簽章再抓；其他錯誤連續 3 輪才放棄
-    const hard = failed.filter(r => !/SIGN_TIME_SKEW/.test(r.err))
+    const hard = failed.filter(r => !/SIGN_TIME_SKEW|AbortError|aborted/i.test(r.err))
     fails = hard.length && !out.some(r => !r.err) ? fails + 1 : 0
     pending = pending.filter(i => !got.has(i))
   }
