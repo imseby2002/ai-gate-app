@@ -1,0 +1,84 @@
+// POST /api/connector/cs/ingest — OTA 連接器客服入站。
+// 連接器在使用者已登入的 OTA 後台（目前 Booking.com 收件匣）唯讀讀到客人訊息，送來這裡；
+// 此端點對每則「客人（GUEST）新訊息」用現有 AI 回覆產生器擬一則草稿，存起來先給房東看，
+// 不自動送出（出站之後另接，沿用客服 handoff 閘）。以裝置 Bearer token 驗證。
+import { NextRequest, NextResponse } from 'next/server'
+import { createAdminClient } from '@/lib/supabase/admin'
+import { requireBookingDevice } from '@/lib/connector/booking-auth'
+import { generateCsReplyL2, type ChatMsg } from '@/lib/cs/csReply'
+
+interface InMsg {
+  reservationId?: string; guestName?: string; messageId?: string
+  content?: string; created?: string; sender?: string
+}
+
+type Admin = ReturnType<typeof createAdminClient>
+
+// 用訂單情境（以 OTA 單號對 bookings.platform_booking_id）補出房型/日期/人數供 AI 擬稿
+async function bookingContext(admin: Admin, userId: string, reservationId?: string) {
+  if (!reservationId) return null
+  const { data } = await admin.from('bookings')
+    .select('guest_name, check_in, check_out, num_guests, properties(name)')
+    .eq('user_id', userId).eq('platform_booking_id', reservationId).limit(1).maybeSingle()
+  return data as { guest_name?: string; check_in?: string; check_out?: string; num_guests?: number; properties?: { name?: string } | null } | null
+}
+
+function buildDraftSystemPrompt(
+  ctx: Awaited<ReturnType<typeof bookingContext>>, guestName?: string,
+): string {
+  const lines = [
+    '你是台灣民宿的客服，代表房東在 Booking.com 回覆住客訊息。',
+    '用住客訊息的語言回覆（中文客用繁體中文、外國客用該語言或英文），語氣親切專業、簡潔。',
+    '只根據已知資訊回答；不確定或需房東決定的事（價格、改期、特殊要求等），先禮貌說會再為他確認，不要亂編價格或房況。',
+  ]
+  if (guestName) lines.push(`住客姓名：${guestName}`)
+  if (ctx?.properties?.name) lines.push(`房型：${ctx.properties.name}`)
+  if (ctx?.check_in) lines.push(`入住：${ctx.check_in} ~ ${ctx.check_out ?? ''}`)
+  if (ctx?.num_guests) lines.push(`入住人數：${ctx.num_guests}`)
+  lines.push('請直接輸出要回覆住客的訊息內容本身，不要加任何前後說明或標註。')
+  return lines.join('\n')
+}
+
+export async function POST(req: NextRequest) {
+  const auth = await requireBookingDevice(req)
+  if (auth.res || !auth.device) return auth.res ?? NextResponse.json({ error: 'unauthorized' }, { status: 401 })
+  const userId = auth.device.userId
+
+  const body = await req.json().catch(() => ({}))
+  const platform: string = typeof body?.platform === 'string' ? body.platform : 'booking_com'
+  const messages: InMsg[] = Array.isArray(body?.messages) ? body.messages : []
+  if (messages.length === 0) return NextResponse.json({ error: '沒有訊息' }, { status: 400 })
+  if (messages.length > 200) return NextResponse.json({ error: '單次最多 200 則' }, { status: 400 })
+
+  const admin = createAdminClient()
+  const result = { stored: 0, drafted: 0, skipped: 0, errors: [] as string[] }
+
+  for (const m of messages) {
+    // 只處理客人（GUEST）訊息；自己（PARTNER）的不擬稿
+    if (!m?.messageId || m.sender !== 'GUEST') { result.skipped++; continue }
+    // 去重：同一則訊息只處理一次
+    const { data: exist } = await admin.from('connector_cs_messages')
+      .select('id').eq('user_id', userId).eq('message_id', m.messageId).maybeSingle()
+    if (exist) { result.skipped++; continue }
+
+    // 擬草稿（失敗仍存訊息，草稿留空）
+    let draft: string | null = null, provider: string | null = null
+    try {
+      const ctx = await bookingContext(admin, userId, m.reservationId)
+      const system = buildDraftSystemPrompt(ctx, m.guestName)
+      const r = await generateCsReplyL2(system, [{ role: 'user', content: m.content || '' }] as ChatMsg[])
+      if (r) { draft = r.reply; provider = r.provider }
+    } catch (e) { result.errors.push(`${m.messageId}: draft ${String(e)}`) }
+
+    const { error } = await admin.from('connector_cs_messages').insert({
+      user_id: userId, platform, reservation_id: m.reservationId || null,
+      guest_name: m.guestName || null, message_id: m.messageId, content: m.content || null,
+      sender: m.sender, msg_created_at: m.created || null,
+      draft_reply: draft, draft_provider: provider,
+    })
+    if (error) { result.errors.push(`${m.messageId}: ${error.message}`); continue }
+    result.stored++; if (draft) result.drafted++
+  }
+
+  return NextResponse.json({ ok: true, ...result })
+}
