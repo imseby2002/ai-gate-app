@@ -220,11 +220,27 @@ function scheduleParse() {
   parseTimer = setTimeout(() => pushNew(false), 2500);
 }
 function alive() { try { return !!chrome.runtime?.id } catch { return false } }
+// 回報目前訂單頁網址給背景（供背景自動開分頁抓單）。只在確認攔到訂單列表 API 後回報，
+// 確保記到的是真正的訂單頁，不是登入頁或其他頁。
+let reportedUrl = '';
+function reportOrderPage() {
+  try {
+    if (!PLATFORM || !alive()) return;
+    const url = location.href;
+    if (url === reportedUrl) return;
+    const spec = LIST_API[PLATFORM];
+    const hasList = !!spec && (buffer.some(b => spec.match.test(b.url || '')) || reqBuffer.some(r => spec.match.test(r.url || '')));
+    if (!hasList) return;
+    reportedUrl = url;
+    chrome.runtime.sendMessage({ type: 'order_page', platform: PLATFORM, url }).catch(() => {});
+  } catch (e) {}
+}
 function pushNew(force) {
   if (!alive()) return 0;
   if (!force && !OTA_ENABLED) return 0;   // 自動推送：關閉抓單時停止（手動 force 仍可）
   try {
     const all = extractAll();
+    reportOrderPage();
     chrome.storage.local.set({ [`parsed_${PLATFORM}`]: all.length, [`parsedAt_${PLATFORM}`]: Date.now() }).catch(() => {});
     if (force) sentKeys = new Set();
     const fresh = all.filter(r => !sentKeys.has(r.confirmation_id + '|' + r.status));
