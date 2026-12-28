@@ -6203,6 +6203,8 @@
     "anomalyListTitle": "Abnormal items ({n}, over threshold)",
     "anomalyOverUsed": "Used more than expected (possible shortage, waste or unrecorded loss)",
     "anomalyUnderUsed": "Used less than expected (possible missing sales records or over-counted stock)",
+    "ivtSourceNote": "Source: IVT connector {range} ({days} days). Actual = POS standard usage + stock-take adjustment (shortage − surplus) + waste.",
+    "ivtActualTitle": "Stock-take adjustment {adjust} · Waste {waste}",
     "anomalyNone": "All items within {pct}% — no anomalies",
     "onlyAnomalies": "Show abnormal items only"
   },

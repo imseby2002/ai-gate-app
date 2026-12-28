@@ -1,4 +1,5 @@
 import type { createClient } from '@/lib/supabase/server'
+import { loadIvtMovements } from '@/lib/ivt/variance'
 
 type SB = Awaited<ReturnType<typeof createClient>>
 
@@ -42,12 +43,23 @@ export async function computeInventoryVariance(supabase: SB, ownerId: string, st
 
   // 檔內兩欄：規定用量(out_pos＝Xuất bán POS) 與 實耗(usage_month＝lượng dùng tháng)。
   // usage_month 未填才退回 期初＋叫貨−期末。
-  const movMap = new Map<string, { name: string; unit: string; expected: number; actual: number; close: number }>()
+  const movMap = new Map<string, { name: string; unit: string; expected: number; actual: number; close: number; adjust: number | null; waste: number | null }>()
   for (const m of mov ?? []) {
     const computed = (Number(m.open_qty) || 0) + (Number(m.in_total) || 0) - (Number(m.close_qty) || 0)
     const usageMonth = Number(m.usage_month) || 0
     const actual = usageMonth > 0 ? usageMonth : computed
-    movMap.set(m.material_code, { name: m.material_name, unit: m.unit, expected: Number(m.out_pos) || 0, actual, close: Number(m.close_qty) || 0 })
+    movMap.set(m.material_code, { name: m.material_name, unit: m.unit, expected: Number(m.out_pos) || 0, actual, close: Number(m.close_qty) || 0, adjust: null, waste: null })
+  }
+  // 沒有上傳的 IVT 月檔時，改用 IVT 連接器每日同步的資料（Xuất bán POS＋盤點調整＋報廢）
+  let source: 'file' | 'ivt' | null = movMap.size > 0 ? 'file' : null
+  let ivt_coverage: { first_day: string | null; last_day: string | null; day_count: number; rolled_monthly: boolean } | null = null
+  if (movMap.size === 0) {
+    const ivt = await loadIvtMovements(supabase, ownerId, store, year, month)
+    if (ivt) {
+      source = 'ivt'
+      ivt_coverage = { first_day: ivt.first_day, last_day: ivt.last_day, day_count: ivt.day_count, rolled_monthly: ivt.rolled_monthly }
+      for (const m of ivt.rows) movMap.set(m.material_code, { name: m.material_name, unit: m.unit, expected: m.expected, actual: m.actual, close: 0, adjust: m.adjust, waste: m.waste })
+    }
   }
 
   const codes = new Set<string>([...movMap.keys(), ...Object.keys(theo)])
@@ -66,6 +78,7 @@ export async function computeInventoryVariance(supabase: SB, ownerId: string, st
       material_name: mv?.name || theo[code]?.name || code,
       unit: mv?.unit ?? '',
       expected, actual, recipe_theo, remaining: mv?.close ?? 0, diff, pct, over, price, money_loss,
+      adjust: mv?.adjust ?? null, waste: mv?.waste ?? null,
     }
   }).filter(r => Math.abs(r.expected) > 0.0001 || Math.abs(r.actual) > 0.0001 || Math.abs(r.recipe_theo) > 0.0001)
     .sort((x, y) => {
@@ -180,5 +193,5 @@ export async function computeInventoryVariance(supabase: SB, ownerId: string, st
     has_displacement: teaExplained > 0.001 || creamerExplained > 0.001,
   }
 
-  return { store, year, month, threshold, rows, unmapped, over_count: rows.filter(r => r.over).length, total_loss, cross_checks: crossChecks, possibility }
+  return { store, year, month, threshold, source, ivt_coverage, rows, unmapped, over_count: rows.filter(r => r.over).length, total_loss, cross_checks: crossChecks, possibility }
 }
