@@ -16,7 +16,7 @@
  *   TRAIWAN_DAYS_AHEAD（預設 150）掃描未來天數
  */
 
-import { chromium, Page } from 'playwright'
+import { chromium, Page, BrowserContext } from 'playwright'
 import { ImapFlow } from 'imapflow'
 import { simpleParser } from 'mailparser'
 import { createClient } from '@supabase/supabase-js'
@@ -205,6 +205,38 @@ async function getInPage(page: Page, url: string): Promise<string> {
   }, url)
 }
 
+// ─── session 重用：登入後的 cookie 存 Supabase，下次直接帶入，失效才重登 ────────
+// 把每 2 小時一次的「必登入」降到「cookie 過期才登入」，大幅減少登入次數＝降低被鎖號風險。
+function sessionKey(): string { return `traiwan:${process.env.TRAIWAN_USER_ID || 'default'}` }
+function sessionAdmin() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY
+  if (!url || !key) return null
+  return createClient(url, key, { auth: { persistSession: false } })
+}
+async function loadSavedState(): Promise<Record<string, unknown> | undefined> {
+  const admin = sessionAdmin(); if (!admin) return undefined
+  try {
+    const { data } = await admin.from('automation_sessions').select('storage_state').eq('key', sessionKey()).maybeSingle()
+    if (data?.storage_state) { console.log('♻ 載入已存 TRAIWAN session'); return data.storage_state as Record<string, unknown> }
+  } catch (e) { console.log('⚠ 讀取 session 失敗：', String(e)) }
+  return undefined
+}
+async function saveState(context: BrowserContext): Promise<void> {
+  const admin = sessionAdmin(); if (!admin) return
+  try {
+    const state = await context.storageState()
+    await admin.from('automation_sessions').upsert(
+      { key: sessionKey(), storage_state: state, updated_at: new Date().toISOString() }, { onConflict: 'key' })
+    console.log('💾 已更新 TRAIWAN session cookie')
+  } catch (e) { console.log('⚠ 儲存 session 失敗：', String(e)) }
+}
+// 以同 session 打一支需登入的 API（已售清單）判斷 cookie 是否仍有效
+async function sessionValid(page: Page): Promise<boolean> {
+  try { const xml = await postInPage(page, SOLD_LIST_URL, { date: TODAY }); return /SUCCESS/i.test(xml) }
+  catch { return false }
+}
+
 // ─── 擷取 ────────────────────────────────────────────────────────────────────
 
 async function scrape(): Promise<{ records: TraiwanBooking[]; okDays: number; outDiag: OutDiag }> {
@@ -212,10 +244,12 @@ async function scrape(): Promise<{ records: TraiwanBooking[]; okDays: number; ou
     headless: false,
     args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-blink-features=AutomationControlled', '--disable-dev-shm-usage'],
   })
+  const savedState = await loadSavedState()
   const context = await browser.newContext({
     locale: 'zh-TW', timezoneId: TZ,
     userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
     viewport: { width: 1280, height: 800 },
+    ...(savedState ? { storageState: savedState as unknown as Awaited<ReturnType<BrowserContext['storageState']>> } : {}),
   })
   await context.addInitScript(() => {
     Object.defineProperty(navigator, 'webdriver', { get: () => false })
@@ -225,9 +259,17 @@ async function scrape(): Promise<{ records: TraiwanBooking[]; okDays: number; ou
   const page = await context.newPage()
 
   try {
-    await login(page)
-    // 進日曆頁，確立該路徑 session
+    // 先用帶入的 cookie 試探；有效就略過登入（省 reCAPTCHA＋Gmail 驗證碼），失效才完整登入
     await page.goto(CALENDAR_URL, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => {})
+    let authed = savedState ? await sessionValid(page) : false
+    if (authed) {
+      console.log('♻ 既有 session 有效，略過登入')
+    } else {
+      await login(page)
+      await page.goto(CALENDAR_URL, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => {})
+      authed = await sessionValid(page)
+    }
+    if (authed) await saveState(context)   // 存/更新 cookie，延續 rolling session
     await page.waitForTimeout(1000)
 
     // 逐日掃描已售清單 → 以內部訂單 id 聚合
@@ -257,14 +299,18 @@ async function scrape(): Promise<{ records: TraiwanBooking[]; okDays: number; ou
         const payment = tag(b, 'payment')
 
         // 多房一張訂單：以 訂單+房型 聚合，避免同單多房只留第一間
+        // room_price 為「單晚」房價 → 累加每一晚（含多房多晚），得整筆住宿總額
+        const nightPrice = priceStr ? Number(priceStr) : null
         const key = `${order}|${roomName}`
         const prev = byOrder.get(key)
-        if (prev) { prev.dates.add(date) }
-        else {
+        if (prev) {
+          prev.dates.add(date)
+          if (nightPrice != null) prev.room_price = (prev.room_price ?? 0) + nightPrice
+        } else {
           byOrder.set(key, {
             traiwan_order: order, room_name: roomName, guest_name: guest, guest_phone: phone,
             source, platform: mapTraiwanPlatform(source),
-            room_price: priceStr ? Number(priceStr) : null,
+            room_price: nightPrice,
             paid: payment === 'BACK_PAYMENT_PAID',
             dates: new Set([date]),
           })
@@ -293,8 +339,10 @@ async function scrape(): Promise<{ records: TraiwanBooking[]; okDays: number; ou
         channel_id = (html.match(/<channel_order_id>\s*(?:<!\[CDATA\[)?\s*([0-9]{4,})/i) ?? [])[1] ?? ''
         const text = stripTags(html)
         if (!channel_id) channel_id = (text.match(/通路訂單\s*編號[^0-9]*([0-9]{4,})/) ?? [])[1] ?? ''
-        const pax = text.match(/入住旅客[：:]\s*(\d+)\s*位/)
-        num_guests = pax ? Number(pax[1]) : null
+        // 入住旅客：「3位成人」或「2位成人 1位兒童」→ 取成人數，有兒童一併加總。
+        // 此資訊在詳情頁的 <script>/XML 區塊，stripTags 會整段移除，故直接在原始 html 上比對。
+        const pax = html.match(/入住旅客[：:]\s*(\d+)\s*位(?:成人)?(?:[^0-9<]*?(\d+)\s*位(?:兒童|孩童|小孩))?/)
+        num_guests = pax ? Number(pax[1]) + (pax[2] ? Number(pax[2]) : 0) : null
         const note = text.match(/備註\s*(.{0,120}?)\s*(?:入住旅客|後台備註|若想以 ?Email|Agoda|訂單資訊|$)/)
         special = (note?.[1] ?? '').trim()
         detailCache.set(acc.traiwan_order, { channel_id, num_guests, special })

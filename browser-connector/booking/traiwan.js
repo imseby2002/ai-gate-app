@@ -69,8 +69,10 @@
     // 通路訂單編號在內嵌 XML 標籤 <channel_order_id>；退回純文字備援
     let channel_id = (html.match(/<channel_order_id>\s*(?:<!\[CDATA\[)?\s*([0-9]{4,})/i) || [])[1] || '';
     if (!channel_id) channel_id = (t.match(/通路訂單\s*編號[^0-9]*([0-9]{4,})/) || [])[1] || '';
-    const pax = t.match(/入住旅客[：:]\s*(\d+)\s*位/);
-    const num_guests = pax ? Number(pax[1]) : null;
+    // 入住旅客：「3位成人」或「2位成人 1位兒童」→ 取成人數，有兒童一併加總。
+    // 此資訊在詳情頁 <script>/XML 區塊，textContent 可能不含，故直接在原始 html 上比對。
+    const pax = html.match(/入住旅客[：:]\s*(\d+)\s*位(?:成人)?(?:[^0-9<]*?(\d+)\s*位(?:兒童|孩童|小孩))?/);
+    const num_guests = pax ? Number(pax[1]) + (pax[2] ? Number(pax[2]) : 0) : null;
     const note = t.match(/備註\s*(.{0,120}?)\s*(?:入住旅客|後台備註|若想以 ?Email|訂單資訊|房型|入住日期|$)/);
     let special = (note?.[1] || '').trim();
     if (special === '無') special = '';
@@ -86,8 +88,11 @@
       try { xml = await postForm(SOLD_LIST_URL, { date }); } catch { continue; }
       for (const r of parseSoldList(xml)) {
         const prev = byOrder.get(r.order);
-        if (prev) prev.dates.add(date);
-        else byOrder.set(r.order, { ...r, dates: new Set([date]) });
+        if (prev) {
+          prev.dates.add(date);
+          // room_price 為單晚價 → 累加每一晚得整筆住宿總額
+          if (r.room_price != null) prev.room_price = (prev.room_price ?? 0) + r.room_price;
+        } else byOrder.set(r.order, { ...r, dates: new Set([date]) });
       }
       if (i % 10 === 0) onProgress(`掃描日期 ${date}（已找到 ${byOrder.size} 筆）`);
     }
