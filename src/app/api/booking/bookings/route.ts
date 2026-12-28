@@ -1,7 +1,9 @@
 import { fireItineraryChange } from '@/lib/marketing/group-notify'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { getBnbContext } from '@/lib/bnb/context'
+import { checkTraiwanConflict } from '@/lib/booking/traiwan-availability'
 import { syncDailyRecordForBooking, clearDailyRecordForDeletedBooking } from '@/lib/booking/daily-sync'
 import { findOrCreateOrder, autoBookingNo, AUTO_BOOKING_NO_PREFIX } from '@/lib/booking/orders'
 
@@ -98,6 +100,27 @@ export async function POST(req: NextRequest) {
   if (!pbid) {
     const { data: prev } = existingId ? await supabase.from('bookings').select('platform_booking_id').eq('id', existingId).maybeSingle() : { data: null }
     finalPbid = prev?.platform_booking_id || autoBookingNo()
+  }
+
+  // 下訂即時查（後台手動直訂）：只對 manual/direct 的新直訂查 TRAIWAN 擋跨通路超賣；
+  // OTA/通路匯入不查（它們本來就在 TRAIWAN）。body.force=true 可由後台人員強制覆寫。
+  // 用 admin client 才讀得到 service-role 專用的 automation_sessions；fail-open：查不到不擋。
+  if ((platform === 'manual' || platform === 'direct') && !body.force && property_id && status !== 'cancelled') {
+    try {
+      const admin = createAdminClient()
+      const { data: prop } = await admin.from('properties').select('name').eq('id', property_id).single()
+      if (prop?.name) {
+        const tw = await checkTraiwanConflict(admin, {
+          userId: ctx.ownerId, propertyName: prop.name, checkIn: check_in, checkOut: check_out,
+        })
+        if (tw.conflict) {
+          return NextResponse.json({
+            error: 'TRAIWAN 顯示此房型所選日期已被預訂（通路已售）。確認無誤要強制建立，請加 force。',
+            conflict: 'traiwan',
+          }, { status: 409 })
+        }
+      }
+    } catch { /* 即時查異常不擋 */ }
   }
 
   // 訂單資料結構重整第二階段：不管是不是多房型，每一筆房型明細都要掛在一張真正
