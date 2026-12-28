@@ -172,7 +172,7 @@ async function autoGrab(url) {
 chrome.alarms.onAlarm.addListener(async alarm => {
   if (alarm.name === 'keepAlive') {
     const cfg = await chrome.storage.local.get([
-      'otaEnabled', 'autoOpenOta',
+      'otaEnabled',
       ...OTA_PLATFORMS.map(p => `otaPageUrl_${p}`),
     ]);
     if (cfg.otaEnabled === false) return;   // 關閉各大平台抓單 → 不保活、不自動開
@@ -182,8 +182,8 @@ chrome.alarms.onAlarm.addListener(async alarm => {
     for (const tab of openTabs) {
       if (tab.id != null) chrome.tabs.sendMessage(tab.id, { type: 'keep_alive' }).catch(() => {});
     }
-    // 自動開啟（預設開）：對「沒有開著分頁」且已記住訂單頁網址的平台，背景開一下抓單再關
-    if (cfg.autoOpenOta !== false) {
+    // 抓單開啟即自動開：對「沒有開著分頁」且已記住訂單頁網址的平台，背景開一下抓單再關
+    {
       for (const plat of OTA_PLATFORMS) {
         if (openPlatforms.has(plat)) continue;        // 已有使用者的分頁 → 不重複開
         const url = cfg[`otaPageUrl_${plat}`];

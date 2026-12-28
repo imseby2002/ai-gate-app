@@ -3,11 +3,10 @@ const statusEl = $('status');
 function setStatus(msg, cls) { statusEl.textContent = msg; statusEl.className = 'muted ' + (cls || ''); }
 
 async function load() {
-  const s = await chrome.storage.local.get(['apiBase', 'keepAliveMin', 'token', 'lastSync', 'lastResult', 'lastError', 'lastErrorAt', 'loggedOut', 'otaEnabled', 'autoOpenOta', 'traiwanAutoEnabled', 'traiwanAutoMin']);
+  const s = await chrome.storage.local.get(['apiBase', 'keepAliveMin', 'token', 'lastSync', 'lastResult', 'lastError', 'lastErrorAt', 'loggedOut', 'otaEnabled', 'traiwanAutoEnabled', 'traiwanAutoMin']);
   $('apiBase').value = s.apiBase || '';
   $('keepAliveMin').value = s.keepAliveMin || 10;
-  $('otaEnabled').checked = s.otaEnabled !== false;        // 預設開（唯讀抓單）
-  $('autoOpenOta').checked = s.autoOpenOta !== false;      // 預設開（背景自動開訂單頁抓單）
+  $('otaEnabled').checked = s.otaEnabled !== false;        // 預設開（唯讀抓單＋自動開訂單頁）
   $('traiwanAutoEnabled').checked = s.traiwanAutoEnabled === true; // 預設關（會寫入 TRAIWAN）
   $('traiwanAutoMin').value = s.traiwanAutoMin || 15;
   const bits = [];
@@ -27,7 +26,6 @@ $('save').onclick = async () => {
     apiBase: $('apiBase').value.trim(),
     keepAliveMin: Math.max(5, parseInt($('keepAliveMin').value) || 10),
     otaEnabled: $('otaEnabled').checked,
-    autoOpenOta: $('autoOpenOta').checked,
     traiwanAutoEnabled: $('traiwanAutoEnabled').checked,
     traiwanAutoMin: Math.max(5, parseInt($('traiwanAutoMin').value) || 15),
     lastError: null,
