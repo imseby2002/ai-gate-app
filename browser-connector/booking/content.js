@@ -42,6 +42,7 @@ window.addEventListener('message', ev => {
     buffer.push({ url: d.url, body: d.body, at: Date.now() });
     while (buffer.length > MAX_BUF) buffer.shift();
     scheduleParse();
+    scheduleCsParse();
   } else if (d.__aigate_req === 'aigate-capture') {
     reqBuffer.push({ url: d.url, method: d.method, body: d.body, headers: d.headers });
     while (reqBuffer.length > MAX_REQ) reqBuffer.shift();
@@ -234,6 +235,53 @@ function reportOrderPage() {
     reportedUrl = url;
     chrome.runtime.sendMessage({ type: 'order_page', platform: PLATFORM, url }).catch(() => {});
   } catch (e) {}
+}
+// ───────── 客服入站：讀 Booking 收件匣的「客人訊息」推送到 AI-GATE（擬稿，不自動送）─────────
+// Booking 訊息走 GraphQL：收件匣列表 data.chatConversation.listConversations、
+// 單一對話 data.chatConversation.singleConversation。只擷取 sender=GUEST 的訊息。
+function extractCsMessages() {
+  const out = [];
+  for (const item of buffer) {
+    const cc = item?.body?.data?.chatConversation;
+    if (!cc) continue;
+    const list = cc.listConversations?.conversations;
+    if (Array.isArray(list)) {
+      for (const c of list) {
+        const lm = c.lastMessage, a = c.attributes || {};
+        if (lm && lm.sender?.participantType === 'GUEST' && lm.messageId) {
+          out.push({ reservationId: a.reservationId || '', guestName: a.guestName || '', messageId: lm.messageId, content: lm.content || '', created: lm.created || '', sender: 'GUEST' });
+        }
+      }
+    }
+    const sc = cc.singleConversation;
+    if (sc?.messages) {
+      const a = sc.conversation?.attributes || {};
+      for (const msg of sc.messages) {
+        if (msg?.sender?.participantType !== 'GUEST' || !msg.messageId) continue;
+        out.push({ reservationId: a.reservationId || '', guestName: a.guestName || '', messageId: msg.messageId, content: msg.content || '', created: msg.created || '', sender: 'GUEST' });
+      }
+    }
+  }
+  const map = new Map();
+  for (const m of out) map.set(m.messageId, m);  // 去重
+  return [...map.values()];
+}
+let sentCsKeys = new Set();
+let csParseTimer = null;
+function scheduleCsParse() {
+  if (PLATFORM !== 'booking_com') return;   // 目前只支援 Booking 訊息
+  clearTimeout(csParseTimer);
+  csParseTimer = setTimeout(pushCsMessages, 2600);
+}
+function pushCsMessages() {
+  if (!alive() || PLATFORM !== 'booking_com' || !OTA_ENABLED) return 0;
+  try {
+    const fresh = extractCsMessages().filter(m => !sentCsKeys.has(m.messageId));
+    if (!fresh.length) return 0;
+    fresh.forEach(m => sentCsKeys.add(m.messageId));
+    chrome.runtime.sendMessage({ type: 'cs_messages', platform: PLATFORM, messages: fresh }).catch(() => {});
+    return fresh.length;
+  } catch (e) { return 0; }
 }
 function pushNew(force) {
   if (!alive()) return 0;

@@ -119,6 +119,20 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       // content.js 在確認「這是訂單頁」(攔到列表 API) 後回報網址，供背景自動開分頁抓單
       await chrome.storage.local.set({ [`otaPageUrl_${msg.platform}`]: msg.url });
       sendResponse({ ok: true });
+    } else if (msg?.type === 'cs_messages' && Array.isArray(msg.messages) && msg.messages.length) {
+      // 客服入站：OTA 收件匣的客人訊息 → AI-GATE 擬稿（不自動送）
+      const { apiBase, token } = await cfg();
+      if (!apiBase || !token) { sendResponse({ ok: false, error: '尚未設定 API 位址或配對 token' }); return; }
+      try {
+        const res = await fetch(`${apiBase.replace(/\/$/, '')}/api/connector/cs/ingest`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ platform: msg.platform, messages: msg.messages }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) { sendResponse({ ok: false, error: data.error || `HTTP ${res.status}` }); }
+        else { await chrome.storage.local.set({ lastCsIngest: Date.now(), lastCsResult: data }); sendResponse({ ok: true, data }); }
+      } catch (e) { sendResponse({ ok: false, error: String(e) }); }
     } else {
       sendResponse({ ok: false, error: 'unknown message' });
     }
