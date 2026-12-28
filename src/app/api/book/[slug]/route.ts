@@ -3,6 +3,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { computeStayPrice } from '@/lib/booking/pricing'
 import { confirmPublicBooking } from '@/lib/booking/public-booking-confirm'
 import { availablePaymentMethods } from '@/lib/booking/payment'
+import { checkTraiwanConflict } from '@/lib/booking/traiwan-availability'
 
 type Admin = ReturnType<typeof createAdminClient>
 
@@ -113,6 +114,18 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ slu
   if (payMethod === 'card' && !(Math.round(Number(totalPrice) || 0) >= 1)) {
     return NextResponse.json({ error: '此房型目前無法線上刷卡，請選擇其他付款方式' }, { status: 400 })
   }
+
+  // 下訂即時查：本地 bookings 可能還沒同步到最新 OTA 單，查 TRAIWAN 擋跨通路超賣。
+  // 查不到（無 session/逾時）一律放行，不因基礎設施問題擋真客人（fail-open）。
+  try {
+    const { data: prop } = await admin.from('properties').select('name').eq('id', property_id).single()
+    if (prop?.name) {
+      const tw = await checkTraiwanConflict(admin, {
+        userId: profile.user_id, propertyName: prop.name, checkIn: check_in, checkOut: check_out,
+      })
+      if (tw.conflict) return NextResponse.json({ error: '該房型在所選日期已被預訂' }, { status: 409 })
+    }
+  } catch { /* 即時查異常不擋客人 */ }
 
   // Atomic availability-check + insert (advisory-locked per property → no double booking)
   const { data: booking, error } = await admin.rpc('create_public_booking', {
