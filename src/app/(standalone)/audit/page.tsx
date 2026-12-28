@@ -126,8 +126,9 @@ function useUpload(url: string, extra: () => Record<string, string>, onDone: () 
   return { ref, msg, busy, upload }
 }
 
-interface VarRow { material_code: string; material_name: string; unit: string; expected: number; actual: number; recipe_theo: number; remaining: number; diff: number; pct: number | null; over: boolean; price: number; money_loss: number }
+interface VarRow { material_code: string; material_name: string; unit: string; expected: number; actual: number; recipe_theo: number; remaining: number; diff: number; pct: number | null; over: boolean; price: number; money_loss: number; adjust?: number | null; waste?: number | null }
 interface Analysis {
+  source?: 'file' | 'ivt' | null; ivt_coverage?: { first_day: string | null; last_day: string | null; day_count: number; rolled_monthly: boolean } | null
   threshold: number; over_count: number; total_loss: number; rows: VarRow[]
   unmapped: { product_code: string; product_name: string; qty: number }[]
   cross_checks: { configured: boolean; cups_sold: number; cup_used: number | null; cup_diff: number | null; tea_used: number | null; creamer_used: number | null; ratio_actual: number | null; ratio_recipe: number | null; implied_cups_tea: number | null; implied_cups_creamer: number | null }
@@ -180,6 +181,13 @@ function AnalysisTab({ store, year, month }: { store: string; year: number; mont
       </div>
 
       {showCfg && <SettingsPanel onSaved={load} />}
+
+      {data.source === 'ivt' && (
+        <p className="text-xs text-gray-500">{t('ivtSourceNote', {
+          range: data.ivt_coverage?.first_day ? `${data.ivt_coverage.first_day} ~ ${data.ivt_coverage.last_day}` : '—',
+          days: data.ivt_coverage?.day_count ?? 0,
+        })}</p>
+      )}
 
       {cc.configured && (
         <Card className="p-3 text-sm grid sm:grid-cols-3 gap-2">
@@ -237,7 +245,7 @@ function AnalysisTab({ store, year, month }: { store: string; year: number; mont
                 <td className="py-1 pr-2">{r.material_name}{r.over && <span className="ml-1 text-[11px] text-red-600">{t('over')}</span>}</td>
                 <td className="pr-2 text-gray-400">{r.unit}</td>
                 <td className="pr-2 text-right tabular-nums text-gray-500">{fmt(r.expected, locale)}</td>
-                <td className="pr-2 text-right tabular-nums">{fmt(r.actual, locale)}</td>
+                <td className="pr-2 text-right tabular-nums" title={r.adjust != null ? t('ivtActualTitle', { adjust: fmt(r.adjust, locale), waste: fmt(r.waste ?? 0, locale) }) : undefined}>{fmt(r.actual, locale)}</td>
                 <td className={`pr-2 text-right tabular-nums ${r.diff > 0 ? 'text-red-600' : r.diff < 0 ? 'text-emerald-600' : ''}`}>{fmt(r.diff, locale)}</td>
                 <td className={`pr-2 text-right tabular-nums ${r.over ? 'text-red-600 font-medium' : 'text-gray-500'}`}>{pctStr(r.pct)}</td>
                 <td className={`pr-2 text-right tabular-nums ${r.money_loss > 0 ? 'text-red-600' : 'text-gray-400'}`}>{fmt(r.money_loss, locale)}</td>

@@ -6203,6 +6203,8 @@
     "anomalyListTitle": "Hàng bất thường ({n} mục, vượt ngưỡng)",
     "anomalyOverUsed": "Dùng nhiều hơn mức chuẩn (có thể thiếu hụt, lãng phí hoặc hủy chưa ghi)",
     "anomalyUnderUsed": "Dùng ít hơn mức chuẩn (có thể thiếu doanh số hoặc kiểm kê dư)",
+    "ivtSourceNote": "Nguồn: IVT Connector {range} ({days} ngày). Thực dùng = Xuất bán POS + điều chỉnh kiểm kê (thiếu − thừa) + hủy.",
+    "ivtActualTitle": "Điều chỉnh kiểm kê {adjust} · Hủy {waste}",
     "anomalyNone": "Tất cả hàng trong mức {pct}% — không có bất thường",
     "onlyAnomalies": "Chỉ hiện hàng bất thường"
   },
