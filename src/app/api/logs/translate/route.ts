@@ -13,16 +13,55 @@ const hash = (s: string) => crypto.createHash('sha1').update(s).digest('hex').sl
 type Admin = ReturnType<typeof createAdminClient>
 type Tr = { title: string; summary: string; src: string }
 
-async function translate(title: string, summary: string, target: string): Promise<{ title: string; summary: string }> {
+const CHUNK = 2500
+
+// 依空行切段，每段不超過 CHUNK 字（長報告一次翻容易被截斷或被模型原樣吐回）
+function chunks(text: string): string[] {
+  const out: string[] = []
+  let cur = ''
+  for (const para of text.split(/(\n\s*\n)/)) {
+    if (cur.length + para.length > CHUNK && cur.trim()) { out.push(cur); cur = '' }
+    if (para.length > CHUNK) {
+      for (const line of para.split('\n')) {
+        if (cur.length + line.length + 1 > CHUNK && cur.trim()) { out.push(cur); cur = '' }
+        cur += (cur ? '\n' : '') + line
+      }
+    } else cur += para
+  }
+  if (cur.trim()) out.push(cur)
+  return out
+}
+
+// 檢查譯文是否真的是目標語言（翻成中文卻還是越南文就視為失敗，不寫入快取）
+function looksTranslated(src: string, out: string, target: string) {
+  if (!out.trim()) return false
+  if (target === 'zh-TW') {
+    const cjk = (out.match(/[\u4e00-\u9fff]/g) ?? []).length
+    const letters = (out.match(/[\p{L}]/gu) ?? []).length
+    return letters === 0 || cjk / letters > 0.3
+  }
+  return out.trim() !== src.trim() || !/[\u4e00-\u9fff]/.test(src)
+}
+
+async function translateText(text: string, target: string): Promise<string> {
+  if (!text.trim()) return text
   const res = await chainText('translate', {
-    system: `你是專業翻譯。把使用者給的 JSON 內 title 與 summary 翻成${LANGS[target]}，保留原本的條列、換行、數字、品牌與人名；已經是目標語言的部分照原樣保留；不要加任何說明。只輸出 JSON：{"title":"...","summary":"..."}`,
+    system: `你是專業翻譯。把使用者給的文字完整翻成${LANGS[target]}，逐段翻譯不可省略，保留原本的條列符號、換行、數字、金額、日期、品牌與人名；已經是目標語言的句子照原樣保留。只輸出譯文，不要加任何說明或引號。`,
     maxOutputTokens: 4000,
-    messages: [{ role: 'user', content: JSON.stringify({ title, summary }) }],
+    messages: [{ role: 'user', content: text }],
   })
-  const raw = res.text.trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim()
-  const m = raw.match(/\{[\s\S]*\}/)
-  const j = JSON.parse(m ? m[0] : raw) as { title?: string; summary?: string }
-  return { title: String(j.title ?? title).trim() || title, summary: String(j.summary ?? summary).trim() || summary }
+  const out = res.text.trim().replace(/^```[a-z]*\n?/i, '').replace(/```$/, '').trim()
+  if (!looksTranslated(text, out, target)) throw new Error('translation not in target language')
+  return out
+}
+
+async function translate(title: string, summary: string, target: string): Promise<{ title: string; summary: string }> {
+  const parts = chunks(summary)
+  const [t, ...ps] = await Promise.all([
+    title.trim() ? translateText(title, target).catch(() => title) : Promise.resolve(title),
+    ...parts.map(c => translateText(c, target)),
+  ])
+  return { title: t || title, summary: parts.length ? ps.join('\n\n') : summary }
 }
 
 // POST /api/logs/translate
