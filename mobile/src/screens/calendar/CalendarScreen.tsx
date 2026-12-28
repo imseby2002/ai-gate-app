@@ -29,6 +29,8 @@ interface Booking {
   currency: string
   properties?: { name: string } | null
   property_id: string | null
+  special_requests?: string | null
+  notes?: string | null
 }
 
 interface Property {
@@ -120,6 +122,8 @@ interface EditForm {
   total_price: string
   num_guests: string
   extra_beds: string
+  special_requests: string
+  notes: string
 }
 
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六']
@@ -392,6 +396,7 @@ export default function CalendarScreen() {
     id: '', guest_name: '', guest_phone: '',
     check_in: '', check_out: '', platform: 'direct',
     status: 'confirmed', total_price: '', num_guests: '1', extra_beds: '0',
+    special_requests: '', notes: '',
   })
   const [editSaving, setEditSaving] = useState(false)
 
@@ -407,6 +412,8 @@ export default function CalendarScreen() {
       total_price: bk.total_price != null ? String(bk.total_price) : '',
       num_guests: String(bk.num_guests || 1),
       extra_beds: String(bk.extra_beds ?? 0),
+      special_requests: bk.special_requests || '',
+      notes: bk.notes || '',
     })
     setEditOpen(true)
   }
@@ -431,6 +438,8 @@ export default function CalendarScreen() {
           total_price: editForm.total_price ? parseFloat(editForm.total_price) : null,
           num_guests: parseInt(editForm.num_guests) || 1,
           extra_beds: parseInt(editForm.extra_beds) || 0,
+          special_requests: editForm.special_requests.trim() || null,
+          notes: editForm.notes.trim() || null,
         }),
       })
       const d = await res.json()
@@ -1177,6 +1186,30 @@ export default function CalendarScreen() {
                     )
                   })}
                 </ScrollView>
+              </View>
+
+              {/* 旅客特殊需求 */}
+              <View style={styles.inputGroup}>
+                <Text style={styles.inputLabel}>旅客特殊需求</Text>
+                <TextInput
+                  style={[styles.textInput, { minHeight: 64, textAlignVertical: 'top' }]}
+                  multiline
+                  placeholder="例如：需要嬰兒床、晚到、素食…"
+                  value={editForm.special_requests}
+                  onChangeText={(v) => setEditForm((f) => ({ ...f, special_requests: v }))}
+                />
+              </View>
+
+              {/* 內部備註 */}
+              <View style={styles.inputGroup}>
+                <Text style={styles.inputLabel}>內部備註</Text>
+                <TextInput
+                  style={[styles.textInput, { minHeight: 64, textAlignVertical: 'top' }]}
+                  multiline
+                  placeholder="僅後台可見"
+                  value={editForm.notes}
+                  onChangeText={(v) => setEditForm((f) => ({ ...f, notes: v }))}
+                />
               </View>
             </ScrollView>
 
