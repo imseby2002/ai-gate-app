@@ -115,6 +115,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       notify('後台已登出', `連接器偵測到 ${p} 後台已登出，請手動重新登入以繼續同步。`);
       await chrome.storage.local.set({ loggedOut: true, loggedOutAt: Date.now(), loggedOutPlatform: p });
       sendResponse({ ok: true });
+    } else if (msg?.type === 'order_page' && msg.platform && msg.url) {
+      // content.js 在確認「這是訂單頁」(攔到列表 API) 後回報網址，供背景自動開分頁抓單
+      await chrome.storage.local.set({ [`otaPageUrl_${msg.platform}`]: msg.url });
+      sendResponse({ ok: true });
     } else {
       sendResponse({ ok: false, error: 'unknown message' });
     }
@@ -142,13 +146,50 @@ const OTA_TAB_URLS = [
 ];
 const TRAIWAN_TAB_URLS = ['https://pms.traiwan.com/*'];
 
+const OTA_PLATFORMS = ['booking_com', 'agoda', 'trip_com', 'asiayo', 'expedia'];
+function hostPlatform(url = '') {
+  if (url.includes('booking.com')) return 'booking_com';
+  if (url.includes('agoda.com')) return 'agoda';
+  if (url.includes('trip.com') || url.includes('ctrip.com')) return 'trip_com';
+  if (url.includes('asiayo.com')) return 'asiayo';
+  if (url.includes('expediapartnercentral.com')) return 'expedia';
+  return null;
+}
+// FABI 式：背景開訂單頁 → 等 content.js 載入/攔截/自動推送 → 關掉。使用者不必自己開著分頁。
+async function autoGrab(url) {
+  let tab = null;
+  try {
+    tab = await chrome.tabs.create({ url, active: false });
+    await chrome.tabs.update(tab.id, { autoDiscardable: false }).catch(() => {});
+    await new Promise(r => setTimeout(r, 40000));  // 給足 SPA 載入＋攔截＋節流推送的時間
+  } catch (e) {
+    // 開分頁失敗就略過，不影響其他平台
+  } finally {
+    if (tab?.id != null) chrome.tabs.remove(tab.id).catch(() => {});
+  }
+}
+
 chrome.alarms.onAlarm.addListener(async alarm => {
   if (alarm.name === 'keepAlive') {
-    const { otaEnabled } = await chrome.storage.local.get(['otaEnabled']);
-    if (otaEnabled === false) return;   // 關閉各大平台抓單 → 不保活刷新
-    const tabs = await chrome.tabs.query({ url: OTA_TAB_URLS });
-    for (const tab of tabs) {
+    const cfg = await chrome.storage.local.get([
+      'otaEnabled', 'autoOpenOta',
+      ...OTA_PLATFORMS.map(p => `otaPageUrl_${p}`),
+    ]);
+    if (cfg.otaEnabled === false) return;   // 關閉各大平台抓單 → 不保活、不自動開
+    // 使用者已開著的分頁：維持保活刷新（用他自己的分頁，優先）
+    const openTabs = await chrome.tabs.query({ url: OTA_TAB_URLS });
+    const openPlatforms = new Set(openTabs.map(t => hostPlatform(t.url)).filter(Boolean));
+    for (const tab of openTabs) {
       if (tab.id != null) chrome.tabs.sendMessage(tab.id, { type: 'keep_alive' }).catch(() => {});
+    }
+    // 自動開啟（預設開）：對「沒有開著分頁」且已記住訂單頁網址的平台，背景開一下抓單再關
+    if (cfg.autoOpenOta !== false) {
+      for (const plat of OTA_PLATFORMS) {
+        if (openPlatforms.has(plat)) continue;        // 已有使用者的分頁 → 不重複開
+        const url = cfg[`otaPageUrl_${plat}`];
+        if (!url) continue;                            // 尚未記住該平台訂單頁網址（需先手動開一次）
+        await autoGrab(url);                           // 逐一開（不並行，較不像機器人）
+      }
     }
   } else if (alarm.name === 'traiwanAuto') {
     const { traiwanAutoEnabled } = await chrome.storage.local.get(['traiwanAutoEnabled']);
