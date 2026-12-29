@@ -63,6 +63,8 @@ export async function POST(req: NextRequest) {
   for (const m of messages) {
     // 只處理客人（GUEST）訊息；自己（PARTNER）的不擬稿
     if (!m?.messageId || m.sender !== 'GUEST') { result.skipped++; continue }
+    // 必須有訂單號才建草稿：無訂單號無法辨識是誰、也無法經連接器回覆（跳過避免無名草稿）
+    if (!m.reservationId) { result.skipped++; continue }
     // 去重：同一則訊息只處理一次
     const { data: exist } = await admin.from('connector_cs_messages')
       .select('id').eq('user_id', userId).eq('message_id', m.messageId).maybeSingle()
