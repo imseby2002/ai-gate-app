@@ -283,6 +283,57 @@ function pushCsMessages() {
     return fresh.length;
   } catch (e) { return 0; }
 }
+
+// ───────── 客服出站：在 Booking 訊息頁用 postFreeTextMessage 送出房東回覆（重放 GraphQL）─────────
+const POST_FREE_TEXT_QUERY = 'mutation postFreeTextMessage($input: ChatPostFreeTextMessageInput!) {\n  chatMessage {\n    postFreeTextMessage(input: $input) {\n      message {\n        created\n        content\n        messageId\n        type\n        sender { participantType __typename }\n        __typename\n      }\n      __typename\n    }\n    __typename\n  }\n}\n';
+function latestGraphqlUrl() {
+  for (let i = buffer.length - 1; i >= 0; i--) { const u = buffer[i]?.url || ''; if (/\/dml\/graphql\.json/i.test(u)) return u; }
+  for (let i = reqBuffer.length - 1; i >= 0; i--) { const u = reqBuffer[i]?.url || ''; if (/\/dml\/graphql\.json/i.test(u)) return u; }
+  return null;
+}
+// 優先用「剛剛攔到的真實送出請求」當模板（query/actor/headers 最準），只替換文字與對話 id
+function findSendTemplate() {
+  for (let i = reqBuffer.length - 1; i >= 0; i--) {
+    const r = reqBuffer[i]; const b = r?.body;
+    if (b && b.operationName === 'postFreeTextMessage' && b.variables?.input) return r;
+  }
+  return null;
+}
+async function csSend(productId, content) {
+  if (PLATFORM !== 'booking_com') return { ok: false, error: '僅支援 Booking' };
+  if (!productId || !content) return { ok: false, error: '缺對話 id 或內容' };
+  const tpl = findSendTemplate();
+  const url = (tpl && tpl.url) || latestGraphqlUrl();
+  if (!url) return { ok: false, error: '找不到 graphql 連線，請開著 Booking 訊息頁' };
+  let bodyObj, headers = { 'content-type': 'application/json' };
+  if (tpl && tpl.body) {
+    bodyObj = JSON.parse(JSON.stringify(tpl.body));
+    bodyObj.variables.input.content = String(content);
+    bodyObj.variables.input.conversationReference = Object.assign(
+      { productType: 'POST_BOOKING', verticalType: 'ACCOMMODATION' },
+      bodyObj.variables.input.conversationReference || {}, { productId: String(productId) });
+    bodyObj.variables.input.idempotency = String(productId) + '-' + Date.now();
+    bodyObj.variables.input.attachmentIds = [];
+    if (tpl.headers) headers = Object.assign({}, tpl.headers, { 'content-type': 'application/json' });
+  } else {
+    const hotelId = (url.match(/[?&]hotel_id=(\d+)/) || [])[1] || '';
+    bodyObj = { operationName: 'postFreeTextMessage', variables: { input: {
+      conversationReference: { productId: String(productId), productType: 'POST_BOOKING', verticalType: 'ACCOMMODATION' },
+      actor: { actorId: hotelId, actorType: 'HOTEL' },
+      idempotency: String(productId) + '-' + Date.now(), content: String(content), attachmentIds: [],
+    } }, extensions: {}, query: POST_FREE_TEXT_QUERY };
+  }
+  window.postMessage({ __aigate_cmd: 'aigate-capture', action: 'refetch', url, method: 'POST', headers, body: bodyObj }, '*');
+  // 等回應確認送出（postFreeTextMessage.message.content 等於我們送的內容）
+  for (let t = 0; t < 30; t++) {
+    await new Promise(r => setTimeout(r, 200));
+    for (let i = buffer.length - 1; i >= 0; i--) {
+      const resp = buffer[i]?.body?.data?.chatMessage?.postFreeTextMessage?.message;
+      if (resp && resp.content === String(content)) return { ok: true, messageId: resp.messageId };
+    }
+  }
+  return { ok: false, error: '送出後未取得確認回應' };
+}
 function pushNew(force) {
   if (!alive()) return 0;
   if (!force && !OTA_ENABLED) return 0;   // 自動推送：關閉抓單時停止（手動 force 仍可）
@@ -526,6 +577,10 @@ chrome.runtime.onMessage.addListener((msg, _s, send) => {
       sendReconcile();
       send?.({ ok: true, platform: PLATFORM, parsed: extractAll().length, pushed: n, pages, method });
     })();
+    return true;
+  }
+  if (msg?.type === 'cs_send') {
+    (async () => { try { send?.(await csSend(msg.productId, msg.content)); } catch (e) { send?.({ ok: false, error: String(e) }); } })();
     return true;
   }
   if (msg?.type === 'capture_push') {

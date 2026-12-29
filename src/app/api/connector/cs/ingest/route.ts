@@ -6,6 +6,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { requireBookingDevice } from '@/lib/connector/booking-auth'
 import { generateCsReplyL2, type ChatMsg } from '@/lib/cs/csReply'
+import { isHandoffActive, getHumanIdleMinutes } from '@/lib/cs/handoff'
 
 interface InMsg {
   reservationId?: string; guestName?: string; messageId?: string
@@ -51,7 +52,13 @@ export async function POST(req: NextRequest) {
   if (messages.length > 200) return NextResponse.json({ error: '單次最多 200 則' }, { status: 400 })
 
   const admin = createAdminClient()
-  const result = { stored: 0, drafted: 0, skipped: 0, errors: [] as string[] }
+  const result = { stored: 0, drafted: 0, skipped: 0, queued: 0, errors: [] as string[] }
+
+  // 自動送設定（預設關）：開啟後才會在「沒有真人接管該對話」時，把草稿自動排入出站佇列（沿用 handoff 閘）
+  const { data: pref } = await admin.from('cs_data_sources').select('config')
+    .eq('user_id', userId).eq('type', 'source_prefs').maybeSingle()
+  const autoSend = (pref?.config as { otaAutoSend?: boolean } | null)?.otaAutoSend === true
+  const idleMinutes = autoSend ? await getHumanIdleMinutes(admin, userId) : 0
 
   for (const m of messages) {
     // 只處理客人（GUEST）訊息；自己（PARTNER）的不擬稿
@@ -70,15 +77,31 @@ export async function POST(req: NextRequest) {
       if (r) { draft = r.reply; provider = r.provider }
     } catch (e) { result.errors.push(`${m.messageId}: draft ${String(e)}`) }
 
+    // 自動送決策：開啟自動送 且 有草稿 且「該對話沒有真人接管中」→ 直接排入出站佇列（to_send）；否則存草稿（new）
+    let draftStatus = 'new'
+    if (autoSend && draft && m.reservationId) {
+      const handoff = await isConversationHandoff(admin, userId, `${platform}:${m.reservationId}`, idleMinutes)
+      if (!handoff) draftStatus = 'to_send'
+    }
+
     const { error } = await admin.from('connector_cs_messages').insert({
       user_id: userId, platform, reservation_id: m.reservationId || null,
       guest_name: m.guestName || null, message_id: m.messageId, content: m.content || null,
       sender: m.sender, msg_created_at: m.created || null,
-      draft_reply: draft, draft_provider: provider,
+      draft_reply: draft, draft_provider: provider, draft_status: draftStatus,
     })
     if (error) { result.errors.push(`${m.messageId}: ${error.message}`); continue }
-    result.stored++; if (draft) result.drafted++
+    result.stored++; if (draft) result.drafted++; if (draftStatus === 'to_send') result.queued++
   }
 
   return NextResponse.json({ ok: true, ...result })
+}
+
+// 這個 OTA 對話是否有真人接管中（沿用 cs 的 isHandoffActive；以 平台:訂單號 當對話鍵）
+async function isConversationHandoff(admin: Admin, userId: string, fromId: string, idleMinutes: number): Promise<boolean> {
+  const { data } = await admin.from('cs_tickets').select('subject, created_at')
+    .eq('user_id', userId).eq('from_id', fromId).in('status', ['open', 'in_progress'])
+    .order('created_at', { ascending: false }).limit(1).maybeSingle()
+  if (!data) return false
+  return isHandoffActive(data as { subject?: string | null; created_at: string }, idleMinutes)
 }

@@ -183,6 +183,37 @@ async function autoGrab(url) {
   }
 }
 
+// 客服出站：GET 待送草稿 → 請 Booking 分頁 content.js 用 postFreeTextMessage 送出 → POST 回報結果
+async function processCsOutbox() {
+  const { apiBase, token } = await cfg();
+  const { otaEnabled } = await chrome.storage.local.get(['otaEnabled']);
+  if (otaEnabled === false || !apiBase || !token) return;
+  const tabs = await chrome.tabs.query({ url: 'https://admin.booking.com/*' });
+  const tab = tabs[0];
+  if (!tab || tab.id == null) return;   // 沒開 Booking 分頁 → 本輪不送，下輪再試
+  let items = [];
+  try {
+    const res = await fetch(`${apiBase.replace(/\/$/, '')}/api/connector/cs/outbox`, { headers: { Authorization: `Bearer ${token}` } });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) return;
+    items = Array.isArray(d.items) ? d.items : [];
+  } catch (e) { return; }
+  if (!items.length) return;
+  const results = [];
+  for (const it of items) {
+    let r;
+    try { r = await chrome.tabs.sendMessage(tab.id, { type: 'cs_send', productId: it.reservation_id, content: it.draft_reply }); }
+    catch (e) { r = { ok: false, error: String(e) }; }
+    results.push({ id: it.id, ok: !!(r && r.ok), sent_message_id: r && r.messageId, error: r && r.error });
+  }
+  try {
+    await fetch(`${apiBase.replace(/\/$/, '')}/api/connector/cs/outbox`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ results }),
+    });
+  } catch (e) {}
+}
+
 chrome.alarms.onAlarm.addListener(async alarm => {
   if (alarm.name === 'keepAlive') {
     const cfg = await chrome.storage.local.get([
@@ -205,6 +236,8 @@ chrome.alarms.onAlarm.addListener(async alarm => {
         await autoGrab(url);                           // 逐一開（不並行，較不像機器人）
       }
     }
+    // 客服出站：領取待送草稿，請 Booking 分頁的 content.js 送出，再回報結果
+    await processCsOutbox().catch(() => {});
   } else if (alarm.name === 'traiwanAuto') {
     const { traiwanAutoEnabled } = await chrome.storage.local.get(['traiwanAutoEnabled']);
     if (traiwanAutoEnabled !== true) return;   // 預設關；使用者在設定頁開啟才自動同步
