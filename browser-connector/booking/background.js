@@ -189,42 +189,81 @@ async function autoGrab(url) {
   }
 }
 
-// 客服出站：實際送出由 Booking 分頁的 content.js 自己輪詢領取並送出（最穩，用本頁攔到的送訊模板）。
-// 背景只負責：有待送草稿但沒開著 Booking 分頁時，自動開一下訊息頁讓 content.js 去送，過一會兒再關。
+// 客服出站：背景負責 GET（領取/claim）與 POST（回報）——MV3 只有背景 service worker 有跨網域
+// 權限；content.js 直接 fetch AI-GATE 會被頁面 CORS 擋。送訊動作才交給已就緒的 Booking 分頁 content.js。
 let csOutboxBusy = false;
+// 等某分頁的 content.js 就緒（cs_ping 有回應）；成功回傳該分頁的回應，逾時回 null
+async function waitTabReady(tabId, timeoutMs) {
+  const until = Date.now() + timeoutMs;
+  while (Date.now() < until) {
+    try { const r = await chrome.tabs.sendMessage(tabId, { type: 'cs_ping' }); if (r && r.ok) return r; }
+    catch (e) { /* content.js 尚未載入：Receiving end does not exist */ }
+    await new Promise(r => setTimeout(r, 1500));
+  }
+  return null;
+}
 async function processCsOutbox() {
   if (csOutboxBusy) return;
   const { apiBase, token } = await cfg();
-  const { otaEnabled } = await chrome.storage.local.get(['otaEnabled']);
-  if (otaEnabled === false || !apiBase || !token) return;
-  // 已有 Booking 分頁 → content.js 會自己送，背景不插手
-  const open = await chrome.tabs.query({ url: 'https://admin.booking.com/*' });
-  if (open.length) return;
-  // peek：只問待送筆數，不 claim（claim 交給 content.js）
-  let count = 0;
+  if (!apiBase || !token) return;   // 客服出站獨立於「各大平台抓單」開關，使用者按了送出就要送
+  const base = apiBase.replace(/\/$/, '');
+  // 背景先 GET 領取並 claim（CORS 安全）
+  let items = [];
   try {
-    const res = await fetch(`${apiBase.replace(/\/$/, '')}/api/connector/cs/outbox?peek=1`, { headers: { Authorization: `Bearer ${token}` } });
-    if (!res.ok) return;
+    const res = await fetch(`${base}/api/connector/cs/outbox`, { headers: { Authorization: `Bearer ${token}` } });
+    if (!res.ok) { await chrome.storage.local.set({ lastCsOutbox: Date.now(), lastCsOutboxResult: { error: `GET HTTP ${res.status}` } }); return; }
     const d = await res.json().catch(() => ({}));
-    count = Number(d.count) || 0;
-  } catch (e) { return; }
-  if (count <= 0) return;
-  // 背景開訊息頁，給 content.js 足夠時間載入＋輪詢送出，再關
+    items = Array.isArray(d.items) ? d.items : [];
+  } catch (e) { await chrome.storage.local.set({ lastCsOutbox: Date.now(), lastCsOutboxResult: { error: 'GET ' + String(e) } }); return; }
+  if (!items.length) return;
+
   csOutboxBusy = true;
   let tempTab = null;
   try {
-    const { csPageUrl_booking_com } = await chrome.storage.local.get(['csPageUrl_booking_com']);
-    const openUrl = csPageUrl_booking_com || 'https://admin.booking.com/hotel/hoteladmin/extranet_ng/manage/booking_conversations.html';
-    tempTab = await chrome.tabs.create({ url: openUrl, active: false });
-    await chrome.tabs.update(tempTab.id, { autoDiscardable: false }).catch(() => {});
-    await new Promise(r => setTimeout(r, 45000));  // content.js 載入(+8s 首輪)＋送出＋回報
-    await chrome.storage.local.set({ lastCsOutbox: Date.now(), lastCsOutboxResult: { autoOpened: true } });
+    // 找已開著且就緒的 Booking 分頁；沒有就背景開訊息頁並等它載入
+    let tabId = null;
+    const open = await chrome.tabs.query({ url: 'https://admin.booking.com/*' });
+    for (const t of open) { if (t.id != null && await waitTabReady(t.id, 3000)) { tabId = t.id; break; } }
+    if (tabId == null) {
+      const { csPageUrl_booking_com } = await chrome.storage.local.get(['csPageUrl_booking_com']);
+      const openUrl = csPageUrl_booking_com || 'https://admin.booking.com/hotel/hoteladmin/extranet_ng/manage/booking_conversations.html';
+      tempTab = await chrome.tabs.create({ url: openUrl, active: false });
+      await chrome.tabs.update(tempTab.id, { autoDiscardable: false }).catch(() => {});
+      if (await waitTabReady(tempTab.id, 40000)) tabId = tempTab.id;
+    }
+    if (tabId == null) {
+      // 沒有可用分頁 → 退回失敗讓下輪重試
+      await reportCsResults(base, token, items.map(it => ({ id: it.id, ok: false, error: '找不到可用的 Booking 分頁' })));
+      await chrome.storage.local.set({ lastCsOutbox: Date.now(), lastCsOutboxResult: { error: 'no ready tab' } });
+      return;
+    }
+    const results = [];
+    for (const it of items) {
+      let r = null;
+      for (let attempt = 0; attempt < 3 && !(r && r.ok); attempt++) {
+        if (attempt) await new Promise(res => setTimeout(res, 2000));
+        try { r = await chrome.tabs.sendMessage(tabId, { type: 'cs_send', productId: it.reservation_id, content: it.draft_reply }); }
+        catch (e) { r = { ok: false, error: String(e) }; }
+      }
+      results.push({ id: it.id, ok: !!(r && r.ok), sent_message_id: r && r.messageId, error: r && r.error });
+    }
+    await reportCsResults(base, token, results);
+    const sent = results.filter(r => r.ok).length;
+    await chrome.storage.local.set({ lastCsOutbox: Date.now(), lastCsOutboxResult: { sent, failed: results.length - sent } });
   } catch (e) {
     await chrome.storage.local.set({ lastCsOutbox: Date.now(), lastCsOutboxResult: { error: String(e) } });
   } finally {
     if (tempTab?.id != null) chrome.tabs.remove(tempTab.id).catch(() => {});
     csOutboxBusy = false;
   }
+}
+async function reportCsResults(base, token, results) {
+  try {
+    await fetch(`${base}/api/connector/cs/outbox`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ results }),
+    });
+  } catch (e) {}
 }
 
 chrome.alarms.onAlarm.addListener(async alarm => {

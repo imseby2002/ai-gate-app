@@ -96,7 +96,6 @@ async function loadRules() {
   } catch (e) {}
 }
 loadRules();
-if (PLATFORM === 'booking_com') startCsOutboxPoll();   // 客服出站：本頁自己領取待送草稿並送出
 
 const reDate = /\d{4}[-/.]\d{1,2}[-/.]\d{1,2}/;
 const looksDate = v => typeof v === 'string' && reDate.test(v);
@@ -376,50 +375,8 @@ async function csSend(productId, content) {
   }
   return { ok: false, error: '送出後未取得確認回應' };
 }
-// 客服出站輪詢：由 content.js 自己領取待送草稿並送出（避免背景跨分頁 sendMessage 的
-// "Receiving end does not exist" 時序問題；且用本頁實際攔到的送訊模板最準）。
-let csOutboxTimer = null;
-let csOutboxRunning = false;
-async function csOutboxPoll() {
-  if (csOutboxRunning) return;
-  if (!alive() || PLATFORM !== 'booking_com' || !OTA_ENABLED) return;
-  if (looksLoggedOut()) return;
-  let apiBase, token;
-  try { const s = await chrome.storage.local.get(['apiBase', 'token']); apiBase = s.apiBase; token = s.token; } catch (e) { return; }
-  if (!apiBase || !token) return;
-  const base = apiBase.replace(/\/$/, '');
-  csOutboxRunning = true;
-  try {
-    let items = [];
-    try {
-      const res = await fetch(`${base}/api/connector/cs/outbox`, { headers: { Authorization: `Bearer ${token}` } });
-      if (!res.ok) return;
-      const d = await res.json().catch(() => ({}));
-      items = Array.isArray(d.items) ? d.items : [];
-    } catch (e) { return; }
-    if (!items.length) return;
-    const results = [];
-    for (const it of items) {
-      let r;
-      try { r = await csSend(it.reservation_id, it.draft_reply); }
-      catch (e) { r = { ok: false, error: String(e) }; }
-      results.push({ id: it.id, ok: !!(r && r.ok), sent_message_id: r && r.messageId, error: r && r.error });
-    }
-    try {
-      await fetch(`${base}/api/connector/cs/outbox`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ results }),
-      });
-    } catch (e) {}
-    chrome.storage.local.set({ lastCsOutbox: Date.now(), lastCsOutboxResult: { sent: results.filter(r => r.ok).length, failed: results.filter(r => !r.ok).length } }).catch(() => {});
-  } finally { csOutboxRunning = false; }
-}
-function startCsOutboxPoll() {
-  if (PLATFORM !== 'booking_com' || csOutboxTimer) return;
-  setTimeout(() => csOutboxPoll().catch(() => {}), 8000);   // 載入後先跑一次（等 SPA＋攔截就緒）
-  csOutboxTimer = setInterval(() => csOutboxPoll().catch(() => {}), 30_000);
-}
-
+// 客服出站：實際 GET/POST 由背景 service worker 進行（MV3 內容腳本 fetch 受頁面 CORS 限制，
+// 打 AI-GATE 會被擋）。本頁只負責收到背景的 cs_send 後，用攔到的 postFreeTextMessage 模板重放送出。
 function pushNew(force) {
   if (!alive()) return 0;
   if (!force && !OTA_ENABLED) return 0;   // 自動推送：關閉抓單時停止（手動 force 仍可）
@@ -665,6 +622,7 @@ chrome.runtime.onMessage.addListener((msg, _s, send) => {
     })();
     return true;
   }
+  if (msg?.type === 'cs_ping') { send?.({ ok: true, platform: PLATFORM, loggedOut: looksLoggedOut() }); return true; }
   if (msg?.type === 'cs_send') {
     (async () => { try { send?.(await csSend(msg.productId, msg.content)); } catch (e) { send?.({ ok: false, error: String(e) }); } })();
     return true;
