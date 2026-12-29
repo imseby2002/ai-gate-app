@@ -189,68 +189,42 @@ async function autoGrab(url) {
   }
 }
 
-// 客服出站：GET 待送草稿 → 請 Booking 分頁 content.js 用 postFreeTextMessage 送出 → POST 回報結果
-// 沒有開著 Booking 分頁時，背景自動開一下訊息頁送出再關（FABI 式），不必使用者自己開著。
-let csOutboxBusy = false;   // 避免 keepAlive 與 csOutbox 兩個鬧鐘同時進來重複送
+// 客服出站：實際送出由 Booking 分頁的 content.js 自己輪詢領取並送出（最穩，用本頁攔到的送訊模板）。
+// 背景只負責：有待送草稿但沒開著 Booking 分頁時，自動開一下訊息頁讓 content.js 去送，過一會兒再關。
+let csOutboxBusy = false;
 async function processCsOutbox() {
   if (csOutboxBusy) return;
   const { apiBase, token } = await cfg();
   const { otaEnabled } = await chrome.storage.local.get(['otaEnabled']);
   if (otaEnabled === false || !apiBase || !token) return;
-  // 先領取待送草稿（claim 成 sending）；沒有就不必動分頁
-  let items = [];
+  // 已有 Booking 分頁 → content.js 會自己送，背景不插手
+  const open = await chrome.tabs.query({ url: 'https://admin.booking.com/*' });
+  if (open.length) return;
+  // peek：只問待送筆數，不 claim（claim 交給 content.js）
+  let count = 0;
   try {
-    const res = await fetch(`${apiBase.replace(/\/$/, '')}/api/connector/cs/outbox`, { headers: { Authorization: `Bearer ${token}` } });
+    const res = await fetch(`${apiBase.replace(/\/$/, '')}/api/connector/cs/outbox?peek=1`, { headers: { Authorization: `Bearer ${token}` } });
+    if (!res.ok) return;
     const d = await res.json().catch(() => ({}));
-    if (!res.ok) { await chrome.storage.local.set({ lastCsOutbox: Date.now(), lastCsOutboxResult: { error: d.error || `HTTP ${res.status}` } }); return; }
-    items = Array.isArray(d.items) ? d.items : [];
-  } catch (e) { await chrome.storage.local.set({ lastCsOutbox: Date.now(), lastCsOutboxResult: { error: String(e) } }); return; }
-  if (!items.length) { await chrome.storage.local.set({ lastCsOutbox: Date.now(), lastCsOutboxResult: { sent: 0, idle: true } }); return; }
-
+    count = Number(d.count) || 0;
+  } catch (e) { return; }
+  if (count <= 0) return;
+  // 背景開訊息頁，給 content.js 足夠時間載入＋輪詢送出，再關
   csOutboxBusy = true;
-  let tempTab = null;      // 背景自動開啟的暫時分頁（送完要關）
+  let tempTab = null;
   try {
-    // 優先用使用者已開著的 Booking 分頁
-    let tabs = await chrome.tabs.query({ url: 'https://admin.booking.com/*' });
-    let tab = tabs[0];
-    if (!tab || tab.id == null) {
-      // 沒開 → 背景自動開訊息頁（需先記住過網址）
-      const { csPageUrl_booking_com } = await chrome.storage.local.get(['csPageUrl_booking_com']);
-      const openUrl = csPageUrl_booking_com || 'https://admin.booking.com/hotel/hoteladmin/extranet_ng/manage/booking_conversations.html';
-      try {
-        tempTab = await chrome.tabs.create({ url: openUrl, active: false });
-        await chrome.tabs.update(tempTab.id, { autoDiscardable: false }).catch(() => {});
-        await new Promise(r => setTimeout(r, 18000));  // 等 SPA 載入＋content.js 就緒
-        tab = tempTab;
-      } catch (e) {
-        // 開分頁失敗 → 把這批退回 to_send（回報失敗讓它下輪重試）
-        const results = items.map(it => ({ id: it.id, ok: false, error: '無法開啟 Booking 分頁：' + String(e) }));
-        await reportCsResults(apiBase, token, results);
-        return;
-      }
-    }
-    const results = [];
-    for (const it of items) {
-      let r;
-      try { r = await chrome.tabs.sendMessage(tab.id, { type: 'cs_send', productId: it.reservation_id, content: it.draft_reply }); }
-      catch (e) { r = { ok: false, error: String(e) }; }
-      results.push({ id: it.id, ok: !!(r && r.ok), sent_message_id: r && r.messageId, error: r && r.error });
-    }
-    await reportCsResults(apiBase, token, results);
-    const sent = results.filter(r => r.ok).length;
-    await chrome.storage.local.set({ lastCsOutbox: Date.now(), lastCsOutboxResult: { sent, failed: results.length - sent } });
+    const { csPageUrl_booking_com } = await chrome.storage.local.get(['csPageUrl_booking_com']);
+    const openUrl = csPageUrl_booking_com || 'https://admin.booking.com/hotel/hoteladmin/extranet_ng/manage/booking_conversations.html';
+    tempTab = await chrome.tabs.create({ url: openUrl, active: false });
+    await chrome.tabs.update(tempTab.id, { autoDiscardable: false }).catch(() => {});
+    await new Promise(r => setTimeout(r, 45000));  // content.js 載入(+8s 首輪)＋送出＋回報
+    await chrome.storage.local.set({ lastCsOutbox: Date.now(), lastCsOutboxResult: { autoOpened: true } });
+  } catch (e) {
+    await chrome.storage.local.set({ lastCsOutbox: Date.now(), lastCsOutboxResult: { error: String(e) } });
   } finally {
     if (tempTab?.id != null) chrome.tabs.remove(tempTab.id).catch(() => {});
     csOutboxBusy = false;
   }
-}
-async function reportCsResults(apiBase, token, results) {
-  try {
-    await fetch(`${apiBase.replace(/\/$/, '')}/api/connector/cs/outbox`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ results }),
-    });
-  } catch (e) {}
 }
 
 chrome.alarms.onAlarm.addListener(async alarm => {
