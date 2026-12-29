@@ -240,7 +240,30 @@ function reportOrderPage() {
 // ───────── 客服入站：讀 Booking 收件匣的「客人訊息」推送到 AI-GATE（擬稿，不自動送）─────────
 // Booking 訊息走 GraphQL：收件匣列表 data.chatConversation.listConversations、
 // 單一對話 data.chatConversation.singleConversation。只擷取 sender=GUEST 的訊息。
+// 收集某個「對話」物件上所有可當關聯鍵的字串（conversationId / id / reservationId 等），
+// 用來把「開啟對話(singleConversation)」的歷史訊息，對應回收件匣清單已知的訂單號/姓名。
+function convKeys(o) {
+  const ks = [];
+  if (!o || typeof o !== 'object') return ks;
+  const push = v => { if (typeof v === 'string' && v) ks.push(v); };
+  push(o.conversationId); push(o.id); push(o.reservationId);
+  push(o.conversationReference?.id); push(o.conversationReference?.productId);
+  push(o.attributes?.conversationId); push(o.attributes?.reservationId);
+  return ks;
+}
 function extractCsMessages() {
+  // 先用收件匣清單建立「關聯鍵 → {訂單號, 姓名}」對照（清單一定帶訂單號/姓名）
+  const idMap = new Map();
+  for (const item of buffer) {
+    const list = item?.body?.data?.chatConversation?.listConversations?.conversations;
+    if (!Array.isArray(list)) continue;
+    for (const c of list) {
+      const a = c.attributes || {};
+      if (!a.reservationId) continue;
+      const ident = { reservationId: a.reservationId, guestName: a.guestName || '' };
+      for (const k of convKeys({ ...c, ...a })) if (!idMap.has(k)) idMap.set(k, ident);
+    }
+  }
   const out = [];
   for (const item of buffer) {
     const cc = item?.body?.data?.chatConversation;
@@ -249,17 +272,23 @@ function extractCsMessages() {
     if (Array.isArray(list)) {
       for (const c of list) {
         const lm = c.lastMessage, a = c.attributes || {};
-        if (lm && lm.sender?.participantType === 'GUEST' && lm.messageId) {
-          out.push({ reservationId: a.reservationId || '', guestName: a.guestName || '', messageId: lm.messageId, content: lm.content || '', created: lm.created || '', sender: 'GUEST' });
+        if (lm && lm.sender?.participantType === 'GUEST' && lm.messageId && a.reservationId) {
+          out.push({ reservationId: a.reservationId, guestName: a.guestName || '', messageId: lm.messageId, content: lm.content || '', created: lm.created || '', sender: 'GUEST' });
         }
       }
     }
     const sc = cc.singleConversation;
     if (sc?.messages) {
+      // 單一對話回應常沒帶 attributes → 用關聯鍵回查收件匣已知身分；查不到就跳過（不建無名草稿）
+      let ident = null;
       const a = sc.conversation?.attributes || {};
-      for (const msg of sc.messages) {
-        if (msg?.sender?.participantType !== 'GUEST' || !msg.messageId) continue;
-        out.push({ reservationId: a.reservationId || '', guestName: a.guestName || '', messageId: msg.messageId, content: msg.content || '', created: msg.created || '', sender: 'GUEST' });
+      if (a.reservationId) ident = { reservationId: a.reservationId, guestName: a.guestName || '' };
+      else for (const k of convKeys({ ...(sc.conversation || {}), ...a })) { if (idMap.has(k)) { ident = idMap.get(k); break; } }
+      if (ident) {
+        for (const msg of sc.messages) {
+          if (msg?.sender?.participantType !== 'GUEST' || !msg.messageId) continue;
+          out.push({ reservationId: ident.reservationId, guestName: ident.guestName, messageId: msg.messageId, content: msg.content || '', created: msg.created || '', sender: 'GUEST' });
+        }
       }
     }
   }
