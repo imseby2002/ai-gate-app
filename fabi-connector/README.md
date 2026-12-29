@@ -26,6 +26,9 @@
 ## 登入失敗通知（v1.3.0 起）
 FABI 或 IVT 被登出時，除了 Windows 通知，連接器也會回報主 app（`/api/connector/pos/alert`），由主 app 透過 LINE 手機中繼發到「POS 每日營收」頁設定的聊天室（同一種通知 6 小時內只發一次）。連接器不會自動登入。
 
+## TPBank Biz（v1.4.0 起，試做）
+在 biz.tpb.vn 頁面載入時注入 `tpbank-inject.js`，唯讀記錄網銀自己發出的 `/gateway/api/` 請求與回應；擴充套件視窗的「匯出 TPBank 樣本」下載樣本檔（10 碼以上數字遮罩、權杖類欄位移除、標頭只留名稱），供開發者分析。不登入、不存帳密、不發起任何交易。
+
 ## 安裝（Edge / Chrome）
 1. 下載 `fabi-connector.zip` 並解壓縮到固定資料夾（之後不要刪除或搬移）。
 2. 網址列開 `edge://extensions`（Chrome 為 `chrome://extensions`），打開「開發人員模式」。

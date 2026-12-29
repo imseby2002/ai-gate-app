@@ -51,5 +51,23 @@ $('bfRun').onclick = async () => {
   setTimeout(refresh, 1500)
 }
 
+$('tpbExport').onclick = async () => {
+  const tabs = await chrome.tabs.query({ url: 'https://biz.tpb.vn/*' })
+  if (!tabs.length) { alert('找不到 TPBank Biz 分頁：請先在這個瀏覽器登入 biz.tpb.vn'); return }
+  let r = null
+  for (const t of tabs) {
+    r = await chrome.tabs.sendMessage(t.id, { type: 'tpb_export' }).catch(() => null)
+    if (r?.count) break
+  }
+  if (!r) { alert('TPBank 分頁還沒載入連接器：請關掉 TPBank 分頁、重新開啟並登入後，逛一下兩個頁面再匯出'); return }
+  if (!r.count) { alert('還沒記錄到 TPBank 的資料請求：請在 TPBank 點進「各項收入與支出」和「服務支出」兩頁後再匯出'); return }
+  const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), version: chrome.runtime.getManifest().version, ...r }, null, 1)], { type: 'application/json' })
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = `tpbank-sample-${new Date().toISOString().slice(0, 10)}.json`
+  a.click()
+  alert(`已下載樣本（${r.count} 筆請求）`)
+}
+
 setInterval(refresh, 5000)
 refresh()
