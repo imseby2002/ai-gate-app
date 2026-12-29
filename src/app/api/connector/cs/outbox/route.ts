@@ -12,13 +12,22 @@ export async function GET(req: NextRequest) {
   const userId = auth.device.userId
 
   const admin = createAdminClient()
+  // peek：只回報待送筆數，不 claim（供背景判斷是否需要開分頁，實際送出交給 content.js 自己領）
+  if (req.nextUrl.searchParams.get('peek') === '1') {
+    const { count } = await admin.from('connector_cs_messages')
+      .select('id', { count: 'exact', head: true })
+      .eq('user_id', userId).eq('draft_status', 'to_send')
+      .not('draft_reply', 'is', null).not('reservation_id', 'is', null)
+    return NextResponse.json({ count: count ?? 0 })
+  }
   // 回收逾時未回報的 sending（連接器中途掛掉）→ 重新可領（避免卡死）
   const staleBefore = new Date(Date.now() - 10 * 60_000).toISOString()
   await admin.from('connector_cs_messages').update({ draft_status: 'to_send' })
     .eq('user_id', userId).eq('draft_status', 'sending').or(`sent_at.is.null,sent_at.lt.${staleBefore}`)
-  // 領取並「claim」成 sending，避免下一輪或並發重複送同一則
+  // 領取並「claim」成 sending，避免下一輪或並發重複送同一則（需有對話 id 才送得出去）
   const { data: cand } = await admin.from('connector_cs_messages')
-    .select('id').eq('user_id', userId).eq('draft_status', 'to_send').not('draft_reply', 'is', null)
+    .select('id').eq('user_id', userId).eq('draft_status', 'to_send')
+    .not('draft_reply', 'is', null).not('reservation_id', 'is', null)
     .order('created_at', { ascending: true }).limit(20)
   const ids = (cand ?? []).map(c => (c as { id: string }).id)
   if (ids.length === 0) return NextResponse.json({ items: [] })
