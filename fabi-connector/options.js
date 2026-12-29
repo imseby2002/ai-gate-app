@@ -51,5 +51,33 @@ $('bfRun').onclick = async () => {
   setTimeout(refresh, 1500)
 }
 
+// 匯出樣本：向各個支援的網站分頁要記錄到的請求（之後新增網站，在 SAMPLE_SOURCES 加一行）
+const SAMPLE_SOURCES = [
+  { name: 'TPBank Biz', url: 'https://biz.tpb.vn/*', message: 'tpb_export' },
+]
+$('sampleExport').onclick = async () => {
+  const out = []
+  const notes = []
+  for (const src of SAMPLE_SOURCES) {
+    const tabs = await chrome.tabs.query({ url: src.url })
+    if (!tabs.length) { notes.push(`${src.name}：沒有開啟的分頁`); continue }
+    let r = null
+    for (const t of tabs) {
+      r = await chrome.tabs.sendMessage(t.id, { type: src.message }).catch(() => null)
+      if (r?.count) break
+    }
+    if (!r) notes.push(`${src.name}：分頁還沒載入連接器（請關掉該分頁重新開啟並登入）`)
+    else if (!r.count) notes.push(`${src.name}：還沒記錄到資料請求（請把要串接的頁面點開一次）`)
+    else { out.push({ source: src.name, count: r.count, items: r.items }); notes.push(`${src.name}：${r.count} 筆`) }
+  }
+  if (!out.length) { alert(`沒有可匯出的樣本\n${notes.join('\n')}`); return }
+  const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), version: chrome.runtime.getManifest().version, sources: out }, null, 1)], { type: 'application/json' })
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = `aigate-sample-${new Date().toISOString().slice(0, 10)}.json`
+  a.click()
+  alert(`已下載樣本\n${notes.join('\n')}`)
+}
+
 setInterval(refresh, 5000)
 refresh()
