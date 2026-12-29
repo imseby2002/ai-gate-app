@@ -1,0 +1,47 @@
+// 客服出站佇列：連接器輪詢領取「待送」草稿（GET），送出後回報結果（POST）。
+// 送出動作由連接器在使用者已登入的 OTA 後台用該平台自己的送訊 API 重放（見 content.js）。
+// 以裝置 Bearer token 驗證。
+import { NextRequest, NextResponse } from 'next/server'
+import { createAdminClient } from '@/lib/supabase/admin'
+import { requireBookingDevice } from '@/lib/connector/booking-auth'
+
+// GET：領取本帳號待送的草稿（draft_status='to_send'）
+export async function GET(req: NextRequest) {
+  const auth = await requireBookingDevice(req)
+  if (auth.res || !auth.device) return auth.res ?? NextResponse.json({ error: 'unauthorized' }, { status: 401 })
+  const userId = auth.device.userId
+
+  const admin = createAdminClient()
+  const { data, error } = await admin.from('connector_cs_messages')
+    .select('id, platform, reservation_id, draft_reply, message_id')
+    .eq('user_id', userId).eq('draft_status', 'to_send')
+    .not('draft_reply', 'is', null)
+    .order('created_at', { ascending: true }).limit(20)
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+  return NextResponse.json({ items: data ?? [] })
+}
+
+// POST：回報送出結果 { results: [{ id, ok, sent_message_id?, error? }] }
+export async function POST(req: NextRequest) {
+  const auth = await requireBookingDevice(req)
+  if (auth.res || !auth.device) return auth.res ?? NextResponse.json({ error: 'unauthorized' }, { status: 401 })
+  const userId = auth.device.userId
+
+  const body = await req.json().catch(() => ({}))
+  const results: Array<{ id?: string; ok?: boolean; sent_message_id?: string; error?: string }> =
+    Array.isArray(body?.results) ? body.results : []
+  if (results.length === 0) return NextResponse.json({ error: '沒有結果' }, { status: 400 })
+
+  const admin = createAdminClient()
+  let updated = 0
+  for (const r of results) {
+    if (!r?.id) continue
+    const patch: Record<string, unknown> = r.ok
+      ? { draft_status: 'sent', sent_at: new Date().toISOString(), sent_message_id: r.sent_message_id || null }
+      : { draft_status: 'send_failed', send_error: (r.error || '送出失敗').slice(0, 300) }
+    const { error } = await admin.from('connector_cs_messages').update(patch)
+      .eq('id', r.id).eq('user_id', userId).eq('draft_status', 'to_send')
+    if (!error) updated++
+  }
+  return NextResponse.json({ ok: true, updated })
+}

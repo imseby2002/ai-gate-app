@@ -20,23 +20,43 @@ export async function GET(req: NextRequest) {
   if (status) q = q.eq('draft_status', status)
   const { data, error } = await q
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-  return NextResponse.json({ drafts: data ?? [] })
+
+  // 自動送偏好（沿用 handoff 閘；預設關）
+  const { data: pref } = await admin.from('cs_data_sources').select('config')
+    .eq('user_id', ctx.ownerId).eq('type', 'source_prefs').maybeSingle()
+  const autoSend = (pref?.config as { otaAutoSend?: boolean } | null)?.otaAutoSend === true
+
+  return NextResponse.json({ drafts: data ?? [], autoSend })
 }
 
 export async function PATCH(req: NextRequest) {
   const supabase = await createClient()
   const ctx = await getBnbContext(supabase)
   if (!ctx) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const admin = createAdminClient()
 
   const body = await req.json().catch(() => ({}))
+
+  // 切換自動送偏好
+  if (typeof body?.autoSend === 'boolean') {
+    const { data: cur } = await admin.from('cs_data_sources').select('id, config')
+      .eq('user_id', ctx.ownerId).eq('type', 'source_prefs').maybeSingle()
+    const config = { ...((cur?.config as Record<string, unknown>) || {}), otaAutoSend: body.autoSend }
+    const { error } = cur?.id
+      ? await admin.from('cs_data_sources').update({ config }).eq('id', cur.id)
+      : await admin.from('cs_data_sources').insert({ user_id: ctx.ownerId, type: 'source_prefs', config })
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+    return NextResponse.json({ ok: true, autoSend: body.autoSend })
+  }
+
   const id: string | undefined = body?.id
   if (!id) return NextResponse.json({ error: 'id 必填' }, { status: 400 })
   const patch: Record<string, unknown> = {}
-  if (typeof body?.draft_status === 'string' && ['new', 'sent', 'dismissed'].includes(body.draft_status)) patch.draft_status = body.draft_status
+  // to_send：排入出站佇列讓連接器送出
+  if (typeof body?.draft_status === 'string' && ['new', 'to_send', 'sent', 'dismissed'].includes(body.draft_status)) patch.draft_status = body.draft_status
   if (typeof body?.draft_reply === 'string') patch.draft_reply = body.draft_reply
   if (Object.keys(patch).length === 0) return NextResponse.json({ error: '沒有要更新的欄位' }, { status: 400 })
 
-  const admin = createAdminClient()
   const { error } = await admin.from('connector_cs_messages').update(patch).eq('id', id).eq('user_id', ctx.ownerId)
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   return NextResponse.json({ ok: true })

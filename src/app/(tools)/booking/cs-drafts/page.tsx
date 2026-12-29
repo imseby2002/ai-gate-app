@@ -1,6 +1,6 @@
 'use client'
 import { useEffect, useState, useCallback } from 'react'
-import { MessageSquare, Copy, Check, RefreshCw, CheckCircle2, X } from 'lucide-react'
+import { MessageSquare, Copy, Check, RefreshCw, CheckCircle2, X, Send } from 'lucide-react'
 
 interface Draft {
   id: string
@@ -26,6 +26,7 @@ export default function CsDraftsPage() {
   const [filter, setFilter] = useState<'new' | 'all'>('new')
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [edited, setEdited] = useState<Record<string, string>>({})
+  const [autoSend, setAutoSend] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true); setErr('')
@@ -35,9 +36,25 @@ export default function CsDraftsPage() {
       const d = await r.json()
       if (!r.ok) throw new Error(d.error || '讀取失敗')
       setDrafts(d.drafts || [])
+      setAutoSend(!!d.autoSend)
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
     finally { setLoading(false) }
   }, [filter])
+
+  async function toggleAutoSend() {
+    const next = !autoSend
+    setAutoSend(next)
+    const r = await fetch('/api/booking/cs-drafts', {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ autoSend: next }),
+    })
+    if (!r.ok) { setAutoSend(!next); const d = await r.json().catch(() => ({})); setErr(d.error || '設定失敗') }
+  }
+
+  async function sendViaConnector(d: Draft) {
+    const ok = await patch(d.id, { draft_status: 'to_send', ...(edited[d.id] != null ? { draft_reply: edited[d.id] } : {}) })
+    if (ok) setDrafts(prev => filter === 'new' ? prev.filter(x => x.id !== d.id) : prev.map(x => x.id === d.id ? { ...x, draft_status: 'to_send' } : x))
+  }
 
   useEffect(() => { load() }, [load])
 
@@ -77,13 +94,16 @@ export default function CsDraftsPage() {
         連接器讀到各平台客人訊息後，AI 會先擬一則草稿放這裡。檢查/修改後按「複製」貼回該平台自己送出（目前不自動送）。
       </p>
 
-      <div className="flex gap-2 mb-4">
+      <div className="flex items-center gap-2 mb-4">
         {(['new', 'all'] as const).map(f => (
           <button key={f} onClick={() => setFilter(f)}
             className={`px-3 py-1 rounded text-sm ${filter === f ? 'bg-indigo-600 text-white' : 'bg-gray-100 text-gray-600'}`}>
             {f === 'new' ? '待處理' : '全部'}
           </button>
         ))}
+        <label className="ml-auto flex items-center gap-2 text-sm text-gray-600" title="開啟後，沒有真人接管的對話會自動經連接器送出（沿用 handoff 閘）">
+          <input type="checkbox" checked={autoSend} onChange={toggleAutoSend} /> 自動回覆（經 handoff 閘）
+        </label>
       </div>
 
       {err && <div className="mb-3 text-sm text-red-600">錯誤：{err}</div>}
@@ -114,9 +134,14 @@ export default function CsDraftsPage() {
               placeholder={d.draft_reply == null ? '（AI 草稿產生失敗，可自行輸入）' : ''}
             />
 
-            <div className="flex items-center gap-2 mt-2">
+            <div className="flex items-center flex-wrap gap-2 mt-2">
+              <button onClick={() => sendViaConnector(d)} disabled={d.draft_status === 'to_send'}
+                className="flex items-center gap-1 px-3 py-1 rounded text-sm bg-indigo-600 text-white disabled:opacity-50"
+                title="排入佇列，由連接器在 Booking 送出（需開著 Booking 訊息頁）">
+                <Send className="h-4 w-4" /> 透過連接器送出
+              </button>
               <button onClick={() => copy(d)}
-                className="flex items-center gap-1 px-3 py-1 rounded text-sm bg-indigo-600 text-white">
+                className="flex items-center gap-1 px-3 py-1 rounded text-sm bg-gray-100 text-gray-700">
                 {copiedId === d.id ? <><Check className="h-4 w-4" /> 已複製</> : <><Copy className="h-4 w-4" /> 複製</>}
               </button>
               <button onClick={() => mark(d, 'sent')}
@@ -127,8 +152,10 @@ export default function CsDraftsPage() {
                 className="flex items-center gap-1 px-3 py-1 rounded text-sm bg-gray-50 text-gray-600 border">
                 <X className="h-4 w-4" /> 忽略
               </button>
-              {filter === 'all' && d.draft_status !== 'new' && (
-                <span className="text-xs text-gray-400 ml-auto">{d.draft_status === 'sent' ? '已回覆' : '已忽略'}</span>
+              {d.draft_status !== 'new' && (
+                <span className={`text-xs ml-auto ${d.draft_status === 'send_failed' ? 'text-red-500' : 'text-gray-400'}`}>
+                  {d.draft_status === 'to_send' ? '待送出…' : d.draft_status === 'sent' ? '已送出' : d.draft_status === 'send_failed' ? '送出失敗' : d.draft_status === 'dismissed' ? '已忽略' : d.draft_status}
+                </span>
               )}
             </div>
           </div>
