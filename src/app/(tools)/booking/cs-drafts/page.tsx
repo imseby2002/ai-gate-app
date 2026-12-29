@@ -135,9 +135,9 @@ export default function CsDraftsPage() {
             />
 
             <div className="flex items-center flex-wrap gap-2 mt-2">
-              <button onClick={() => sendViaConnector(d)} disabled={d.draft_status === 'to_send'}
+              <button onClick={() => sendViaConnector(d)} disabled={d.draft_status === 'to_send' || d.draft_status === 'sending'}
                 className="flex items-center gap-1 px-3 py-1 rounded text-sm bg-indigo-600 text-white disabled:opacity-50"
-                title="排入佇列，由連接器在 Booking 送出（需開著 Booking 訊息頁）">
+                title="排入佇列，由連接器在 Booking 送出（連接器會在需要時自動開啟 Booking 訊息頁）">
                 <Send className="h-4 w-4" /> 透過連接器送出
               </button>
               <button onClick={() => copy(d)}
@@ -154,7 +154,7 @@ export default function CsDraftsPage() {
               </button>
               {d.draft_status !== 'new' && (
                 <span className={`text-xs ml-auto ${d.draft_status === 'send_failed' ? 'text-red-500' : 'text-gray-400'}`}>
-                  {d.draft_status === 'to_send' ? '待送出…' : d.draft_status === 'sent' ? '已送出' : d.draft_status === 'send_failed' ? '送出失敗' : d.draft_status === 'dismissed' ? '已忽略' : d.draft_status}
+                  {d.draft_status === 'to_send' ? '待送出…' : d.draft_status === 'sending' ? '送出中…' : d.draft_status === 'sent' ? '已送出' : d.draft_status === 'send_failed' ? '送出失敗' : d.draft_status === 'dismissed' ? '已忽略' : d.draft_status}
                 </span>
               )}
             </div>

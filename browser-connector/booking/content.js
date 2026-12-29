@@ -268,8 +268,20 @@ function extractCsMessages() {
 }
 let sentCsKeys = new Set();
 let csParseTimer = null;
+// 記住 Booking 訊息頁網址，供背景無分頁時自動開啟送出草稿
+let reportedCsUrl = '';
+function reportCsPage() {
+  try {
+    if (PLATFORM !== 'booking_com' || !alive()) return;
+    const url = location.href;
+    if (url === reportedCsUrl) return;
+    reportedCsUrl = url;
+    chrome.runtime.sendMessage({ type: 'cs_page', platform: PLATFORM, url }).catch(() => {});
+  } catch (e) {}
+}
 function scheduleCsParse() {
   if (PLATFORM !== 'booking_com') return;   // 目前只支援 Booking 訊息
+  reportCsPage();
   clearTimeout(csParseTimer);
   csParseTimer = setTimeout(pushCsMessages, 2600);
 }

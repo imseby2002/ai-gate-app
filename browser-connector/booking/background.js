@@ -119,6 +119,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       // content.js 在確認「這是訂單頁」(攔到列表 API) 後回報網址，供背景自動開分頁抓單
       await chrome.storage.local.set({ [`otaPageUrl_${msg.platform}`]: msg.url });
       sendResponse({ ok: true });
+    } else if (msg?.type === 'cs_page' && msg.platform && msg.url) {
+      // content.js 在看到客服對話 API 後回報訊息頁網址，供背景無分頁時自動開啟送出
+      await chrome.storage.local.set({ [`csPageUrl_${msg.platform}`]: msg.url });
+      sendResponse({ ok: true });
     } else if (msg?.type === 'cs_messages' && Array.isArray(msg.messages) && msg.messages.length) {
       // 客服入站：OTA 收件匣的客人訊息 → AI-GATE 擬稿（不自動送）
       const { apiBase, token } = await cfg();
@@ -145,6 +149,8 @@ async function setupAlarm() {
   const s = await chrome.storage.local.get(['keepAliveMin', 'traiwanAutoMin']);
   chrome.alarms.create('keepAlive', { periodInMinutes: Math.max(5, s.keepAliveMin || 10) });
   chrome.alarms.create('traiwanAuto', { periodInMinutes: Math.max(5, s.traiwanAutoMin || 15) });
+  // 客服出站專用：短週期輪詢，讓手動「透過連接器送出」能及時送出（不必等 keepAlive）
+  chrome.alarms.create('csOutbox', { periodInMinutes: 2 });
 }
 chrome.runtime.onInstalled.addListener(setupAlarm);
 chrome.runtime.onStartup.addListener(setupAlarm);
@@ -184,28 +190,61 @@ async function autoGrab(url) {
 }
 
 // 客服出站：GET 待送草稿 → 請 Booking 分頁 content.js 用 postFreeTextMessage 送出 → POST 回報結果
+// 沒有開著 Booking 分頁時，背景自動開一下訊息頁送出再關（FABI 式），不必使用者自己開著。
+let csOutboxBusy = false;   // 避免 keepAlive 與 csOutbox 兩個鬧鐘同時進來重複送
 async function processCsOutbox() {
+  if (csOutboxBusy) return;
   const { apiBase, token } = await cfg();
   const { otaEnabled } = await chrome.storage.local.get(['otaEnabled']);
   if (otaEnabled === false || !apiBase || !token) return;
-  const tabs = await chrome.tabs.query({ url: 'https://admin.booking.com/*' });
-  const tab = tabs[0];
-  if (!tab || tab.id == null) return;   // 沒開 Booking 分頁 → 本輪不送，下輪再試
+  // 先領取待送草稿（claim 成 sending）；沒有就不必動分頁
   let items = [];
   try {
     const res = await fetch(`${apiBase.replace(/\/$/, '')}/api/connector/cs/outbox`, { headers: { Authorization: `Bearer ${token}` } });
     const d = await res.json().catch(() => ({}));
-    if (!res.ok) return;
+    if (!res.ok) { await chrome.storage.local.set({ lastCsOutbox: Date.now(), lastCsOutboxResult: { error: d.error || `HTTP ${res.status}` } }); return; }
     items = Array.isArray(d.items) ? d.items : [];
-  } catch (e) { return; }
-  if (!items.length) return;
-  const results = [];
-  for (const it of items) {
-    let r;
-    try { r = await chrome.tabs.sendMessage(tab.id, { type: 'cs_send', productId: it.reservation_id, content: it.draft_reply }); }
-    catch (e) { r = { ok: false, error: String(e) }; }
-    results.push({ id: it.id, ok: !!(r && r.ok), sent_message_id: r && r.messageId, error: r && r.error });
+  } catch (e) { await chrome.storage.local.set({ lastCsOutbox: Date.now(), lastCsOutboxResult: { error: String(e) } }); return; }
+  if (!items.length) { await chrome.storage.local.set({ lastCsOutbox: Date.now(), lastCsOutboxResult: { sent: 0, idle: true } }); return; }
+
+  csOutboxBusy = true;
+  let tempTab = null;      // 背景自動開啟的暫時分頁（送完要關）
+  try {
+    // 優先用使用者已開著的 Booking 分頁
+    let tabs = await chrome.tabs.query({ url: 'https://admin.booking.com/*' });
+    let tab = tabs[0];
+    if (!tab || tab.id == null) {
+      // 沒開 → 背景自動開訊息頁（需先記住過網址）
+      const { csPageUrl_booking_com } = await chrome.storage.local.get(['csPageUrl_booking_com']);
+      const openUrl = csPageUrl_booking_com || 'https://admin.booking.com/hotel/hoteladmin/extranet_ng/manage/booking_conversations.html';
+      try {
+        tempTab = await chrome.tabs.create({ url: openUrl, active: false });
+        await chrome.tabs.update(tempTab.id, { autoDiscardable: false }).catch(() => {});
+        await new Promise(r => setTimeout(r, 18000));  // 等 SPA 載入＋content.js 就緒
+        tab = tempTab;
+      } catch (e) {
+        // 開分頁失敗 → 把這批退回 to_send（回報失敗讓它下輪重試）
+        const results = items.map(it => ({ id: it.id, ok: false, error: '無法開啟 Booking 分頁：' + String(e) }));
+        await reportCsResults(apiBase, token, results);
+        return;
+      }
+    }
+    const results = [];
+    for (const it of items) {
+      let r;
+      try { r = await chrome.tabs.sendMessage(tab.id, { type: 'cs_send', productId: it.reservation_id, content: it.draft_reply }); }
+      catch (e) { r = { ok: false, error: String(e) }; }
+      results.push({ id: it.id, ok: !!(r && r.ok), sent_message_id: r && r.messageId, error: r && r.error });
+    }
+    await reportCsResults(apiBase, token, results);
+    const sent = results.filter(r => r.ok).length;
+    await chrome.storage.local.set({ lastCsOutbox: Date.now(), lastCsOutboxResult: { sent, failed: results.length - sent } });
+  } finally {
+    if (tempTab?.id != null) chrome.tabs.remove(tempTab.id).catch(() => {});
+    csOutboxBusy = false;
   }
+}
+async function reportCsResults(apiBase, token, results) {
   try {
     await fetch(`${apiBase.replace(/\/$/, '')}/api/connector/cs/outbox`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
@@ -237,6 +276,8 @@ chrome.alarms.onAlarm.addListener(async alarm => {
       }
     }
     // 客服出站：領取待送草稿，請 Booking 分頁的 content.js 送出，再回報結果
+    await processCsOutbox().catch(() => {});
+  } else if (alarm.name === 'csOutbox') {
     await processCsOutbox().catch(() => {});
   } else if (alarm.name === 'traiwanAuto') {
     const { traiwanAutoEnabled } = await chrome.storage.local.get(['traiwanAutoEnabled']);

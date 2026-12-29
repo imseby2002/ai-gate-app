@@ -12,11 +12,20 @@ export async function GET(req: NextRequest) {
   const userId = auth.device.userId
 
   const admin = createAdminClient()
-  const { data, error } = await admin.from('connector_cs_messages')
-    .select('id, platform, reservation_id, draft_reply, message_id')
-    .eq('user_id', userId).eq('draft_status', 'to_send')
-    .not('draft_reply', 'is', null)
+  // 回收逾時未回報的 sending（連接器中途掛掉）→ 重新可領（避免卡死）
+  const staleBefore = new Date(Date.now() - 10 * 60_000).toISOString()
+  await admin.from('connector_cs_messages').update({ draft_status: 'to_send' })
+    .eq('user_id', userId).eq('draft_status', 'sending').or(`sent_at.is.null,sent_at.lt.${staleBefore}`)
+  // 領取並「claim」成 sending，避免下一輪或並發重複送同一則
+  const { data: cand } = await admin.from('connector_cs_messages')
+    .select('id').eq('user_id', userId).eq('draft_status', 'to_send').not('draft_reply', 'is', null)
     .order('created_at', { ascending: true }).limit(20)
+  const ids = (cand ?? []).map(c => (c as { id: string }).id)
+  if (ids.length === 0) return NextResponse.json({ items: [] })
+  const { data, error } = await admin.from('connector_cs_messages')
+    .update({ draft_status: 'sending', sent_at: new Date().toISOString() })
+    .in('id', ids).eq('draft_status', 'to_send')
+    .select('id, platform, reservation_id, draft_reply, message_id')
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   return NextResponse.json({ items: data ?? [] })
 }
@@ -40,7 +49,7 @@ export async function POST(req: NextRequest) {
       ? { draft_status: 'sent', sent_at: new Date().toISOString(), sent_message_id: r.sent_message_id || null }
       : { draft_status: 'send_failed', send_error: (r.error || '送出失敗').slice(0, 300) }
     const { error } = await admin.from('connector_cs_messages').update(patch)
-      .eq('id', r.id).eq('user_id', userId).eq('draft_status', 'to_send')
+      .eq('id', r.id).eq('user_id', userId).eq('draft_status', 'sending')
     if (!error) updated++
   }
   return NextResponse.json({ ok: true, updated })
