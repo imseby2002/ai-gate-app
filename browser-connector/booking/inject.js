@@ -12,6 +12,17 @@
   }
   const isJsonCt = ct => !!ct && /json/i.test(ct);
   const parseMaybe = s => { try { return JSON.parse(s); } catch (e) { return s; } };
+  // 攔請求 body：字串直接記；Blob/二進位/URLSearchParams 先轉成文字再記（GraphQL 送出常非字串）
+  function captureReqBody(url, method, body, headers) {
+    try {
+      if (body == null || !/post|put|patch/i.test(method || '')) return;
+      if (typeof body === 'string') { postReq(url, method, parseMaybe(body), headers); return; }
+      if (typeof body.text === 'function') { body.text().then(t => postReq(url, method, parseMaybe(t), headers)).catch(() => {}); return; } // Blob/File
+      if (body instanceof URLSearchParams) { postReq(url, method, body.toString(), headers); return; }
+      if (body instanceof ArrayBuffer) { postReq(url, method, parseMaybe(new TextDecoder().decode(body)), headers); return; }
+      if (ArrayBuffer.isView(body)) { postReq(url, method, parseMaybe(new TextDecoder().decode(body.buffer)), headers); return; }
+    } catch (e) {}
+  }
   function headersToObj(h) {
     const o = {};
     try {
@@ -31,9 +42,11 @@
         const req = args[0], init = args[1] || {};
         const url = (typeof req === 'string') ? req : (req && req.url) || '';
         const method = (init.method || (req && req.method) || 'GET');
-        const body = init.body;
-        if (/post|put/i.test(method) && typeof body === 'string') {
-          postReq(url, method, parseMaybe(body), headersToObj(init.headers || (req && req.headers)));
+        if (init.body != null) {
+          captureReqBody(url, method, init.body, headersToObj(init.headers || (req && req.headers)));
+        } else if (req && typeof req === 'object' && typeof req.clone === 'function' && typeof req.text === 'function') {
+          // fetch(Request) 形式：body 在 Request 物件裡，讀 clone 的文字
+          req.clone().text().then(t => { if (t) postReq(url, method, parseMaybe(t), headersToObj(req.headers)); }).catch(() => {});
         }
       } catch (e) {}
       return origFetch.apply(this, args).then(res => {
@@ -63,8 +76,7 @@
   };
   XMLHttpRequest.prototype.send = function (body) {
     try {
-      if (/post|put/i.test(this.__aigate_method || '') && typeof body === 'string')
-        postReq(this.__aigate_url, this.__aigate_method, parseMaybe(body), this.__aigate_headers);
+      captureReqBody(this.__aigate_url, this.__aigate_method, body, this.__aigate_headers);
     } catch (e) {}
     this.addEventListener('load', function () {
       try {
