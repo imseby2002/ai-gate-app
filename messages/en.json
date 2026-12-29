@@ -1768,6 +1768,7 @@
       "reports": "Reports",
       "ical": "iCal Sync",
       "connector": "Extranet Connector",
+      "csDrafts": "CS Drafts",
       "email": "Email Import",
       "plan": "Subscription",
       "sync": "Real-time Sync",

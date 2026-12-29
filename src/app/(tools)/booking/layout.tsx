@@ -8,7 +8,7 @@ import BnbSwitcher from './BnbSwitcher'
 import {
   CalendarDays, Home, List, RefreshCw, Mail, Building2,
   BedDouble, BarChart2, Tag, ChevronLeft, ChevronRight, Menu, X,
-  LayoutGrid, Percent, Bell, Star, Globe, ClipboardList, Users, CreditCard, Zap, Smartphone, MonitorSmartphone,
+  LayoutGrid, Percent, Bell, Star, Globe, ClipboardList, Users, CreditCard, Zap, Smartphone, MonitorSmartphone, MessageSquare,
 } from 'lucide-react'
 import { MOBILE_APP_ANDROID_URL, MOBILE_APP_ANDROID_VERSION } from '@/lib/mobile-app'
 
@@ -59,6 +59,7 @@ const NAV_GROUPS: NavGroup[] = [
       { href: '/booking/ical',    labelKey: 'nav.ical',    icon: RefreshCw },
       { href: '/booking/email',   labelKey: 'nav.email',   icon: Mail },
       { href: '/booking/connector', labelKey: 'nav.connector', icon: MonitorSmartphone },
+      { href: '/booking/cs-drafts', labelKey: 'nav.csDrafts', icon: MessageSquare },
     ],
   },
 ]
