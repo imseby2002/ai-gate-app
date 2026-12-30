@@ -188,9 +188,21 @@ async function setupAlarm() {
   // 客服出站專用：短週期輪詢，讓手動「透過連接器送出」能及時送出（不必等 keepAlive）
   chrome.alarms.create('csOutbox', { periodInMinutes: 1 });
 }
-chrome.runtime.onInstalled.addListener(() => { setupAlarm(); bgHeartbeat(); });
-chrome.runtime.onStartup.addListener(() => { setupAlarm(); bgHeartbeat(); });
+chrome.runtime.onInstalled.addListener(() => { setupAlarm(); bgHeartbeat(); reinjectOpenTabs(); });
+chrome.runtime.onStartup.addListener(() => { setupAlarm(); bgHeartbeat(); reinjectOpenTabs(); });
 chrome.storage.onChanged.addListener(c => { if (c.keepAliveMin || c.traiwanAutoMin) setupAlarm(); });
+
+// 擴充安裝/更新時，MV3 不會自動把新 content.js 注入「已開著」的分頁（舊腳本成為孤兒、不再運作）。
+// 這裡主動把新的 content.js 重新注入已開著的 OTA 後台分頁，使用者不必手動 F5。
+async function reinjectOpenTabs() {
+  try {
+    const tabs = await chrome.tabs.query({ url: OTA_TAB_URLS });
+    for (const t of tabs) {
+      if (t.id == null) continue;
+      try { await chrome.scripting.executeScript({ target: { tabId: t.id }, files: ['content.js'] }); } catch (e) {}
+    }
+  } catch (e) {}
+}
 
 // 背景心跳：無條件回報「實際在跑的連接器版本與狀態」到伺服器（背景 service worker 不會像分頁被孤兒化）。
 // 用來確認使用者是否真的載入了新版，以及是否開著 Booking 分頁、有無待送。
