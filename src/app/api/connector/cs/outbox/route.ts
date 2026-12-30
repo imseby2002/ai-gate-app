@@ -21,7 +21,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ count: count ?? 0 })
   }
   // 回收逾時未回報的 sending（連接器中途掛掉）→ 重新可領（避免卡死）
-  const staleBefore = new Date(Date.now() - 10 * 60_000).toISOString()
+  const staleBefore = new Date(Date.now() - 3 * 60_000).toISOString()
   await admin.from('connector_cs_messages').update({ draft_status: 'to_send' })
     .eq('user_id', userId).eq('draft_status', 'sending').or(`sent_at.is.null,sent_at.lt.${staleBefore}`)
   // 領取並「claim」成 sending，避免下一輪或並發重複送同一則（需有對話 id 才送得出去）
