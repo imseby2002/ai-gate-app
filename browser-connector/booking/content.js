@@ -371,6 +371,8 @@ async function runCsOutbox() {
   if (csOutboxRunning) return;
   // 客服出站獨立於「各大平台抓單」開關：客人訊息一定要能回
   if (!alive() || PLATFORM !== 'booking_com' || looksLoggedOut()) { lastOutbox = { skip: 'not-ready', t: Date.now() }; csDiag(); return; }
+  // 只有「有攔到 Booking 訊息 graphql」的分頁（＝訊息頁）才領取並送出；訂單頁等沒有 graphql 不要搶領（會領走卻送不出、卡 sending）
+  if (!latestGraphqlUrl()) { lastOutbox = { skip: 'no-graphql', t: Date.now() }; csDiag(); return; }
   csOutboxRunning = true;
   try {
     const claim = await chrome.runtime.sendMessage({ type: 'cs_outbox_claim' }).catch(e => ({ ok: false, error: String(e) }));
