@@ -418,6 +418,8 @@ function csSample() {
         lastSender: c.lastMessage?.sender?.participantType || null,
         lmKeys: Object.keys(c.lastMessage || {}),
         flags: Object.assign(flagVals(c), flagVals(c.attributes)),
+        flagsRaw: (c.flags && typeof c.flags === 'object') ? c.flags : null,   // Booking 自己的對話旗標（含需回覆與否）
+        lmFlagsRaw: (c.lastMessage?.flags && typeof c.lastMessage.flags === 'object') ? c.lastMessage.flags : null,
       }));
     }
     if (lastSingle) {
