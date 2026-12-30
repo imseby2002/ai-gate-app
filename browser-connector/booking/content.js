@@ -365,16 +365,25 @@ async function csSend(productId, content) {
       idempotency: String(productId) + '-' + Date.now(), content: String(content), attachmentIds: [],
     } }, extensions: {}, query: POST_FREE_TEXT_QUERY };
   }
+  const sentAt = Date.now();
   window.postMessage({ __aigate_cmd: 'aigate-capture', action: 'refetch', url, method: 'POST', headers, body: bodyObj }, '*');
-  // 等回應確認送出（postFreeTextMessage.message.content 等於我們送的內容）
-  for (let t = 0; t < 30; t++) {
+  // 只看「送出之後」的 graphql 回應：有 postFreeTextMessage.message 即成功；有 errors 即 Booking 拒絕（回報真因）
+  for (let t = 0; t < 50; t++) {   // ~10s
     await new Promise(r => setTimeout(r, 200));
     for (let i = buffer.length - 1; i >= 0; i--) {
-      const resp = buffer[i]?.body?.data?.chatMessage?.postFreeTextMessage?.message;
-      if (resp && resp.content === String(content)) return { ok: true, messageId: resp.messageId };
+      const b = buffer[i];
+      if (!b || (b.at || 0) < sentAt) continue;          // 只比對送出後的回應
+      if (!/graphql\.json/i.test(b.url || '')) continue;
+      const pm = b.body?.data?.chatMessage?.postFreeTextMessage?.message;
+      if (pm && pm.messageId) return { ok: true, messageId: pm.messageId };
+      const errs = b.body?.errors;
+      if (Array.isArray(errs) && errs.length) {
+        const em = errs.map(e => e && (e.message || e.code)).filter(Boolean).join('; ').slice(0, 220);
+        return { ok: false, error: 'Booking 拒絕：' + (em || 'graphql error') };
+      }
     }
   }
-  return { ok: false, error: '送出後未取得確認回應' };
+  return { ok: false, error: tpl ? '送出後未取得確認回應' : '送出後未取得確認回應（尚未學到送訊模板：請在 Booking 訊息頁手動送一則，連接器攔到後即可自動送）' };
 }
 // 客服出站：實際 GET/POST 由背景 service worker 進行（MV3 內容腳本 fetch 受頁面 CORS 限制，
 // 打 AI-GATE 會被擋）。本頁只負責收到背景的 cs_send 後，用攔到的 postFreeTextMessage 模板重放送出。
