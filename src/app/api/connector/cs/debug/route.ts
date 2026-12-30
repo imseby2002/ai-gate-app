@@ -16,9 +16,13 @@ export async function POST(req: NextRequest) {
   const admin = createAdminClient()
   // 分頁端(page)與背景(bg)分開存不同列，避免讀改寫競態互相覆蓋
   const type = status.source === 'bg' ? 'connector_status_bg' : 'connector_status'
-  const config = { ...status, received_at: new Date().toISOString() }
-  const { data: cur } = await admin.from('cs_data_sources').select('id')
+  const config: Record<string, unknown> = { ...status, received_at: new Date().toISOString() }
+  const { data: cur } = await admin.from('cs_data_sources').select('id, config')
     .eq('user_id', userId).eq('type', type).maybeSingle()
+  // 保留「最後一次有資料的樣本」：空回報（listN=0）常把有資料的樣本蓋掉，診斷時看不到
+  const inSample = (status.sample && typeof status.sample === 'object' && Object.keys(status.sample).length) ? status.sample : null
+  const prevSample = (cur?.config as { last_sample?: unknown } | null)?.last_sample ?? null
+  config.last_sample = inSample || prevSample || null
   if (cur?.id) {
     const { error } = await admin.from('cs_data_sources').update({ config }).eq('id', cur.id)
     if (error) return NextResponse.json({ error: error.message }, { status: 500 })
