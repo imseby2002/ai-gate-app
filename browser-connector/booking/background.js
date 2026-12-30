@@ -192,14 +192,15 @@ chrome.runtime.onInstalled.addListener(() => { setupAlarm(); bgHeartbeat(); rein
 chrome.runtime.onStartup.addListener(() => { setupAlarm(); bgHeartbeat(); reinjectOpenTabs(); });
 chrome.storage.onChanged.addListener(c => { if (c.keepAliveMin || c.traiwanAutoMin) setupAlarm(); });
 
-// 擴充安裝/更新時，MV3 不會自動把新 content.js 注入「已開著」的分頁（舊腳本成為孤兒、不再運作）。
-// 這裡主動把新的 content.js 重新注入已開著的 OTA 後台分頁，使用者不必手動 F5。
+// 擴充安裝/更新時，MV3 不會把新 content.js 注入「已開著」的分頁（舊腳本成孤兒、不再運作）。
+// 用 executeScript 重注入會因 isolated world 內舊腳本的 const 重複宣告而整段報錯失敗；
+// 最可靠是直接重載分頁（＝自動 F5），產生全新 document 讓 manifest 乾淨注入新 content.js。
 async function reinjectOpenTabs() {
   try {
     const tabs = await chrome.tabs.query({ url: OTA_TAB_URLS });
     for (const t of tabs) {
       if (t.id == null) continue;
-      try { await chrome.scripting.executeScript({ target: { tabId: t.id }, files: ['content.js'] }); } catch (e) {}
+      try { await chrome.tabs.reload(t.id, { bypassCache: false }); } catch (e) {}
     }
   } catch (e) {}
 }
