@@ -1,12 +1,6 @@
-// TPBank Biz（試做）：載入時注入 tpbank-inject.js，記下網銀自己發出的 API 請求與回應（只讀）。
+// TPBank Biz（試做）：tpbank-inject.js 由 manifest 以 MAIN world 在頁面載入前注入（不受網頁 CSP 阻擋），
+// 這裡接收它記下的網銀自己發出的 API 請求與回應（只讀）。
 // 目前只提供「匯出樣本」給開發者分析：帳號等長數字遮罩、權杖類欄位移除、標頭只留名稱。
-try {
-  const s = document.createElement('script')
-  s.src = chrome.runtime.getURL('tpbank-inject.js')
-  ;(document.head || document.documentElement).appendChild(s)
-  s.onload = () => s.remove()
-} catch (e) {}
-
 const buf = []
 window.addEventListener('message', (ev) => {
   const d = ev.data
