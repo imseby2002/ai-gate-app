@@ -53,6 +53,7 @@ const MAX_REQ = 60;
 let parseTimer = null;
 let csParseTimer = null;
 let csOutboxTimer = null;   // 同理：startCsOutboxDriver() 在 init 就呼叫，須先宣告避免 TDZ
+let agodaProbeTimer = null; // Agoda 訊息 API 探針（只在 agoda 平台用，回報攔到的 API 結構供定位）
 
 window.addEventListener('message', ev => {
   const d = ev.data;
@@ -62,11 +63,41 @@ window.addEventListener('message', ev => {
     while (buffer.length > MAX_BUF) buffer.shift();
     scheduleParse();
     scheduleCsParse();
+    scheduleAgodaProbe();
   } else if (d.__aigate_req === 'aigate-capture') {
     reqBuffer.push({ url: d.url, method: d.method, body: d.body, headers: d.headers });
     while (reqBuffer.length > MAX_REQ) reqBuffer.shift();
   }
 });
+
+// ───────── Agoda 訊息 API 探針：回報攔到的 API 結構（只有鍵名與型別，不含內容值）供定位收件匣端點 ─────────
+function agodaTypeOf(v) { if (v === null) return 'null'; if (Array.isArray(v)) return 'array'; return typeof v; }
+function agodaShape(v, depth) {
+  const t = agodaTypeOf(v);
+  if (depth <= 0) return t;
+  if (t === 'array') return { type: 'array', len: v.length, of: v.length ? agodaShape(v[0], depth - 1) : null };
+  if (t === 'object') { const o = {}; for (const k of Object.keys(v).slice(0, 30)) o[k] = agodaShape(v[k], depth - 1); return o; }
+  return t;   // 不回傳實際字串/數值，避免個資
+}
+function runAgodaProbe() {
+  try {
+    if (PLATFORM !== 'agoda' || !alive()) return;
+    const byUrl = new Map();
+    for (const item of buffer) {
+      const b = item && item.body;
+      if (!b || typeof b !== 'object') continue;
+      byUrl.set(String(item.url || '').split('?')[0], agodaShape(b, 3));   // 後到覆蓋，保留最新結構
+    }
+    const probe = [...byUrl.entries()].slice(-40).map(([url, shape]) => ({ url, shape }));
+    let ver = ''; try { ver = chrome.runtime.getManifest().version; } catch (e) {}
+    chrome.runtime.sendMessage({ type: 'cs_debug', status: { source: 'agoda', ver, url: location.href, probeN: buffer.length, probe, at: Date.now() } }).catch(() => {});
+  } catch (e) {}
+}
+function scheduleAgodaProbe() {
+  if (PLATFORM !== 'agoda') return;
+  clearTimeout(agodaProbeTimer);
+  agodaProbeTimer = setTimeout(runAgodaProbe, 2500);
+}
 
 // ───────── 解析規則：內建預設，啟動時向 AI-GATE 抓最新（平台改版免重載外掛）─────────
 const DEFAULT_RULES = {
