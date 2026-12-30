@@ -79,6 +79,42 @@ function agodaShape(v, depth) {
   if (t === 'object') { const o = {}; for (const k of Object.keys(v).slice(0, 30)) o[k] = agodaShape(v[k], depth - 1); return o; }
   return t;   // 不回傳實際字串/數值，避免個資
 }
+// 分類用取樣：只取可辨別「客人 vs 房東」的列舉值與旗標（origin / messsageType / 角色 / 未讀），
+// 絕不含訊息內容或參與者姓名（參與者只取鍵名與 role/type 類欄位值）。
+function agodaPickMsg(m) {
+  if (!m || typeof m !== 'object') return null;
+  return { origin: m.origin, type: m.messsageType, senderId: m.senderId, hasContent: !!(m.content && String(m.content).trim()), modified: typeof m.modified === 'string' };
+}
+function agodaPickPart(p) {
+  if (!p || typeof p !== 'object') return null;
+  const o = { keys: Object.keys(p) };
+  for (const k of Object.keys(p)) { if (/type|role|kind|isHost|isGuest|participant|origin|^id$|memberId/i.test(k)) { const v = p[k]; if (['string', 'number', 'boolean'].includes(typeof v)) o[k] = v; } }
+  return o;
+}
+function agodaChatSample() {
+  const out = {};
+  for (const item of buffer) {
+    const b = item && item.body; if (!b || typeof b !== 'object') continue;
+    const u = String(item.url || '');
+    if (u.includes('/chat/searchConversations') && Array.isArray(b.conversations)) {
+      out.conversations = b.conversations.slice(0, 8).map(c => ({
+        bookingId: c.bookingId, hasUnread: c.hasUnreadMessages, isClosed: c.isClosed, bookingStatus: c.bookingStatus,
+        convKeys: Object.keys(c),
+        nMsg: Array.isArray(c.messages) ? c.messages.length : 0,
+        lastMsg: Array.isArray(c.messages) && c.messages.length ? agodaPickMsg(c.messages[c.messages.length - 1]) : null,
+        participants: Array.isArray(c.participants) ? c.participants.map(agodaPickPart) : null,
+      }));
+      out.lastMessageType = b.lastMessageType;
+    }
+    if (u.includes('/chat/getConversationMessages') && Array.isArray(b.messages)) {
+      out.openMessages = b.messages.slice(-6).map(agodaPickMsg);
+      const pm = (b.participants && typeof b.participants === 'object') ? b.participants : {};
+      const parts = []; for (const arr of Object.values(pm)) { if (Array.isArray(arr)) for (const p of arr) parts.push(p); }
+      out.openParticipants = parts.slice(0, 8).map(agodaPickPart);
+    }
+  }
+  return out;
+}
 function runAgodaProbe() {
   try {
     if (PLATFORM !== 'agoda' || !alive()) return;
@@ -90,7 +126,7 @@ function runAgodaProbe() {
     }
     const probe = [...byUrl.entries()].slice(-40).map(([url, shape]) => ({ url, shape }));
     let ver = ''; try { ver = chrome.runtime.getManifest().version; } catch (e) {}
-    chrome.runtime.sendMessage({ type: 'cs_debug', status: { source: 'agoda', ver, url: location.href, probeN: buffer.length, probe, at: Date.now() } }).catch(() => {});
+    chrome.runtime.sendMessage({ type: 'cs_debug', status: { source: 'agoda', ver, url: location.href, probeN: buffer.length, probe, chatSample: agodaChatSample(), at: Date.now() } }).catch(() => {});
   } catch (e) {}
 }
 function scheduleAgodaProbe() {
