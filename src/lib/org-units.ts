@@ -41,6 +41,7 @@ export const UNIT_AREAS: UnitArea[] = [
       { href: '/store-expenses', label: '門市費用', description: '門市水電瓦斯冰塊費用管理、收支明細與廠商填報' },
       { href: '/vendors', label: '廠商資料', description: '供應商基本資料、採購紀錄、結帳日與專屬免登入填報端' },
       { href: '/sales-daily', label: 'POS 每日營收', description: 'FABI／iPOS 每日門市營收與品項銷量，由瀏覽器連接器自動匯入' },
+      { href: '/finance/bank', label: '銀行收支（TPBank）', description: 'TPBank 企業網銀交易明細、每日收支與水電等繳費紀錄，由瀏覽器連接器唯讀同步' },
     ],
   },
   {
@@ -159,6 +160,7 @@ export const UNIT_AREAS_VI: UnitArea[] = [
       { href: '/store-expenses', label: 'Chi phí chi nhánh', description: 'Quản lý chi phí điện nước gas đá lạnh cửa hàng & kê khai từ nhà cung cấp' },
       { href: '/vendors', label: 'Nhà cung cấp', description: 'Thông tin nhà cung cấp, lịch sử mua hàng, ngày thanh toán & trang kê khai' },
       { href: '/sales-daily', label: 'Doanh thu POS hằng ngày', description: 'Doanh thu cửa hàng và món bán hằng ngày từ FABI/iPOS, tự nhập qua connector trình duyệt' },
+      { href: '/finance/bank', label: 'Thu chi ngân hàng (TPBank)', description: 'Sao kê giao dịch, thu chi theo ngày và thanh toán hóa đơn điện nước từ TPBank Biz, đồng bộ chỉ đọc qua connector trình duyệt' },
     ],
   },
   {
@@ -277,6 +279,7 @@ export const UNIT_AREAS_EN: UnitArea[] = [
       { href: '/store-expenses', label: 'Store Expenses', description: 'Store utilities, expense breakdown, and vendor submissions' },
       { href: '/vendors', label: 'Vendor Directory', description: 'Supplier profiles, purchase history, billing dates, and vendor portal' },
       { href: '/sales-daily', label: 'POS Daily Sales', description: 'Daily store revenue and item sales from FABI/iPOS, imported automatically by the browser connector' },
+      { href: '/finance/bank', label: 'Bank Cash Flow (TPBank)', description: 'TPBank Biz transactions, daily income/expense and utility bill payments, synced read-only by the browser connector' },
     ],
   },
   {

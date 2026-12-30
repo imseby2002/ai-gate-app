@@ -72,7 +72,7 @@ chrome.runtime.onInstalled.addListener(schedule)
 chrome.runtime.onStartup.addListener(() => { schedule(); maybeCatchUp() })
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === 'daily') run('排程')
-  if (a.name === 'catchup') maybeCatchUp()
+  if (a.name === 'catchup') { maybeCatchUp(); maybeTpbAutoSync() }
 })
 
 const vnDate = (ms = Date.now()) => new Date(ms + VN_OFFSET_MS).toISOString().slice(0, 10)
@@ -102,14 +102,16 @@ chrome.webRequest.onBeforeSendHeaders.addListener(
     if (d.tabId <= 0 || d.type !== 'xmlhttprequest') return
     const h = {}
     for (const x of d.requestHeaders || []) if (x.value && !TPB_SKIP_HEADER.test(x.name)) h[x.name] = x.value
-    if (Object.keys(h).length) chrome.storage.session.set({ tpbHdrs: { headers: h, tabId: d.tabId, at: Date.now() } }).catch(() => {})
+    if (Object.keys(h).length) chrome.storage.session.set({ tpbHdrs: { headers: h, tabId: d.tabId, at: Date.now() } }).then(() => maybeTpbAutoSync()).catch(() => {})
   },
   { urls: ['https://biz.tpb.vn/gateway/*'] },
   ['requestHeaders', 'extraHeaders'],
 )
 
 const tpbWebLog = []
-const tpbMask = (t) => String(t).replace(/\d{10,}/g, (m) => m.slice(0, 2) + '***' + m.slice(-2))
+// 遮罩長數字（帳號）與長字串（登入權杖、QR 雜湊）；登入相關請求的內容一律不記錄
+const tpbMask = (t) => String(t).replace(/eyJ[A-Za-z0-9_\-]*(\.[A-Za-z0-9_\-]+)+/g, '[token]').replace(/[A-Za-z0-9_\-]{40,}/g, '[token]').replace(/\d{10,}/g, (m) => m.slice(0, 2) + '***' + m.slice(-2))
+const TPB_NO_BODY = /\/(auth|otp|smartotp|login|logout|password|token)/i
 chrome.webRequest.onBeforeRequest.addListener(
   (d) => {
     let body = ''
@@ -124,7 +126,7 @@ chrome.webRequest.onBeforeRequest.addListener(
       // 網銀自己送出的查詢內容（未遮罩）只存在瀏覽器記憶體（storage.session，關閉瀏覽器即清除），供唯讀查詢沿用
       chrome.storage.session.get('tpbTpl').then(({ tpbTpl }) => chrome.storage.session.set({ tpbTpl: { ...(tpbTpl || {}), [key]: { body, tabId: d.tabId, at: Date.now() } } })).catch(() => {})
     }
-    tpbWebLog.push({ at: new Date().toISOString(), method: d.method, url: tpbMask(d.url.replace('https://biz.tpb.vn', '')), type: d.type, tabId: d.tabId, frameId: d.frameId, initiator: d.initiator || '', body: tpbMask(body) })
+    tpbWebLog.push({ at: new Date().toISOString(), method: d.method, url: tpbMask(d.url.replace('https://biz.tpb.vn', '')), type: d.type, tabId: d.tabId, frameId: d.frameId, initiator: d.initiator || '', body: TPB_NO_BODY.test(path) ? (body ? '[略過登入內容]' : '') : tpbMask(body) })
     while (tpbWebLog.length > 150) tpbWebLog.shift()
     chrome.storage.session.set({ tpbWebLog }).catch(() => {}) // 背景程式被瀏覽器停掉後仍保留
   },
@@ -148,6 +150,7 @@ chrome.runtime.onMessage.addListener((msg, _s, reply) => {
     chrome.storage.session.get('tpbWebLog').then(({ tpbWebLog: saved }) => reply({ ok: true, items: tpbWebLog.length ? tpbWebLog.slice() : (saved || []) })).catch(() => reply({ ok: true, items: tpbWebLog.slice() }))
     return true
   }
+  if (msg?.type === 'tpb_sync') { tpbSync('手動').then(r => reply({ ok: true, message: r || 'TPBank：沒有開著的網銀分頁，請先在這個瀏覽器登入 biz.tpb.vn' })).catch(e => reply({ ok: false, message: String(e?.message || e) })); return true }
   if (msg?.type === 'backfill') { startBackfill(msg).then(r => reply(r)); return true }
 })
 
@@ -170,6 +173,8 @@ async function run(trigger) {
     // FABI 與 IVT 各自執行，一邊失敗不影響另一邊
     try { parts.push(await runFabi(trigger, app, cfg.key)) } catch (e) { errors.push(`FABI：${e?.message || e}`); await reportLoginFailure(app, cfg.key, 'fabi_login', e) }
     try { const r = await runIvt(trigger, app, cfg.key); if (r) parts.push(r) } catch (e) { errors.push(`IVT：${e?.message || e}`); await reportLoginFailure(app, cfg.key, 'ivt_login', e) }
+    // TPBank：網銀開著才同步，失敗不影響 FABI／IVT 結果（網銀登入時間短，過期屬正常）
+    try { const r = await tpbSync(trigger); if (r) parts.push(r) } catch (e) { parts.push(`TPBank：略過（${e?.message || e}）`) }
     if (errors.length) throw new Error([...parts, ...errors].join('\n'))
     const msg = `${trigger}完成：\n${parts.join('\n')}`
     await setStatus(msg, true)
@@ -775,4 +780,136 @@ async function tpbProbe() {
     return { key: r.key, skip: r.skip, status: r.status, error: r.error, response: tpbClean(parsed) }
   })
   return { ok: true, headerNames: Object.keys(tpbHdrs.headers), headersAgeSec: Math.round((Date.now() - tpbHdrs.at) / 1000), results }
+}
+
+// ── TPBank Biz 同步：在使用者已登入的網銀分頁內，沿用網銀自己送出時的標頭，唯讀查詢交易明細與繳費紀錄，送進 AI-GATE。
+// 網銀登入約一小時內有效：只在分頁開著且最近有網銀請求時同步（打開網銀時自動同步，之後每小時一次），不登入、不發起任何交易。
+const TPB_SYNC_EVERY_MS = 60 * 60_000
+const TPB_HDR_FRESH_MS = 40 * 60_000
+const TPB_CHUNK_DAYS = 31
+const TPB_PAGE_SIZE = 100
+const TPB_UPLOAD_ROWS = 1000
+const TPB_DEFAULT_BILLS = { conditions: [{ condition: 'UDF4', value: '' }, { condition: 'UDF3', value: '' }], searchType: 'DBS_PAYMENT', requestType: ['PAYMENT_BILL', 'PAYMENT_BILL_PERIODIC', 'PAYMENT_BILL_PERIODIC_CANCEL', 'PAYMENT_DIFF'], transStatus: [], checker: [], maker: [], transactionCode: '' }
+let tpbSyncing = false
+const ymdAdd = (d, n) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400_000).toISOString().slice(0, 10)
+const toDmy = (d) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`
+
+async function tpbSetStatus(text, ok) {
+  await chrome.storage.local.set({ tpbStatus: { text, ok: !!ok, at: Date.now() } })
+}
+
+// 在網銀分頁內送一個唯讀查詢（每次一個 executeScript，避免單次卡太久）
+async function tpbCall(tabId, headers, key, body) {
+  const q = TPB_QUERIES[key]
+  const [res] = await withTimeout(chrome.scripting.executeScript({
+    target: { tabId },
+    world: 'MAIN',
+    func: async (url, method, h, b) => {
+      const ctl = new AbortController()
+      const t = setTimeout(() => ctl.abort(), 45_000)
+      try {
+        const headers = { ...h }
+        if (b && !Object.keys(headers).some(k => k.toLowerCase() === 'content-type')) headers['Content-Type'] = 'application/json'
+        const r = await fetch(url, { method, headers, body: b || undefined, credentials: 'include', cache: 'no-store', signal: ctl.signal })
+        return { status: r.status, text: await r.text() }
+      } catch (e) { return { status: 0, error: String(e).slice(0, 200) } } finally { clearTimeout(t) }
+    },
+    args: [TPB_BASE + q.suffix + (q.qs || ''), q.method, headers, body ? JSON.stringify(body) : null],
+  }), 60_000, `TPBank ${key}`)
+  const r = res?.result || {}
+  if (r.status === 401 || r.status === 403) throw new Error('TPBank 登入已過期，請重新登入網銀')
+  if (r.status !== 200) throw new Error(`TPBank ${key} 查詢失敗（${r.status || r.error || '無回應'}）`)
+  try { return JSON.parse(r.text) } catch { throw new Error(`TPBank ${key} 回應格式錯誤`) }
+}
+
+// 開著網銀且最近有網銀請求、距上次同步超過一小時 → 自動同步
+async function maybeTpbAutoSync() {
+  if (tpbSyncing) return
+  const { tpbHdrs } = await chrome.storage.session.get('tpbHdrs')
+  if (!tpbHdrs?.headers || Date.now() - tpbHdrs.at > TPB_HDR_FRESH_MS) return
+  const { tpbLastSyncAt, appUrl, key } = await chrome.storage.local.get(['tpbLastSyncAt', 'appUrl', 'key'])
+  if (!appUrl || !key || (tpbLastSyncAt && Date.now() - tpbLastSyncAt < TPB_SYNC_EVERY_MS)) return
+  tpbSync('自動').catch(() => {})
+}
+
+async function tpbSync(trigger) {
+  if (tpbSyncing) return 'TPBank：同步進行中'
+  const cfg = await chrome.storage.local.get(['appUrl', 'key'])
+  if (!cfg.appUrl || !cfg.key) throw new Error('尚未設定系統網址與連接器金鑰（點擴充套件圖示設定）')
+  const app = cfg.appUrl.replace(/\/+$/, '')
+  const { tpbHdrs, tpbTpl } = await chrome.storage.session.get(['tpbHdrs', 'tpbTpl'])
+  if (!tpbHdrs?.headers) return null // 沒開過網銀：略過
+  const tab = await chrome.tabs.get(tpbHdrs.tabId).catch(() => null)
+  if (!tab || !/^https:\/\/biz\.tpb\.vn\//.test(tab.url || '')) return null // 網銀分頁已關閉：略過
+  let tpl = null
+  for (const k of ['history', 'summary']) { try { if (tpbTpl?.[k]?.body) { tpl = JSON.parse(tpbTpl[k].body); break } } catch {} }
+  if (!tpl?.accountNumber) {
+    const msg = 'TPBank：請在網銀點開一次帳戶的交易列表，之後就會自動同步'
+    await tpbSetStatus(msg, false)
+    return msg
+  }
+  let billsTpl = TPB_DEFAULT_BILLS
+  try { if (tpbTpl?.bills?.body) billsTpl = JSON.parse(tpbTpl.bills.body) } catch {}
+
+  tpbSyncing = true
+  keepAlive(true)
+  try {
+    const account = String(tpl.accountNumber)
+    const plan = await appFetch(app, cfg.key, `/api/connector/bank/tpbank/plan?account=${encodeURIComponent(account)}`)
+    const { from, to } = plan
+    const base = {}
+    for (const k of ['accountNumber', 'amountFlow', 'transactionType', 'counterAccountNumber', 'accountName', 'fromAmount', 'toAmount', 'transactionCode', 'description', 'categoryIds']) if (k in tpl) base[k] = tpl[k]
+    Object.assign(base, { amountFlow: 'ALL', transactionType: 'ALL', counterAccountNumber: '', accountName: '', fromAmount: 0, toAmount: 0, transactionCode: '', description: '', categoryIds: [] })
+    let nTx = 0, nBill = 0, lastSummary = null
+    const chunks = []
+    for (let a = from; a <= to; a = ymdAdd(a, TPB_CHUNK_DAYS)) chunks.push([a, ymdAdd(a, TPB_CHUNK_DAYS - 1) < to ? ymdAdd(a, TPB_CHUNK_DAYS - 1) : to])
+    for (let ci = 0; ci < chunks.length; ci++) {
+      const [a, b] = chunks[ci]
+      await tpbSetStatus(`${trigger}同步中：${a}～${b}（${ci + 1}/${chunks.length}）`, true)
+      const range = { ...base, fromDate: toDmy(a), toDate: toDmy(b) }
+      const sum = await tpbCall(tab.id, tpbHdrs.headers, 'summary', range)
+      lastSummary = { from: a, to: b, total: sum.total, totalDebit: sum.totalDebit, totalCredit: sum.totalCredit, beginningBalance: sum.beginningBalance, endingBalance: sum.endingBalance }
+      const total = Number(sum.total) || 0
+      const seen = new Map()
+      let size = TPB_PAGE_SIZE
+      for (let p = 0; seen.size < total && p < 1000; p++) {
+        let r
+        try { r = await tpbCall(tab.id, tpbHdrs.headers, 'history', { ...range, paging: { page: p, size }, maxEntryNo: sum.maxEntryNo }) } catch (e) {
+          if (p === 0 && size !== 25 && !/登入/.test(String(e?.message))) { size = 25; p = -1; continue } // 網銀不接受每頁 100 筆就改回網頁預設的 25 筆
+          throw e
+        }
+        const list = r.casaHisoryList || []
+        if (!list.length) break
+        for (const x of list) seen.set(String(x.entryNo), x)
+      }
+      if (seen.size < total) throw new Error(`TPBank ${a}～${b} 只取得 ${seen.size}/${total} 筆，下次再補`)
+      const bills = new Map()
+      for (let p = 0, pages = 1; p < pages && p < 200; p++) {
+        const r = await tpbCall(tab.id, tpbHdrs.headers, 'bills', { ...billsTpl, fromDate: toDmy(a), toDate: toDmy(b), page: { pageIndex: p, pageSize: 25 } })
+        pages = Number(r.page?.totalPage) || 0
+        for (const x of r.approvals || []) bills.set(String(x.requestId), x)
+      }
+      const txs = [...seen.values()]
+      const billList = [...bills.values()]
+      const last = ci === chunks.length - 1
+      for (let i = 0; i === 0 || i < txs.length; i += TPB_UPLOAD_ROWS) {
+        const lastPart = i + TPB_UPLOAD_ROWS >= txs.length
+        await appFetch(app, cfg.key, '/api/connector/bank/tpbank/ingest', {
+          method: 'POST',
+          body: JSON.stringify({ account, from, to, final: last && lastPart, transactions: txs.slice(i, i + TPB_UPLOAD_ROWS), bills: lastPart ? billList : [], summary: lastSummary }),
+        })
+      }
+      nTx += txs.length; nBill += billList.length
+    }
+    await chrome.storage.local.set({ tpbLastSyncAt: Date.now() })
+    const msg = `TPBank：${from}～${to} 交易 ${nTx} 筆、繳費 ${nBill} 筆`
+    await tpbSetStatus(`${trigger}完成：${msg}`, true)
+    return msg
+  } catch (e) {
+    await tpbSetStatus(`${trigger}失敗：${e?.message || e}`, false)
+    throw e
+  } finally {
+    tpbSyncing = false
+    keepAlive(false)
+  }
 }

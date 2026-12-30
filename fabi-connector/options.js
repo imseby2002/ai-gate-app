@@ -2,7 +2,7 @@ const $ = (id) => document.getElementById(id)
 
 async function refresh() {
   $('ver').textContent = `v${chrome.runtime.getManifest().version}`
-  const s = await chrome.storage.local.get(['appUrl', 'key', 'lastStatus', 'lastStatusAt', 'lastOk', 'company_uid', 'tokenAt', 'ivtSeen', 'ivtSeenAt', 'backfill'])
+  const s = await chrome.storage.local.get(['appUrl', 'key', 'lastStatus', 'lastStatusAt', 'lastOk', 'company_uid', 'tokenAt', 'ivtSeen', 'ivtSeenAt', 'backfill', 'tpbStatus', 'tpbLastSyncAt'])
   $('appUrl').value = s.appUrl || 'https://feelingtea.im-tourist.com'
   $('key').value = s.key || ''
   $('fabi').textContent = s.company_uid
@@ -11,6 +11,9 @@ async function refresh() {
   $('ivt').textContent = s.ivtSeen
     ? `IVT 已連結（最近一次取得登入狀態：${s.ivtSeenAt ? new Date(s.ivtSeenAt).toLocaleString() : '—'}）`
     : 'IVT 尚未偵測到登入：有使用 IVT 進銷存的話，請在這個瀏覽器開 ivt.ipos.vn 登入一次'
+  $('tpb').textContent = s.tpbStatus
+    ? `${new Date(s.tpbStatus.at).toLocaleString()}　${s.tpbStatus.text}${s.tpbLastSyncAt ? `（上次完成：${new Date(s.tpbLastSyncAt).toLocaleString()}）` : ''}`
+    : 'TPBank 尚未同步'
   $('bfInfo').textContent = s.backfill?.dates?.length
     ? `補抓進行中：剩 ${s.backfill.dates.length}/${s.backfill.total} 天（下一天 ${s.backfill.dates[0]}）`
     : '選擇要補抓的日期（越南時間），會一天一天抓，已有的資料會被覆蓋更新。'
@@ -35,6 +38,15 @@ $('save').onclick = async () => {
 $('run').onclick = async () => {
   $('status').textContent = '執行中…（會在背景開 FABI／IVT 分頁，完成後自動關閉；IVT 每天約需 1～2 分鐘）'
   await chrome.runtime.sendMessage({ type: 'run' })
+  refresh()
+}
+
+$('tpbSync').onclick = async () => {
+  $('tpb').textContent = 'TPBank 同步中…（第一次約抓 90 天，需要幾分鐘）'
+  const t = setInterval(refresh, 3000)
+  const r = await chrome.runtime.sendMessage({ type: 'tpb_sync' }).catch((e) => ({ ok: false, message: String(e) }))
+  clearInterval(t)
+  if (r?.message) alert(r.message)
   refresh()
 }
 
