@@ -26,7 +26,11 @@ export async function GET(req: NextRequest) {
     .eq('user_id', ctx.ownerId).eq('type', 'source_prefs').maybeSingle()
   const autoSend = (pref?.config as { otaAutoSend?: boolean } | null)?.otaAutoSend === true
 
-  return NextResponse.json({ drafts: data ?? [], autoSend })
+  // 連接器診斷狀態（純供顯示）
+  const { data: cs } = await admin.from('cs_data_sources').select('config')
+    .eq('user_id', ctx.ownerId).eq('type', 'connector_status').maybeSingle()
+
+  return NextResponse.json({ drafts: data ?? [], autoSend, connectorStatus: cs?.config ?? null })
 }
 
 export async function PATCH(req: NextRequest) {

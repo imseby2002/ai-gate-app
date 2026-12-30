@@ -138,6 +138,18 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         if (!res.ok) { sendResponse({ ok: false, error: data.error || `HTTP ${res.status}` }); }
         else { await chrome.storage.local.set({ lastCsIngest: Date.now(), lastCsResult: data }); sendResponse({ ok: true, data }); }
       } catch (e) { sendResponse({ ok: false, error: String(e) }); }
+    } else if (msg?.type === 'cs_debug' && msg.status) {
+      // 連接器狀態回報 → 存到伺服器，供「客服草稿」頁顯示（純診斷）
+      const { apiBase, token } = await cfg();
+      if (apiBase && token) {
+        try {
+          await fetch(`${apiBase.replace(/\/$/, '')}/api/connector/cs/debug`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ status: msg.status }),
+          });
+        } catch (e) {}
+      }
+      sendResponse({ ok: true });
     } else if (msg?.type === 'cs_outbox_claim') {
       // 本頁 content.js 來領待送清單：背景做 fetch（CORS 安全），claim 成 sending 回給該頁自己送
       const { apiBase, token } = await cfg();
