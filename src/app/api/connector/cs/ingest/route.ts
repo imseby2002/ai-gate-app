@@ -5,8 +5,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { requireBookingDevice } from '@/lib/connector/booking-auth'
-import { generateCsReplyL2, type ChatMsg } from '@/lib/cs/csReply'
 import { isHandoffActive, getHumanIdleMinutes } from '@/lib/cs/handoff'
+import { getAIReply, loadCsKnowledge } from '@/app/api/marketing/cs-webhook/[platform]/[userId]/route'
 
 interface InMsg {
   reservationId?: string; guestName?: string; messageId?: string
@@ -14,41 +14,6 @@ interface InMsg {
 }
 
 type Admin = ReturnType<typeof createAdminClient>
-
-// 付款類訊息安全句：只回收到、待專人核對，絕不自行確認入帳或金額
-const PAYMENT_SAFE_REPLY = '已收到您的付款資訊，將轉請專人核對後再回覆您'
-// 偵測客人訊息是否在通知「已付款／轉帳」等付款資訊（需人工核對，不可自動確認入帳）
-function looksLikePayment(content: string): boolean {
-  const s = (content || '')
-  return /付款|已付|匯款|轉帳|轉賬|交易(參考)?(編號|號碼)|末(五|5)碼|帳號|入帳|已匯|支付|paid|payment|transfer|remit/i.test(s)
-}
-
-// 用訂單情境（以 OTA 單號對 bookings.platform_booking_id）補出房型/日期/人數供 AI 擬稿
-async function bookingContext(admin: Admin, userId: string, reservationId?: string) {
-  if (!reservationId) return null
-  const { data } = await admin.from('bookings')
-    .select('guest_name, check_in, check_out, num_guests, properties(name)')
-    .eq('user_id', userId).eq('platform_booking_id', reservationId).limit(1).maybeSingle()
-  return data as { guest_name?: string; check_in?: string; check_out?: string; num_guests?: number; properties?: { name?: string } | null } | null
-}
-
-function buildDraftSystemPrompt(
-  ctx: Awaited<ReturnType<typeof bookingContext>>, guestName?: string,
-): string {
-  const lines = [
-    '你是台灣民宿的客服，代表房東在 Booking.com 回覆住客訊息。',
-    '用住客訊息的語言回覆（中文客用繁體中文、外國客用該語言或英文），語氣親切專業、簡潔。',
-    '只根據已知資訊回答；不確定或需房東決定的事（價格、改期、特殊要求等），先禮貌說會再為他確認，不要亂編價格或房況。',
-    '住客可能一次連續傳了多則訊息（下面以換行分隔）。請把它們當成一件事綜合理解，只回一則、聚焦在他真正要處理的事，不要逐句回。',
-    '若訊息包含轉帳／交易編號／末五碼／金額或「已付款/已匯款」等付款資訊，視為住客通知已付款：只回覆「已收到您的付款資訊，將轉請專人核對後再回覆您」，不要自行確認入帳或金額，也不要再追問。',
-  ]
-  if (guestName) lines.push(`住客姓名：${guestName}`)
-  if (ctx?.properties?.name) lines.push(`房型：${ctx.properties.name}`)
-  if (ctx?.check_in) lines.push(`入住：${ctx.check_in} ~ ${ctx.check_out ?? ''}`)
-  if (ctx?.num_guests) lines.push(`入住人數：${ctx.num_guests}`)
-  lines.push('請直接輸出要回覆住客的訊息內容本身，不要加任何前後說明或標註。')
-  return lines.join('\n')
-}
 
 export async function POST(req: NextRequest) {
   const auth = await requireBookingDevice(req)
@@ -82,6 +47,10 @@ export async function POST(req: NextRequest) {
   const autoSend = (pref?.config as { otaAutoSend?: boolean } | null)?.otaAutoSend === true
   const idleMinutes = autoSend ? await getHumanIdleMinutes(admin, userId) : 0
 
+  // 走完整客服管線：載入該房東的客服設定（知識庫、定價、訂房流程、付款資訊…）一次
+  let csKnowledge: Awaited<ReturnType<typeof loadCsKnowledge>> | null = null
+  try { csKnowledge = await loadCsKnowledge(userId) } catch { csKnowledge = null }
+
   for (const m of messages) {
     const tr = { res: m.reservationId, sender: m.sender, clen: (m.content || '').length, action: '' }
     trace.push(tr)
@@ -104,27 +73,22 @@ export async function POST(req: NextRequest) {
     // 內容沒變且已有可用草稿(new)→不重擬；但 send_failed 同內容要讓它重新浮現，不可略過
     if (existing && existing.draft_status === 'new' && existing.message_id === m.messageId && (existing.content || '') === (m.content || '')) { result.skipped++; tr.action = 'skip-same'; continue }
 
-    // 擬草稿（把整串合併內容交給 AI，只回一則）。
-    // 只有客人(GUEST)的最後訊息才擬稿；若是我方最後發言但 Booking 仍判需回覆，
-    // 先建卡片讓房東看到（草稿留空，開啟對話後會以完整訊息串重擬），避免對自己的訊息亂回。
+    // 擬草稿：走完整客服管線 getAIReply（preview 模式：不建工單、不通知、不寫入身分事實），
+    // 付款／訂房／身分查詢等規則與真人客服完全一致。
+    // 只有客人(GUEST)的最後訊息才擬稿；若是我方最後發言但 Booking 仍判需回覆，先建空稿卡片讓房東看到。
     let draft: string | null = null, provider: string | null = null
-    const isPayment = m.sender === 'GUEST' && looksLikePayment(m.content || '')
-    if (m.sender === 'GUEST' && (m.content || '').trim()) {
-      if (isPayment) {
-        // 付款類：用固定安全句（只告知已收到、將轉人工核對），不交給 AI 自由發揮（避免誤確認入帳）
-        draft = PAYMENT_SAFE_REPLY; provider = 'rule:payment'
-      } else {
-        try {
-          const ctx = await bookingContext(admin, userId, m.reservationId)
-          const system = buildDraftSystemPrompt(ctx, m.guestName)
-          const r = await generateCsReplyL2(system, [{ role: 'user', content: m.content || '' }] as ChatMsg[])
-          if (r) { draft = r.reply; provider = r.provider }
-        } catch (e) { result.errors.push(`${m.messageId}: draft ${String(e)}`) }
-      }
+    if (m.sender === 'GUEST' && (m.content || '').trim() && csKnowledge) {
+      try {
+        const reply = await getAIReply(
+          m.content || '', csKnowledge, [], userId, '', '',
+          undefined, undefined, platform, String(m.reservationId || ''),
+          false, undefined, '', '', '', true,
+        )
+        if (reply) { draft = reply; provider = 'cs-pipeline' }
+      } catch (e) { result.errors.push(`${m.messageId}: draft ${String(e)}`) }
     }
 
     // 自動送決策：開啟自動送 且 有草稿 且「該對話沒有真人接管中」→ 排入出站佇列（to_send）；否則草稿（new）
-    // 付款類也會自動送，但送的是固定安全句（告知已收到、將轉人工核對），不確認入帳
     let draftStatus = 'new'
     if (autoSend && draft) {
       const handoff = await isConversationHandoff(admin, userId, `${platform}:${m.reservationId}`, idleMinutes)
