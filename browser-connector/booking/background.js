@@ -123,20 +123,25 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       // content.js 在看到客服對話 API 後回報訊息頁網址，供背景無分頁時自動開啟送出
       await chrome.storage.local.set({ [`csPageUrl_${msg.platform}`]: msg.url });
       sendResponse({ ok: true });
-    } else if (msg?.type === 'cs_messages' && Array.isArray(msg.messages) && msg.messages.length) {
-      // 客服入站：OTA 收件匣的客人訊息 → AI-GATE 擬稿（不自動送）
+    } else if (msg?.type === 'cs_messages' && (((Array.isArray(msg.messages) && msg.messages.length)) || (Array.isArray(msg.replied) && msg.replied.length))) {
+      // 客服入站：OTA 收件匣「未回覆」的客人訊息 → AI-GATE 擬稿（不自動送）；
+      // 並帶上「已回覆」訂單號讓伺服器清掉其舊草稿（＝與 Booking 未回覆同步）
       const { apiBase, token } = await cfg();
       if (!apiBase || !token) { sendResponse({ ok: false, error: '尚未設定 API 位址或配對 token' }); return; }
       try {
         const res = await fetch(`${apiBase.replace(/\/$/, '')}/api/connector/cs/ingest`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-          body: JSON.stringify({ platform: msg.platform, messages: msg.messages }),
+          body: JSON.stringify({ platform: msg.platform, messages: msg.messages || [], replied: msg.replied || [] }),
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) { sendResponse({ ok: false, error: data.error || `HTTP ${res.status}` }); }
         else { await chrome.storage.local.set({ lastCsIngest: Date.now(), lastCsResult: data }); sendResponse({ ok: true, data }); }
       } catch (e) { sendResponse({ ok: false, error: String(e) }); }
+    } else if (msg?.type === 'run_cs_outbox') {
+      // content.js 驅動出站：背景領取待送草稿並送出（不依賴背景 alarm 是否有觸發）
+      processCsOutbox().catch(() => {});
+      sendResponse({ ok: true });
     } else {
       sendResponse({ ok: false, error: 'unknown message' });
     }

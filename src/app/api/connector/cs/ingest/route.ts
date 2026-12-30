@@ -48,11 +48,21 @@ export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => ({}))
   const platform: string = typeof body?.platform === 'string' ? body.platform : 'booking_com'
   const messages: InMsg[] = Array.isArray(body?.messages) ? body.messages : []
-  if (messages.length === 0) return NextResponse.json({ error: '沒有訊息' }, { status: 400 })
+  const replied: string[] = Array.isArray(body?.replied) ? body.replied.filter((x: unknown) => typeof x === 'string').slice(0, 300) : []
+  if (messages.length === 0 && replied.length === 0) return NextResponse.json({ error: '沒有訊息' }, { status: 400 })
   if (messages.length > 200) return NextResponse.json({ error: '單次最多 200 則' }, { status: 400 })
 
   const admin = createAdminClient()
-  const result = { stored: 0, drafted: 0, skipped: 0, queued: 0, errors: [] as string[] }
+  const result = { stored: 0, drafted: 0, skipped: 0, queued: 0, dismissed: 0, errors: [] as string[] }
+
+  // 對帳：Booking 顯示「已回覆」的訂單，清掉其還掛在待處理的舊草稿（與未回覆清單同步）
+  if (replied.length) {
+    const { data: dis } = await admin.from('connector_cs_messages')
+      .update({ draft_status: 'dismissed' })
+      .eq('user_id', userId).eq('platform', platform).in('reservation_id', replied)
+      .in('draft_status', ['new', 'to_send']).select('id')
+    result.dismissed = dis?.length ?? 0
+  }
 
   // 自動送設定（預設關）：開啟後才會在「沒有真人接管該對話」時，把草稿自動排入出站佇列（沿用 handoff 閘）
   const { data: pref } = await admin.from('cs_data_sources').select('config')
