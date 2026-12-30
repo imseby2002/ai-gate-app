@@ -56,6 +56,8 @@ export async function POST(req: NextRequest) {
 
   const admin = createAdminClient()
   const result = { stored: 0, drafted: 0, skipped: 0, queued: 0, dismissed: 0, errors: [] as string[] }
+  // 診斷追蹤：記錄本批每則訊息的處理決策（不含訊息內容），供定位「未回覆沒進草稿」
+  const trace: Array<{ res?: string; sender?: string; clen: number; action: string }> = []
 
   // 對帳：Booking 顯示「已回覆」的訂單，清掉其還掛在待處理的舊草稿（與未回覆清單同步）
   if (replied.length) {
@@ -73,10 +75,12 @@ export async function POST(req: NextRequest) {
   const idleMinutes = autoSend ? await getHumanIdleMinutes(admin, userId) : 0
 
   for (const m of messages) {
+    const tr = { res: m.reservationId, sender: m.sender, clen: (m.content || '').length, action: '' }
+    trace.push(tr)
     // 只處理客人（GUEST）訊息；自己（PARTNER）的不擬稿
-    if (!m?.messageId || m.sender !== 'GUEST') { result.skipped++; continue }
+    if (!m?.messageId || m.sender !== 'GUEST') { result.skipped++; tr.action = 'skip-not-guest'; continue }
     // 必須有訂單號才建草稿：無訂單號無法辨識是誰、也無法經連接器回覆（跳過避免無名草稿）
-    if (!m.reservationId) { result.skipped++; continue }
+    if (!m.reservationId) { result.skipped++; tr.action = 'skip-no-res'; continue }
 
     // 一對話一草稿：找該訂單目前仍在處理中的草稿
     const { data: activeRows } = await admin.from('connector_cs_messages')
@@ -86,10 +90,10 @@ export async function POST(req: NextRequest) {
       .order('created_at', { ascending: false })
     const rows = activeRows ?? []
     // 正在送出中／已排入出站 → 不打斷，這批先略過
-    if (rows.some(r => r.draft_status === 'to_send' || r.draft_status === 'sending')) { result.skipped++; continue }
+    if (rows.some(r => r.draft_status === 'to_send' || r.draft_status === 'sending')) { result.skipped++; tr.action = 'skip-busy'; continue }
     const existing = rows.find(r => r.draft_status === 'new' || r.draft_status === 'send_failed')
-    // 內容沒變（同一批最後訊息、同內容）→ 不重擬
-    if (existing && existing.message_id === m.messageId && (existing.content || '') === (m.content || '')) { result.skipped++; continue }
+    // 內容沒變且已有可用草稿(new)→不重擬；但 send_failed 同內容要讓它重新浮現，不可略過
+    if (existing && existing.draft_status === 'new' && existing.message_id === m.messageId && (existing.content || '') === (m.content || '')) { result.skipped++; tr.action = 'skip-same'; continue }
 
     // 擬草稿（把整串合併內容交給 AI，只回一則）
     let draft: string | null = null, provider: string | null = null
@@ -116,15 +120,26 @@ export async function POST(req: NextRequest) {
     if (existing) {
       // 覆蓋更新該對話的草稿，並把同訂單其他殘留草稿標為已忽略（維持一對話一草稿）
       const { error } = await admin.from('connector_cs_messages').update(payload).eq('id', existing.id)
-      if (error) { result.errors.push(`${m.messageId}: ${error.message}`); continue }
+      if (error) { result.errors.push(`${m.messageId}: ${error.message}`); tr.action = 'err-update'; continue }
       const others = rows.filter(r => r.id !== existing.id).map(r => r.id)
       if (others.length) await admin.from('connector_cs_messages').update({ draft_status: 'dismissed' }).in('id', others)
+      tr.action = 'update'
     } else {
       const { error } = await admin.from('connector_cs_messages').insert({ user_id: userId, platform, reservation_id: m.reservationId, ...payload })
-      if (error) { result.errors.push(`${m.messageId}: ${error.message}`); continue }
+      if (error) { result.errors.push(`${m.messageId}: ${error.message}`); tr.action = 'err-insert'; continue }
+      tr.action = 'insert'
     }
     result.stored++; if (draft) result.drafted++; if (draftStatus === 'to_send') result.queued++
   }
+
+  // 寫入診斷追蹤（最後一批）：供定位為何某些未回覆沒進草稿
+  try {
+    const logConfig = { trace, replied, msgCount: messages.length, result, at: new Date().toISOString() }
+    const { data: lg } = await admin.from('cs_data_sources').select('id')
+      .eq('user_id', userId).eq('type', 'connector_ingest_log').maybeSingle()
+    if (lg?.id) await admin.from('cs_data_sources').update({ config: logConfig }).eq('id', lg.id)
+    else await admin.from('cs_data_sources').insert({ user_id: userId, type: 'connector_ingest_log', name: 'ingest 追蹤', config: logConfig })
+  } catch {}
 
   return NextResponse.json({ ok: true, ...result })
 }
