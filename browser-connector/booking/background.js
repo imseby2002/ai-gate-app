@@ -188,9 +188,31 @@ async function setupAlarm() {
   // 客服出站專用：短週期輪詢，讓手動「透過連接器送出」能及時送出（不必等 keepAlive）
   chrome.alarms.create('csOutbox', { periodInMinutes: 1 });
 }
-chrome.runtime.onInstalled.addListener(setupAlarm);
-chrome.runtime.onStartup.addListener(setupAlarm);
+chrome.runtime.onInstalled.addListener(() => { setupAlarm(); bgHeartbeat(); });
+chrome.runtime.onStartup.addListener(() => { setupAlarm(); bgHeartbeat(); });
 chrome.storage.onChanged.addListener(c => { if (c.keepAliveMin || c.traiwanAutoMin) setupAlarm(); });
+
+// 背景心跳：無條件回報「實際在跑的連接器版本與狀態」到伺服器（背景 service worker 不會像分頁被孤兒化）。
+// 用來確認使用者是否真的載入了新版，以及是否開著 Booking 分頁、有無待送。
+async function bgHeartbeat() {
+  try {
+    const { apiBase, token } = await cfg();
+    if (!apiBase || !token) return;
+    const base = apiBase.replace(/\/$/, '');
+    let ver = ''; try { ver = chrome.runtime.getManifest().version; } catch (e) {}
+    const tabs = await chrome.tabs.query({ url: 'https://admin.booking.com/*' });
+    let peek = null;
+    try {
+      const r = await fetch(`${base}/api/connector/cs/outbox?peek=1`, { headers: { Authorization: `Bearer ${token}` } });
+      if (r.ok) { const d = await r.json().catch(() => ({})); peek = Number(d.count) || 0; }
+    } catch (e) {}
+    const { lastCsOutboxResult } = await chrome.storage.local.get(['lastCsOutboxResult']);
+    await fetch(`${base}/api/connector/cs/debug`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ status: { source: 'bg', ver, bookingTabs: tabs.length, peek, outbox: lastCsOutboxResult || null, at: Date.now() } }),
+    });
+  } catch (e) {}
+}
 
 const OTA_TAB_URLS = [
   'https://admin.booking.com/*',
@@ -285,6 +307,7 @@ chrome.alarms.onAlarm.addListener(async alarm => {
     // 客服出站：領取待送草稿，請 Booking 分頁的 content.js 送出，再回報結果
     await processCsOutbox().catch(() => {});
   } else if (alarm.name === 'csOutbox') {
+    await bgHeartbeat();                      // 每分鐘回報版本/狀態（確認真的載到新版）
     await processCsOutbox().catch(() => {});
   } else if (alarm.name === 'traiwanAuto') {
     const { traiwanAutoEnabled } = await chrome.storage.local.get(['traiwanAutoEnabled']);
