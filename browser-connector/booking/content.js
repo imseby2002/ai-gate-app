@@ -390,6 +390,45 @@ async function runCsOutbox() {
     csDiag();
   } finally { csOutboxRunning = false; }
 }
+// 結構診斷：把 Booking 實際回傳的「對話」物件欄位名抓回來（只回欄位名/旗標，不含訊息內容），
+// 用來確認未回覆判斷該看哪個欄位（reservationId / guestName / 回覆狀態旗標在哪）。
+function csSample() {
+  try {
+    const flagKeys = o => Object.keys(o || {}).filter(k => /reply|unread|need|status|replied|answered/i.test(k));
+    const flagVals = o => { const r = {}; for (const k of flagKeys(o)) { const v = o[k]; if (v === null || ['string','number','boolean'].includes(typeof v)) r[k] = v; } return r; };
+    let lastList = null, lastSingle = null;
+    for (const item of buffer) {
+      const cc = item?.body?.data?.chatConversation;
+      if (cc?.listConversations?.conversations) lastList = cc.listConversations;
+      if (cc?.singleConversation) lastSingle = cc.singleConversation;
+    }
+    const sample = {};
+    if (lastList?.conversations) {
+      sample.listTopKeys = Object.keys(lastList);
+      sample.list = lastList.conversations.slice(0, 6).map(c => ({
+        keys: Object.keys(c),
+        attrKeys: Object.keys(c.attributes || {}),
+        resId: !!c.attributes?.reservationId,
+        guestName: !!c.attributes?.guestName,
+        lastSender: c.lastMessage?.sender?.participantType || null,
+        flags: Object.assign(flagVals(c), flagVals(c.attributes)),
+      }));
+    }
+    if (lastSingle) {
+      sample.singleTopKeys = Object.keys(lastSingle);
+      const conv = lastSingle.conversation || {};
+      sample.single = {
+        convKeys: Object.keys(conv),
+        attrKeys: Object.keys(conv.attributes || {}),
+        resId: !!conv.attributes?.reservationId,
+        flags: Object.assign(flagVals(conv), flagVals(conv.attributes)),
+        nMsgs: (lastSingle.messages || []).length,
+        lastSenders: (lastSingle.messages || []).slice(-4).map(m => m?.sender?.participantType || null),
+      };
+    }
+    return sample;
+  } catch (e) { return { err: String(e) }; }
+}
 // 連接器狀態回報：讓「客服草稿」頁能看到連接器在幹嘛（版本/是否在Booking頁/抓到幾筆/出站結果）
 function csDiag(extra) {
   try {
@@ -401,7 +440,7 @@ function csDiag(extra) {
       if (cc?.singleConversation?.messages) singleN += cc.singleConversation.messages.length;
     }
     let ver = ''; try { ver = chrome.runtime.getManifest().version; } catch (e) {}
-    const status = Object.assign({ ver, url: location.href, ota: OTA_ENABLED, listN, singleN, outbox: lastOutbox, at: Date.now() }, extra || {});
+    const status = Object.assign({ ver, url: location.href, ota: OTA_ENABLED, listN, singleN, outbox: lastOutbox, sample: csSample(), at: Date.now() }, extra || {});
     chrome.runtime.sendMessage({ type: 'cs_debug', status }).catch(() => {});
   } catch (e) {}
 }
