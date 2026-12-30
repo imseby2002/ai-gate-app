@@ -102,7 +102,7 @@ async function loadCredentials(userId: string, platform: string): Promise<Record
 }
 
 // ── Conversation history ───────────────────────────────────────────────────────
-type HistoryMsg = { role: 'user' | 'assistant'; content: string }
+export type HistoryMsg = { role: 'user' | 'assistant'; content: string }
 
 // gapNote 提示 AI 這通訊息與上一則客人訊息間隔多久：間隔久（新的一輪對話）可以正常
 // 重新問候；間隔短（同一輪對話進行中）則要接續上一則問題，不能重新問候或重新列選單。
@@ -1374,7 +1374,7 @@ export interface CsCampaignOffer {
 }
 
 // ── Load CS knowledge base (unit_data[12]) + company data ────────────────────
-interface CsKnowledge {
+export interface CsKnowledge {
   systemPrompt: string
   knowledgeBase: string
   escalationThreshold: 'medium' | 'high'
@@ -1400,7 +1400,7 @@ interface CsKnowledge {
   campaignOfferSource?: 'cs' | 'booking' | 'both'
 }
 
-async function loadCsKnowledge(userId: string): Promise<CsKnowledge> {
+export async function loadCsKnowledge(userId: string): Promise<CsKnowledge> {
   const supabase = getServiceClient()
 
   // Load most recently updated campaign unit_data[12]
@@ -2308,7 +2308,7 @@ const MANUAL_BOOKING_FALLBACK = '您好，電話或現場訂房的房型與金�
 async function enforceManualBooking(
   reply: string, externalDataSection: string, history: HistoryMsg[],
   userId: string, platform: string, customerId: string, industry: string, lastMessage: string,
-  notifyWebhooks: NotifyWebhook[] = [],
+  notifyWebhooks: NotifyWebhook[] = [], preview = false,
 ): Promise<string> {
   const recentUser = [...history.filter(m => m.role === 'user').slice(-6).map(m => m.content), lastMessage].join('\n')
   if (!MANUAL_BOOKING_RE.test(recentUser)) return reply
@@ -2316,6 +2316,8 @@ async function enforceManualBooking(
   const fakeConfirm = !found && FAKE_CONFIRMATION_RE.test(reply)
   const priceAnswer = PRICE_ASK_RE.test(lastMessage) && !/鯨|登島|繞島|行程|早餐|eSIM/i.test(lastMessage) && PRICE_IN_REPLY_RE.test(reply)
   if (!fakeConfirm && !priceAnswer) return reply
+  // 草稿預覽模式：仍回安全文字，但不建工單、不通知
+  if (preview) return MANUAL_BOOKING_FALLBACK
   try {
     const { data: existing } = await getServiceClient().from('cs_tickets').select('id')
       .eq('user_id', userId).eq('from_id', customerId).eq('intent', '人工訂房待確認')
@@ -2474,7 +2476,7 @@ async function fillEsimGiftCodes(reply: string, userId: string, gifts: CsGiftIte
 async function enforceNoFabricatedReveal(
   reply: string, externalDataSection: string, history: HistoryMsg[], knowledgeBase: string,
   userId: string, platform: string, customerId: string, industry: string, lastMessage: string,
-  notifyWebhooks: NotifyWebhook[] = [],
+  notifyWebhooks: NotifyWebhook[] = [], preview = false,
 ): Promise<string> {
   if (FAKE_CONFIRMATION_RE.test(reply) && !externalDataSection.includes('找到')) {
     return NO_FABRICATION_FALLBACK
@@ -2534,7 +2536,7 @@ async function enforceNoFabricatedReveal(
   })
   const hasUnbackedBalance = balanceMatches.some(([, , value]) => !backedByQuery(value.replace(/,/g, '')))
   if (hasUnbackedBalance) {
-    await createBalanceCheckTicket(userId, platform, customerId, industry, lastMessage, notifyWebhooks, history)
+    if (!preview) await createBalanceCheckTicket(userId, platform, customerId, industry, lastMessage, notifyWebhooks, history)
     return BALANCE_ESCALATION_FALLBACK
   }
   return hasUnbackedId ? NO_FABRICATION_FALLBACK : reply
@@ -2572,7 +2574,7 @@ async function extractOrderClueFromImage(
 }
 
 // ── AI reply (直接呼叫 Gemini / Claude，不經過 cs-chat 路由) ─────────────────
-async function getAIReply(
+export async function getAIReply(
   message: string,
   knowledge: CsKnowledge,
   history: HistoryMsg[] = [],
@@ -2588,6 +2590,7 @@ async function getAIReply(
   bookingCommitSection = '',
   onsiteSection = '',
   clientLocale = '',
+  preview = false,
 ): Promise<string> {
   const rawDetectedLang = detectMessageLanguage(message, clientLocale || customerFacts?.clientLanguage)
   // 客人前面都講中文、這則只是很短的內容（身分證字號、車牌、OK…）→ 沿用中文。
@@ -2737,7 +2740,7 @@ async function getAIReply(
           const byName = await queryBookingByGuestName(getServiceClient(), userId, confirmedName, google('gemini-3.1-flash-lite'), confirmedName, platformHint)
           if (byName) {
             currentLookupFailed = byName.includes('查無')
-            if (!currentLookupFailed) await saveConfirmedFacts(userId, platform, customerId, knowledge.industry, { confirmedName })
+            if (!currentLookupFailed && !preview) await saveConfirmedFacts(userId, platform, customerId, knowledge.industry, { confirmedName })
             externalDataSection = `\n\n${byName}${externalDataSection}`
           }
         } catch { /* 不中斷主流程 */ }
@@ -2756,7 +2759,7 @@ async function getAIReply(
             // 「查無資料、禁止捏造」，絕對不能讓 AI 在沒有任何資料時自己編一組密碼給客人。
             const bnbResult = await queryBnbCheckin(getServiceClient(), userId, orderNum)
             currentLookupFailed = !bnbResult || bnbResult.includes('查無')
-            if (!currentLookupFailed) void saveConfirmedFacts(userId, platform, customerId, knowledge.industry, { orderNumber: orderNum })
+            if (!currentLookupFailed && !preview) void saveConfirmedFacts(userId, platform, customerId, knowledge.industry, { orderNumber: orderNum })
             const bnb = bnbResult ? withIntent(bnbResult) : `【入住資訊查詢結果】\n查無訂單「${orderNum}」的資料。\n${noDataFoundSuffix(orderLookupAltMethods(platformHint))}`
             externalDataSection = `\n\n${bnb}${externalDataSection}`
           } else {
@@ -2780,7 +2783,7 @@ async function getAIReply(
           const byPhone = await queryBookingByPhone(getServiceClient(), userId, phone)
           if (byPhone) {
             currentLookupFailed = byPhone.includes('查無')
-            if (!currentLookupFailed) void saveConfirmedFacts(userId, platform, customerId, knowledge.industry, { phone })
+            if (!currentLookupFailed && !preview) void saveConfirmedFacts(userId, platform, customerId, knowledge.industry, { phone })
             externalDataSection = `\n\n${withIntent(byPhone)}${externalDataSection}`
           }
         } catch { /* 不中斷主流程 */ }
@@ -2796,7 +2799,7 @@ async function getAIReply(
           if (!passwordFromDatasource) {
             const bnbResult = await queryBnbCheckin(getServiceClient(), userId, altOrderNum)
             currentLookupFailed = !bnbResult || bnbResult.includes('查無')
-            if (!currentLookupFailed) void saveConfirmedFacts(userId, platform, customerId, knowledge.industry, { orderNumber: altOrderNum })
+            if (!currentLookupFailed && !preview) void saveConfirmedFacts(userId, platform, customerId, knowledge.industry, { orderNumber: altOrderNum })
             const bnb = bnbResult ? withIntent(bnbResult) : `【入住資訊查詢結果】\n查無訂單「${altOrderNum}」的資料，系統中沒有這筆訂單（有些訂房平台顯示給客人的訂單號跟系統收到的不同）。\n${noDataFoundSuffix(orderLookupAltMethods(platformHint))}`
             externalDataSection = `\n\n${bnb}${externalDataSection}`
           } else {
@@ -2842,7 +2845,7 @@ async function getAIReply(
               const byName = await queryBookingByGuestName(getServiceClient(), userId, nameCandidate, google('gemini-3.1-flash-lite'), undefined, platformHint, !intentKnown)
               if (byName) {
                 currentLookupFailed = byName.includes('查無')
-                if (!currentLookupFailed) await saveConfirmedFacts(userId, platform, customerId, knowledge.industry, { confirmedName: nameCandidate })
+                if (!currentLookupFailed && !preview) await saveConfirmedFacts(userId, platform, customerId, knowledge.industry, { confirmedName: nameCandidate })
                 externalDataSection = `\n\n${byName}${externalDataSection}`
               }
             } catch { /* 不中斷主流程 */ }
@@ -2932,7 +2935,7 @@ async function getAIReply(
       if (currentLookupKind && currentLookupFailed) {
         const failedKinds = priorFailedLookupKinds(history)
         failedKinds.add(currentLookupKind)
-        if (failedKinds.size >= 2) {
+        if (failedKinds.size >= 2 && !preview) {
           await createExhaustedLookupTicket(userId, platform, customerId, knowledge.industry, message, knowledge.notifyWebhooks, history)
           externalDataSection += `\n\n【系統提示——最高優先，覆蓋上方「引導客人換方式查詢」的指示】客人已經嘗試過不同的識別方式（訂單號碼／手機號碼／訂房姓名），系統查詢都查無資料，這次系統已經真的建立工單通知專員。現在可以且應該告訴客人「已經為您建立工單，專員會盡快協助核對資料並與您聯繫」，不用再要求客人換方式查詢，也不要再重複索取客人剛才已經提供過的同一組資訊。`
         }
@@ -3115,7 +3118,7 @@ https://ciaohome.net/routeofciaohome/
             messages,
             maxOutputTokens: 16000,
           }, { feature: 'cs', timeoutMs: 60000 })
-          return enforceIdAskPhrase(enforceCheckinTimeClaim(await enforceNoFabricatedReveal(await enforceManualBooking(cleanReply(text) || FALLBACK, externalDataSection, history, userId, platform, customerId, knowledge.industry, message, knowledge.notifyWebhooks), externalDataSection, history, knowledge.knowledgeBase, userId, platform, customerId, knowledge.industry, message, knowledge.notifyWebhooks), externalDataSection.includes(PASSWORD_READY_MARKER) ? null : checkinState, targetLanguage), !isChineseTarget)
+          return enforceIdAskPhrase(enforceCheckinTimeClaim(await enforceNoFabricatedReveal(await enforceManualBooking(cleanReply(text) || FALLBACK, externalDataSection, history, userId, platform, customerId, knowledge.industry, message, knowledge.notifyWebhooks, preview), externalDataSection, history, knowledge.knowledgeBase, userId, platform, customerId, knowledge.industry, message, knowledge.notifyWebhooks, preview), externalDataSection.includes(PASSWORD_READY_MARKER) ? null : checkinState, targetLanguage), !isChineseTarget)
         } catch { /* fall through to L2 chain */ }
       }
     }
@@ -3132,7 +3135,7 @@ https://ciaohome.net/routeofciaohome/
         ? await generateCsReplyL3(systemPrompt, messages)
         : await generateCsReplyL2(systemPrompt, messages)
     const finalReply = (result ? cleanReply(result.reply) : '') || FALLBACK
-    return enforceIdAskPhrase(enforceCheckinTimeClaim(await enforceNoFabricatedReveal(await enforceManualBooking(finalReply, externalDataSection, history, userId, platform, customerId, knowledge.industry, message, knowledge.notifyWebhooks), externalDataSection, history, knowledge.knowledgeBase, userId, platform, customerId, knowledge.industry, message, knowledge.notifyWebhooks), externalDataSection.includes(PASSWORD_READY_MARKER) ? null : checkinState, targetLanguage), !isChineseTarget)
+    return enforceIdAskPhrase(enforceCheckinTimeClaim(await enforceNoFabricatedReveal(await enforceManualBooking(finalReply, externalDataSection, history, userId, platform, customerId, knowledge.industry, message, knowledge.notifyWebhooks, preview), externalDataSection, history, knowledge.knowledgeBase, userId, platform, customerId, knowledge.industry, message, knowledge.notifyWebhooks, preview), externalDataSection.includes(PASSWORD_READY_MARKER) ? null : checkinState, targetLanguage), !isChineseTarget)
   } catch (err) {
     console.error('[cs-webhook] getAIReply failed, falling back to canned reply:', err)
     return FALLBACK
