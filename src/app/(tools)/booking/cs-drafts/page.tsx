@@ -27,6 +27,7 @@ export default function CsDraftsPage() {
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [edited, setEdited] = useState<Record<string, string>>({})
   const [autoSend, setAutoSend] = useState(false)
+  const [connStatus, setConnStatus] = useState<Record<string, unknown> | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true); setErr('')
@@ -37,6 +38,7 @@ export default function CsDraftsPage() {
       if (!r.ok) throw new Error(d.error || '讀取失敗')
       setDrafts(d.drafts || [])
       setAutoSend(!!d.autoSend)
+      setConnStatus(d.connectorStatus || null)
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
     finally { setLoading(false) }
   }, [filter])
@@ -105,6 +107,22 @@ export default function CsDraftsPage() {
           <input type="checkbox" checked={autoSend} onChange={toggleAutoSend} /> 自動回覆（經 handoff 閘）
         </label>
       </div>
+
+      {connStatus && (() => {
+        const s = connStatus as Record<string, unknown>
+        const ob = (s.outbox as Record<string, unknown>) || {}
+        const ago = s.at ? Math.round((Date.now() - Number(s.at)) / 1000) : null
+        return (
+          <div className="mb-3 text-xs text-gray-500 bg-gray-50 border rounded px-3 py-2">
+            連接器 v{String(s.ver ?? '?')} ·
+            {ago != null && ago < 180 ? ' 在 Booking 頁' : ' 近期未在 Booking 頁（請開著收件匣）'} ·
+            抓到清單 {String(s.listN ?? 0)} 筆／對話 {String(s.singleN ?? 0)} 則 ·
+            出站 {ob.claimed != null ? `領取 ${String(ob.claimed)}／送出 ${String(ob.sent ?? 0)}` : '未領取'}
+            {ob.lastErr ? `（${String(ob.lastErr)}）` : ob.claimErr ? `（${String(ob.claimErr)}）` : ''}
+            {ago != null ? ` · ${ago}s 前` : ''}
+          </div>
+        )
+      })()}
 
       {err && <div className="mb-3 text-sm text-red-600">錯誤：{err}</div>}
       {loading && <div className="text-sm text-gray-500">載入中…</div>}

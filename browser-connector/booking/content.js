@@ -325,12 +325,14 @@ function reportCsPage() {
 function scheduleCsParse() {
   if (PLATFORM !== 'booking_com') return;   // 目前只支援 Booking 訊息
   reportCsPage();
+  csDiag();
   runCsOutbox().catch(() => {});             // 有對話活動時順便跑一次出站（本頁親自送）
   clearTimeout(csParseTimer);
   csParseTimer = setTimeout(pushCsMessages, 2600);
 }
 function pushCsMessages() {
-  if (!alive() || PLATFORM !== 'booking_com' || !OTA_ENABLED) return 0;
+  // 客服入站獨立於「各大平台抓單」開關：客人訊息一定要能讀進來擬稿
+  if (!alive() || PLATFORM !== 'booking_com') return 0;
   try {
     const replied = extractRepliedReservations();   // 已回覆的訂單號 → 伺服器清掉其舊草稿
     // 去重鍵含內容長度：合併後內容變了（客人又多傳）就會重送，讓伺服器更新該對話草稿
@@ -348,12 +350,13 @@ function pushCsMessages() {
 let csOutboxRunning = false;
 async function runCsOutbox() {
   if (csOutboxRunning) return;
-  if (!alive() || PLATFORM !== 'booking_com' || !OTA_ENABLED || looksLoggedOut()) return;
+  // 客服出站獨立於「各大平台抓單」開關：客人訊息一定要能回
+  if (!alive() || PLATFORM !== 'booking_com' || looksLoggedOut()) { csDiag({ outbox: { skip: 'not-ready' } }); return; }
   csOutboxRunning = true;
   try {
     const claim = await chrome.runtime.sendMessage({ type: 'cs_outbox_claim' }).catch(() => null);
     const items = claim && claim.ok && Array.isArray(claim.items) ? claim.items : [];
-    if (!items.length) return;
+    if (!items.length) { csDiag({ outbox: { claimed: 0, claimErr: claim && claim.error } }); return; }
     const results = [];
     for (const it of items) {
       let r;
@@ -362,7 +365,23 @@ async function runCsOutbox() {
       results.push({ id: it.id, ok: !!(r && r.ok), sent_message_id: r && r.messageId, error: r && r.error });
     }
     await chrome.runtime.sendMessage({ type: 'cs_outbox_report', results }).catch(() => {});
+    csDiag({ outbox: { claimed: items.length, sent: results.filter(r => r.ok).length, lastErr: (results.find(r => !r.ok) || {}).error || null } });
   } finally { csOutboxRunning = false; }
+}
+// 連接器狀態回報：讓「客服草稿」頁能看到連接器在幹嘛（版本/是否在Booking頁/抓到幾筆/出站結果）
+function csDiag(extra) {
+  try {
+    if (PLATFORM !== 'booking_com' || !alive()) return;
+    let listN = 0, singleN = 0;
+    for (const item of buffer) {
+      const cc = item?.body?.data?.chatConversation;
+      if (cc?.listConversations?.conversations) listN += cc.listConversations.conversations.length;
+      if (cc?.singleConversation?.messages) singleN += cc.singleConversation.messages.length;
+    }
+    let ver = ''; try { ver = chrome.runtime.getManifest().version; } catch (e) {}
+    const status = Object.assign({ ver, url: location.href, ota: OTA_ENABLED, listN, singleN, at: Date.now() }, extra || {});
+    chrome.runtime.sendMessage({ type: 'cs_debug', status }).catch(() => {});
+  } catch (e) {}
 }
 let csOutboxTimer = null;
 function startCsOutboxDriver() {
