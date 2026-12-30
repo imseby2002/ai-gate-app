@@ -14,6 +14,14 @@ function detectPlatform() {
 }
 const PLATFORM = detectPlatform();
 
+// 載入即回報：確認 content.js 真的有在這個分頁執行（獨立於其他邏輯，最早、最不會失敗）。
+try {
+  if (PLATFORM === 'booking_com') {
+    let bootVer = ''; try { bootVer = chrome.runtime.getManifest().version; } catch (e) {}
+    chrome.runtime.sendMessage({ type: 'cs_debug', status: { source: 'page', boot: true, ver: bootVer, url: location.href, at: Date.now() } }).catch(() => {});
+  }
+} catch (e) {}
+
 // 各大平台抓單開關（預設開）；關閉時停止自動推送/自動載入，手動擷取仍可用
 let OTA_ENABLED = true;
 try {
