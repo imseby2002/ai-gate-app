@@ -265,9 +265,16 @@ async function processCsOutbox() {
     count = Number(d.count) || 0;
   } catch (e) { return; }
   if (count <= 0) return;
+  // 已開著 Booking 分頁 → 由該分頁 content.js 自己送，背景不要再開分頁（避免狂開分頁）
+  const openTabs = await chrome.tabs.query({ url: 'https://admin.booking.com/*' });
+  if (openTabs.length) return;
+  // 沒開分頁才自開；且 10 分鐘冷卻，避免送不出去時無限開分頁
+  const { lastCsAutoOpenAt } = await chrome.storage.local.get(['lastCsAutoOpenAt']);
+  if (lastCsAutoOpenAt && Date.now() - lastCsAutoOpenAt < 10 * 60_000) return;
   csOutboxBusy = true;
   let tempTab = null;
   try {
+    await chrome.storage.local.set({ lastCsAutoOpenAt: Date.now() });
     const { csPageUrl_booking_com } = await chrome.storage.local.get(['csPageUrl_booking_com']);
     const openUrl = csPageUrl_booking_com || 'https://admin.booking.com/hotel/hoteladmin/extranet_ng/manage/messaging/inbox.html';
     tempTab = await chrome.tabs.create({ url: openUrl, active: false });
