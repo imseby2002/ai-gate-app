@@ -48,6 +48,11 @@ const buffer = [];    // { url, body, at }
 const reqBuffer = []; // { url, method, body, headers } — 攔到的請求參數，供『下一頁』重打
 const MAX_REQ = 60;
 
+// 這兩個計時器變數必須在下方 message 監聽器之前宣告：監聽器會同步呼叫 scheduleParse/scheduleCsParse，
+// 若訊息在其 let 宣告行執行前就到達，會觸發 TDZ「Cannot access before initialization」而讓整段腳本中止。
+let parseTimer = null;
+let csParseTimer = null;
+
 window.addEventListener('message', ev => {
   const d = ev.data;
   if (!d) return;
@@ -229,7 +234,6 @@ function extractAll() {
 }
 
 // ───────── 自動推送（去重、節流）─────────
-let parseTimer = null;
 let sentKeys = new Set();
 function scheduleParse() {
   clearTimeout(parseTimer);
@@ -324,7 +328,6 @@ function extractRepliedReservations() {
   return [...set];
 }
 let sentCsKeys = new Set();
-let csParseTimer = null;
 // 記住 Booking 訊息頁網址，供背景無分頁時自動開啟送出草稿
 let reportedCsUrl = '';
 function reportCsPage() {
