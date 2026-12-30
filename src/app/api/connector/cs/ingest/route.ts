@@ -15,6 +15,14 @@ interface InMsg {
 
 type Admin = ReturnType<typeof createAdminClient>
 
+// 付款類訊息安全句：只回收到、待專人核對，絕不自行確認入帳或金額
+const PAYMENT_SAFE_REPLY = '已收到您的付款資訊，將轉請專人核對後再回覆您'
+// 偵測客人訊息是否在通知「已付款／轉帳」等付款資訊（需人工核對，不可自動確認入帳）
+function looksLikePayment(content: string): boolean {
+  const s = (content || '')
+  return /付款|已付|匯款|轉帳|轉賬|交易(參考)?(編號|號碼)|末(五|5)碼|帳號|入帳|已匯|支付|paid|payment|transfer|remit/i.test(s)
+}
+
 // 用訂單情境（以 OTA 單號對 bookings.platform_booking_id）補出房型/日期/人數供 AI 擬稿
 async function bookingContext(admin: Admin, userId: string, reservationId?: string) {
   if (!reservationId) return null
@@ -100,16 +108,23 @@ export async function POST(req: NextRequest) {
     // 只有客人(GUEST)的最後訊息才擬稿；若是我方最後發言但 Booking 仍判需回覆，
     // 先建卡片讓房東看到（草稿留空，開啟對話後會以完整訊息串重擬），避免對自己的訊息亂回。
     let draft: string | null = null, provider: string | null = null
+    const isPayment = m.sender === 'GUEST' && looksLikePayment(m.content || '')
     if (m.sender === 'GUEST' && (m.content || '').trim()) {
-      try {
-        const ctx = await bookingContext(admin, userId, m.reservationId)
-        const system = buildDraftSystemPrompt(ctx, m.guestName)
-        const r = await generateCsReplyL2(system, [{ role: 'user', content: m.content || '' }] as ChatMsg[])
-        if (r) { draft = r.reply; provider = r.provider }
-      } catch (e) { result.errors.push(`${m.messageId}: draft ${String(e)}`) }
+      if (isPayment) {
+        // 付款類：用固定安全句（只告知已收到、將轉人工核對），不交給 AI 自由發揮（避免誤確認入帳）
+        draft = PAYMENT_SAFE_REPLY; provider = 'rule:payment'
+      } else {
+        try {
+          const ctx = await bookingContext(admin, userId, m.reservationId)
+          const system = buildDraftSystemPrompt(ctx, m.guestName)
+          const r = await generateCsReplyL2(system, [{ role: 'user', content: m.content || '' }] as ChatMsg[])
+          if (r) { draft = r.reply; provider = r.provider }
+        } catch (e) { result.errors.push(`${m.messageId}: draft ${String(e)}`) }
+      }
     }
 
     // 自動送決策：開啟自動送 且 有草稿 且「該對話沒有真人接管中」→ 排入出站佇列（to_send）；否則草稿（new）
+    // 付款類也會自動送，但送的是固定安全句（告知已收到、將轉人工核對），不確認入帳
     let draftStatus = 'new'
     if (autoSend && draft) {
       const handoff = await isConversationHandoff(admin, userId, `${platform}:${m.reservationId}`, idleMinutes)
