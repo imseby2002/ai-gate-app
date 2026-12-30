@@ -29,6 +29,8 @@ FABI 或 IVT 被登出時，除了 Windows 通知，連接器也會回報主 app
 ## TPBank Biz（v1.4.0 起，試做）
 在 biz.tpb.vn 頁面載入前以 MAIN world content script 注入 `tpbank-inject.js`（不受網頁 CSP 阻擋），唯讀記錄網銀自己發出的 `/gateway/api/` 請求與回應；擴充套件視窗的「匯出樣本」下載樣本檔（之後新增網站在 options.js 的 SAMPLE_SOURCES 加一行）（10 碼以上數字遮罩、權杖類欄位移除、標頭只留名稱），供開發者分析。不登入、不存帳密、不發起任何交易。
 
+v1.5.0 起，「匯出樣本」另會在使用者已登入的 TPBank 分頁裡，沿用網銀剛送出時的標頭與查詢內容，各送一次唯讀查詢（交易明細 `history/paging`、彙總 `history/summary`、繳費紀錄 `customer-trans/searchs`、分類 `category/list`，每頁 5 筆），回應遮罩後放進樣本。登入標頭與查詢內容只存在 `chrome.storage.session`（關閉瀏覽器即清除），不寫進樣本。
+
 ## 安裝（Edge / Chrome）
 1. 下載 `fabi-connector.zip` 並解壓縮到固定資料夾（之後不要刪除或搬移）。
 2. 網址列開 `edge://extensions`（Chrome 為 `chrome://extensions`），打開「開發人員模式」。

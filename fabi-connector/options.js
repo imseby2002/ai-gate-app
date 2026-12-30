@@ -53,7 +53,7 @@ $('bfRun').onclick = async () => {
 
 // 匯出樣本：向各個支援的網站分頁要記錄到的請求（之後新增網站，在 SAMPLE_SOURCES 加一行）
 const SAMPLE_SOURCES = [
-  { name: 'TPBank Biz', url: 'https://biz.tpb.vn/*', weblog: 'tpb_weblog' },
+  { name: 'TPBank Biz', url: 'https://biz.tpb.vn/*', weblog: 'tpb_weblog', probe: 'tpb_probe' },
 ]
 $('sampleExport').onclick = async () => {
   const out = []
@@ -70,11 +70,13 @@ $('sampleExport').onclick = async () => {
     }
     const items = frames.flatMap((f) => f.items || [])
     const web = src.weblog ? ((await chrome.runtime.sendMessage({ type: src.weblog }).catch(() => null))?.items || []) : []
+    const probe = src.probe ? await chrome.runtime.sendMessage({ type: src.probe }).catch((e) => ({ ok: false, error: String(e) })) : null
     const diag = frames.map((f) => ({ frame: f.frame, top: f.top, hookReady: f.hookReady, count: f.count, missing: f.missing, error: f.error }))
     if (!tabs.length) notes.push(`${src.name}：沒有開啟的分頁`)
     else if (!items.length && !web.length) notes.push(`${src.name}：還沒記錄到資料請求（請把要串接的頁面點開一次）`)
     else notes.push(`${src.name}：頁面記錄 ${items.length} 筆、網路記錄 ${web.length} 筆`)
-    if (items.length || web.length || frames.length) out.push({ source: src.name, count: items.length, items, webRequests: web, frames: diag })
+    if (probe) notes.push(probe.ok ? `${src.name} 查詢：${probe.results.map(r => `${r.key} ${r.skip ? '略過' : r.status || r.error}`).join('、')}` : `${src.name} 查詢失敗：${probe.error}`)
+    if (items.length || web.length || frames.length || probe) out.push({ source: src.name, count: items.length, items, probe, webRequests: web, frames: diag })
   }
   if (!out.some((o) => o.items.length || o.webRequests.length)) { alert(`沒有可匯出的樣本\n${notes.join('\n')}`); if (!out.length) return }
   const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), version: chrome.runtime.getManifest().version, sources: out }, null, 1)], { type: 'application/json' })
