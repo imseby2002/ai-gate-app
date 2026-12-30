@@ -14,9 +14,12 @@ export async function POST(req: NextRequest) {
   if (!status) return NextResponse.json({ error: '沒有狀態' }, { status: 400 })
 
   const admin = createAdminClient()
-  const config = { ...status, received_at: new Date().toISOString() }
-  const { data: cur } = await admin.from('cs_data_sources').select('id')
+  const src = status.source === 'bg' ? 'bg' : 'page'   // 分頁端(page)與背景(bg)分開保存，兩邊都看得到
+  const entry = { ...status, received_at: new Date().toISOString() }
+  const { data: cur } = await admin.from('cs_data_sources').select('id, config')
     .eq('user_id', userId).eq('type', 'connector_status').maybeSingle()
+  const base = (cur?.config && typeof cur.config === 'object') ? cur.config as Record<string, unknown> : {}
+  const config = { ...base, [src]: entry, latest: entry }
   if (cur?.id) {
     const { error } = await admin.from('cs_data_sources').update({ config }).eq('id', cur.id)
     if (error) return NextResponse.json({ error: error.message }, { status: 500 })
