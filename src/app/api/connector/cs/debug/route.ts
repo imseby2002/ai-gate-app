@@ -25,6 +25,10 @@ export async function POST(req: NextRequest) {
   const inSample = (status.sample && typeof status.sample === 'object' && Object.keys(status.sample).length) ? status.sample : null
   const prevSample = (cur?.config as { last_sample?: unknown } | null)?.last_sample ?? null
   config.last_sample = inSample || prevSample || null
+  // Agoda 分類取樣同理保留最後一次有資料的，避免空回報蓋掉
+  const inChat = (status.chatSample && typeof status.chatSample === 'object' && Object.keys(status.chatSample).length) ? status.chatSample : null
+  const prevChat = (cur?.config as { last_chatSample?: unknown } | null)?.last_chatSample ?? null
+  config.last_chatSample = inChat || prevChat || null
   if (cur?.id) {
     const { error } = await admin.from('cs_data_sources').update({ config }).eq('id', cur.id)
     if (error) return NextResponse.json({ error: error.message }, { status: 500 })
