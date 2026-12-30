@@ -14,11 +14,16 @@ function detectPlatform() {
 }
 const PLATFORM = detectPlatform();
 
-// 載入即回報：確認 content.js 真的有在這個分頁執行（獨立於其他邏輯，最早、最不會失敗）。
+// 載入即回報 + 全域錯誤攔截：確認 content.js 執行，並把 init 期間任何未捕捉錯誤回報出來，定位中止點。
+let __bootVer = ''; try { __bootVer = chrome.runtime.getManifest().version; } catch (e) {}
+function __csReport(extra) {
+  try { chrome.runtime.sendMessage({ type: 'cs_debug', status: Object.assign({ source: 'page', ver: __bootVer, url: location.href, at: Date.now() }, extra) }).catch(() => {}); } catch (e) {}
+}
 try {
   if (PLATFORM === 'booking_com') {
-    let bootVer = ''; try { bootVer = chrome.runtime.getManifest().version; } catch (e) {}
-    chrome.runtime.sendMessage({ type: 'cs_debug', status: { source: 'page', boot: true, ver: bootVer, url: location.href, at: Date.now() } }).catch(() => {});
+    window.addEventListener('error', ev => __csReport({ err: String((ev && (ev.message || (ev.error && ev.error.message))) || ev) }));
+    window.addEventListener('unhandledrejection', ev => __csReport({ rej: String((ev && ev.reason && (ev.reason.message || ev.reason)) || ev) }));
+    __csReport({ boot: true });
   }
 } catch (e) {}
 
@@ -105,6 +110,7 @@ async function loadRules() {
 }
 loadRules();
 startCsOutboxDriver();   // 客服出站：由本頁定時請背景跑（不依賴背景 alarm）
+try { if (PLATFORM === 'booking_com') __csReport({ phase: 'init-done' }); } catch (e) {}
 
 const reDate = /\d{4}[-/.]\d{1,2}[-/.]\d{1,2}/;
 const looksDate = v => typeof v === 'string' && reDate.test(v);
