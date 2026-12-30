@@ -31,6 +31,8 @@ function buildDraftSystemPrompt(
     '你是台灣民宿的客服，代表房東在 Booking.com 回覆住客訊息。',
     '用住客訊息的語言回覆（中文客用繁體中文、外國客用該語言或英文），語氣親切專業、簡潔。',
     '只根據已知資訊回答；不確定或需房東決定的事（價格、改期、特殊要求等），先禮貌說會再為他確認，不要亂編價格或房況。',
+    '住客可能一次連續傳了多則訊息（下面以換行分隔）。請把它們當成一件事綜合理解，只回一則、聚焦在他真正要處理的事，不要逐句回。',
+    '若訊息包含轉帳／交易編號／末五碼／金額或「已付款/已匯款」等付款資訊，視為住客通知已付款：只回覆「已收到您的付款資訊，將轉請專人核對後再回覆您」，不要自行確認入帳或金額，也不要再追問。',
   ]
   if (guestName) lines.push(`住客姓名：${guestName}`)
   if (ctx?.properties?.name) lines.push(`房型：${ctx.properties.name}`)
@@ -75,12 +77,21 @@ export async function POST(req: NextRequest) {
     if (!m?.messageId || m.sender !== 'GUEST') { result.skipped++; continue }
     // 必須有訂單號才建草稿：無訂單號無法辨識是誰、也無法經連接器回覆（跳過避免無名草稿）
     if (!m.reservationId) { result.skipped++; continue }
-    // 去重：同一則訊息只處理一次
-    const { data: exist } = await admin.from('connector_cs_messages')
-      .select('id').eq('user_id', userId).eq('message_id', m.messageId).maybeSingle()
-    if (exist) { result.skipped++; continue }
 
-    // 擬草稿（失敗仍存訊息，草稿留空）
+    // 一對話一草稿：找該訂單目前仍在處理中的草稿
+    const { data: activeRows } = await admin.from('connector_cs_messages')
+      .select('id, message_id, content, draft_status')
+      .eq('user_id', userId).eq('platform', platform).eq('reservation_id', m.reservationId)
+      .in('draft_status', ['new', 'send_failed', 'to_send', 'sending'])
+      .order('created_at', { ascending: false })
+    const rows = activeRows ?? []
+    // 正在送出中／已排入出站 → 不打斷，這批先略過
+    if (rows.some(r => r.draft_status === 'to_send' || r.draft_status === 'sending')) { result.skipped++; continue }
+    const existing = rows.find(r => r.draft_status === 'new' || r.draft_status === 'send_failed')
+    // 內容沒變（同一批最後訊息、同內容）→ 不重擬
+    if (existing && existing.message_id === m.messageId && (existing.content || '') === (m.content || '')) { result.skipped++; continue }
+
+    // 擬草稿（把整串合併內容交給 AI，只回一則）
     let draft: string | null = null, provider: string | null = null
     try {
       const ctx = await bookingContext(admin, userId, m.reservationId)
@@ -89,20 +100,29 @@ export async function POST(req: NextRequest) {
       if (r) { draft = r.reply; provider = r.provider }
     } catch (e) { result.errors.push(`${m.messageId}: draft ${String(e)}`) }
 
-    // 自動送決策：開啟自動送 且 有草稿 且「該對話沒有真人接管中」→ 直接排入出站佇列（to_send）；否則存草稿（new）
+    // 自動送決策：開啟自動送 且 有草稿 且「該對話沒有真人接管中」→ 排入出站佇列（to_send）；否則草稿（new）
     let draftStatus = 'new'
-    if (autoSend && draft && m.reservationId) {
+    if (autoSend && draft) {
       const handoff = await isConversationHandoff(admin, userId, `${platform}:${m.reservationId}`, idleMinutes)
       if (!handoff) draftStatus = 'to_send'
     }
 
-    const { error } = await admin.from('connector_cs_messages').insert({
-      user_id: userId, platform, reservation_id: m.reservationId || null,
+    const payload = {
       guest_name: m.guestName || null, message_id: m.messageId, content: m.content || null,
       sender: m.sender, msg_created_at: m.created || null,
       draft_reply: draft, draft_provider: provider, draft_status: draftStatus,
-    })
-    if (error) { result.errors.push(`${m.messageId}: ${error.message}`); continue }
+      send_error: null, sent_at: null, sent_message_id: null,
+    }
+    if (existing) {
+      // 覆蓋更新該對話的草稿，並把同訂單其他殘留草稿標為已忽略（維持一對話一草稿）
+      const { error } = await admin.from('connector_cs_messages').update(payload).eq('id', existing.id)
+      if (error) { result.errors.push(`${m.messageId}: ${error.message}`); continue }
+      const others = rows.filter(r => r.id !== existing.id).map(r => r.id)
+      if (others.length) await admin.from('connector_cs_messages').update({ draft_status: 'dismissed' }).in('id', others)
+    } else {
+      const { error } = await admin.from('connector_cs_messages').insert({ user_id: userId, platform, reservation_id: m.reservationId, ...payload })
+      if (error) { result.errors.push(`${m.messageId}: ${error.message}`); continue }
+    }
     result.stored++; if (draft) result.drafted++; if (draftStatus === 'to_send') result.queued++
   }
 
