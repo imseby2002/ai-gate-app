@@ -117,13 +117,15 @@ export default function CsDraftsPage() {
           const obTxt = ob.sent != null ? `送出 ${String(ob.sent)}／失敗 ${String(ob.failed ?? 0)}`
             : ob.claimed != null ? `領取 ${String(ob.claimed)}${ob.claimErr ? ' claimErr:' + String(ob.claimErr) : ''}`
             : ob.autoOpened ? '已自開分頁' : ob.error ? `錯誤:${String(ob.error)}` : ob.skip ? `略過:${String(ob.skip)}` : '—'
+          const note = s.err ? ` · 錯誤:${String(s.err)}` : s.rej ? ` · rej:${String(s.rej)}` : s.phase ? ` · ${String(s.phase)}` : s.boot ? ' · 剛載入' : ''
           return (
-            <div key={label}>
+            <div key={label} className={s.err || s.rej ? 'text-red-600' : ''}>
               {label} v{String(s.ver ?? '?')}
               {label === '背景'
                 ? ` · 分頁 ${String(s.bookingTabs ?? 0)} 個 · 待送 ${s.peek == null ? '?' : String(s.peek)} 筆`
                 : ` · 清單 ${String(s.listN ?? 0)}／對話 ${String(s.singleN ?? 0)}${s.ota === false ? ' · 抓單關' : ''}`}
               {' · 出站 '}{obTxt}{ob.lastErr ? `（${String(ob.lastErr)}）` : ''}
+              {note}
               {ago != null ? ` · ${ago}s 前` : ''}
             </div>
           )

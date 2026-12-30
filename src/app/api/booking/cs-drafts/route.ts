@@ -26,11 +26,14 @@ export async function GET(req: NextRequest) {
     .eq('user_id', ctx.ownerId).eq('type', 'source_prefs').maybeSingle()
   const autoSend = (pref?.config as { otaAutoSend?: boolean } | null)?.otaAutoSend === true
 
-  // 連接器診斷狀態（純供顯示）
-  const { data: cs } = await admin.from('cs_data_sources').select('config')
-    .eq('user_id', ctx.ownerId).eq('type', 'connector_status').maybeSingle()
+  // 連接器診斷狀態（分頁/背景兩列，純供顯示）
+  const { data: csRows } = await admin.from('cs_data_sources').select('type, config')
+    .eq('user_id', ctx.ownerId).in('type', ['connector_status', 'connector_status_bg'])
+  const page = csRows?.find(r => r.type === 'connector_status')?.config ?? null
+  const bg = csRows?.find(r => r.type === 'connector_status_bg')?.config ?? null
+  const connectorStatus = (page || bg) ? { page, bg } : null
 
-  return NextResponse.json({ drafts: data ?? [], autoSend, connectorStatus: cs?.config ?? null })
+  return NextResponse.json({ drafts: data ?? [], autoSend, connectorStatus })
 }
 
 export async function PATCH(req: NextRequest) {
