@@ -13,9 +13,19 @@ const ExtractSchema = z.object({
   guests: z.number().nullable().optional(),
 })
 
-interface PropRow { id: string; name: string; name_aliases: string[] | null; max_guests: number | null }
+interface PropRow {
+  id: string; name: string; name_aliases: string[] | null; max_guests: number | null
+  extra_guest_fee?: number | null; max_extra_beds?: number | null; extra_bed_fee?: number | null
+}
 
 const norm = (s: string) => s.toLowerCase().replace(/\s+/g, '')
+
+function nightsBetween(checkIn: string, checkOut: string): number {
+  const ci = new Date(`${checkIn}T00:00:00Z`).getTime()
+  const co = new Date(`${checkOut}T00:00:00Z`).getTime()
+  if (isNaN(ci) || isNaN(co) || co <= ci) return 1
+  return Math.round((co - ci) / 86400000)
+}
 
 /**
  * 客服 bot 的房價報價，來源為訂房模組的權威定價（Plan A：每日價＋規則＋加人費）。
@@ -32,7 +42,7 @@ export async function buildBookingModuleQuote(
   if (!DATE_HINT_RE.test(conversationText)) return ''
 
   const { data: props } = await supabase
-    .from('properties').select('id, name, name_aliases, max_guests')
+    .from('properties').select('id, name, name_aliases, max_guests, extra_guest_fee, max_extra_beds, extra_bed_fee')
     .eq('user_id', userId).eq('status', 'active')
   const properties = (props ?? []) as PropRow[]
   if (!properties.length) return ''
@@ -58,7 +68,7 @@ export async function buildBookingModuleQuote(
     return ''
   }
 
-  if (!extracted.enough || !extracted.roomName || !extracted.checkIn) return ''
+  if (!extracted.enough || !extracted.checkIn) return ''
 
   const checkIn = extracted.checkIn
   let checkOut = extracted.checkOut
@@ -72,12 +82,34 @@ export async function buildBookingModuleQuote(
   // 抽到過去日期 → 多半是相對日期換算錯誤（真實案例：「明天」被算成已過的日期，查到過去空房誤報有房），不報價
   if (checkIn < todayIso) return ''
 
-  const target = norm(extracted.roomName)
-  let prop = properties.find(p => norm(p.name) === target)
-    ?? properties.find(p => (p.name_aliases ?? []).some(a => norm(a) === target))
-    ?? properties.find(p => target && (norm(p.name).includes(target) || target.includes(norm(p.name))))
+  const target = extracted.roomName ? norm(extracted.roomName) : ''
+  let prop = target
+    ? (properties.find(p => norm(p.name) === target)
+      ?? properties.find(p => (p.name_aliases ?? []).some(a => norm(a) === target))
+      ?? properties.find(p => (norm(p.name).includes(target) || target.includes(norm(p.name)))))
+    : undefined
   if (!prop && properties.length === 1) prop = properties[0]
-  if (!prop) return ''
+
+  // 沒有指定單一房型（例如團體一次問多間／包棟），改列「每間房當日精算房價」表，
+  // 讓 AI 用含假日/週末規則的實際房價組房型配置，而不是誤用基本價漏掉假日加價。
+  if (!prop) {
+    const cardLines: string[] = []
+    for (const p of properties) {
+      const { available } = await checkStayAvailability(supabase, userId, p.id, checkIn, checkOut)
+      if (!available) continue
+      const q = await computeStayPrice(supabase, userId, p.id, checkIn, checkOut, 1)
+      if (!q || q.total <= 0) continue
+      const nightly = q.perNight.map(n => `${n.date} $${n.amount.toLocaleString()}`).join('、')
+      const feeNote = p.extra_guest_fee ? `；超過 ${p.max_guests ?? '—'} 人每人每晚加收 $${Number(p.extra_guest_fee).toLocaleString()}` : ''
+      const bedNote = (p.max_extra_beds ?? 0) > 0 ? `；可加床最多 ${p.max_extra_beds} 床${p.extra_bed_fee ? `（每床每晚 $${Number(p.extra_bed_fee).toLocaleString()}）` : ''}` : ''
+      cardLines.push(`▸ ${p.name}（最多 ${p.max_guests ?? '—'} 人）：每晚 ${nightly}${feeNote}${bedNote}`)
+    }
+    if (!cardLines.length) return ''
+    return `【系統精算每間房當日房價（權威，已套用週末/假日等定價規則；報價一律用此金額，禁止改用基本價或自行加減）】
+日期：${checkIn} ~ ${checkOut}（${nightsBetween(checkIn, checkOut)} 晚）
+${cardLines.join('\n')}
+── 若客人要訂多間房（團體／包棟），每間房的每晚金額一律用上方精算價，再依人數加人費、加床費相加；加總時務必使用上方金額，不可用基本價，也不可漏掉假日/週末加價。`
+  }
 
   // 先查有沒有空房，不能只看算得出價格就當作有空——真實案例：房間當天已經有客人入住，
   // 客服 bot 卻照樣算出「優惠價」報給另一位客人，客人當場下單，結果根本沒有房可以給。
