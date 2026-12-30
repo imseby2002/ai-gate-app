@@ -86,6 +86,25 @@ async function maybeCatchUp() {
 }
 
 // ── 主流程 ─────────────────────────────────────────────────
+// TPBank Biz 診斷：記下 biz.tpb.vn/gateway 的請求網址、方法、來源類型與送出內容（不含標頭、不含回應），供「匯出樣本」判斷
+const tpbWebLog = []
+const tpbMask = (t) => String(t).replace(/\d{10,}/g, (m) => m.slice(0, 2) + '***' + m.slice(-2))
+chrome.webRequest.onBeforeRequest.addListener(
+  (d) => {
+    let body = ''
+    try {
+      const raw = d.requestBody?.raw?.[0]?.bytes
+      if (raw) body = new TextDecoder().decode(raw).slice(0, 3000)
+      else if (d.requestBody?.formData) body = JSON.stringify(d.requestBody.formData).slice(0, 3000)
+    } catch (e) {}
+    tpbWebLog.push({ at: new Date().toISOString(), method: d.method, url: tpbMask(d.url.replace('https://biz.tpb.vn', '')), type: d.type, tabId: d.tabId, frameId: d.frameId, initiator: d.initiator || '', body: tpbMask(body) })
+    while (tpbWebLog.length > 150) tpbWebLog.shift()
+    chrome.storage.session.set({ tpbWebLog }).catch(() => {}) // 背景程式被瀏覽器停掉後仍保留
+  },
+  { urls: ['https://biz.tpb.vn/gateway/*'] },
+  ['requestBody'],
+)
+
 let running = false
 // MV3 背景程式閒置約 30 秒沒有任何擴充功能 API 呼叫或事件就會被瀏覽器停掉；
 // 等待一個慢的報表請求時會被誤判閒置而中斷，所以執行期間每 20 秒呼叫一次 API 保持運作
@@ -97,6 +116,10 @@ function keepAlive(on) {
 }
 chrome.runtime.onMessage.addListener((msg, _s, reply) => {
   if (msg?.type === 'run') { run('手動').then(r => reply(r)); return true }
+  if (msg?.type === 'tpb_weblog') {
+    chrome.storage.session.get('tpbWebLog').then(({ tpbWebLog: saved }) => reply({ ok: true, items: tpbWebLog.length ? tpbWebLog.slice() : (saved || []) })).catch(() => reply({ ok: true, items: tpbWebLog.slice() }))
+    return true
+  }
   if (msg?.type === 'backfill') { startBackfill(msg).then(r => reply(r)); return true }
 })
 

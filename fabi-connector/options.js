@@ -53,24 +53,30 @@ $('bfRun').onclick = async () => {
 
 // 匯出樣本：向各個支援的網站分頁要記錄到的請求（之後新增網站，在 SAMPLE_SOURCES 加一行）
 const SAMPLE_SOURCES = [
-  { name: 'TPBank Biz', url: 'https://biz.tpb.vn/*', message: 'tpb_export' },
+  { name: 'TPBank Biz', url: 'https://biz.tpb.vn/*', weblog: 'tpb_weblog' },
 ]
 $('sampleExport').onclick = async () => {
   const out = []
   const notes = []
   for (const src of SAMPLE_SOURCES) {
     const tabs = await chrome.tabs.query({ url: src.url })
-    if (!tabs.length) { notes.push(`${src.name}：沒有開啟的分頁`); continue }
-    let r = null
+    const frames = []
     for (const t of tabs) {
-      r = await chrome.tabs.sendMessage(t.id, { type: src.message }).catch(() => null)
-      if (r?.count) break
+      const res = await chrome.scripting.executeScript({
+        target: { tabId: t.id, allFrames: true },
+        func: () => (globalThis.__aigateTpbDump ? globalThis.__aigateTpbDump() : { ok: false, frame: location.href, missing: true }),
+      }).catch((e) => [{ result: { ok: false, error: String(e).slice(0, 200) } }])
+      for (const r of res || []) frames.push(r.result || {})
     }
-    if (!r) notes.push(`${src.name}：分頁還沒載入連接器（請關掉該分頁重新開啟並登入）`)
-    else if (!r.count) notes.push(`${src.name}：還沒記錄到資料請求（請把要串接的頁面點開一次）`)
-    else { out.push({ source: src.name, count: r.count, items: r.items }); notes.push(`${src.name}：${r.count} 筆`) }
+    const items = frames.flatMap((f) => f.items || [])
+    const web = src.weblog ? ((await chrome.runtime.sendMessage({ type: src.weblog }).catch(() => null))?.items || []) : []
+    const diag = frames.map((f) => ({ frame: f.frame, top: f.top, hookReady: f.hookReady, count: f.count, missing: f.missing, error: f.error }))
+    if (!tabs.length) notes.push(`${src.name}：沒有開啟的分頁`)
+    else if (!items.length && !web.length) notes.push(`${src.name}：還沒記錄到資料請求（請把要串接的頁面點開一次）`)
+    else notes.push(`${src.name}：頁面記錄 ${items.length} 筆、網路記錄 ${web.length} 筆`)
+    if (items.length || web.length || frames.length) out.push({ source: src.name, count: items.length, items, webRequests: web, frames: diag })
   }
-  if (!out.length) { alert(`沒有可匯出的樣本\n${notes.join('\n')}`); return }
+  if (!out.some((o) => o.items.length || o.webRequests.length)) { alert(`沒有可匯出的樣本\n${notes.join('\n')}`); if (!out.length) return }
   const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), version: chrome.runtime.getManifest().version, sources: out }, null, 1)], { type: 'application/json' })
   const a = document.createElement('a')
   a.href = URL.createObjectURL(blob)
