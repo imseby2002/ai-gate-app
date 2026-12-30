@@ -298,7 +298,7 @@ function reportCsPage() {
 function scheduleCsParse() {
   if (PLATFORM !== 'booking_com') return;   // 目前只支援 Booking 訊息
   reportCsPage();
-  requestCsOutbox();                         // 有對話活動時順便請背景跑出站（content 驅動，較鬧鐘可靠）
+  runCsOutbox().catch(() => {});             // 有對話活動時順便跑一次出站（本頁親自送）
   clearTimeout(csParseTimer);
   csParseTimer = setTimeout(pushCsMessages, 2600);
 }
@@ -314,16 +314,32 @@ function pushCsMessages() {
     return fresh.length;
   } catch (e) { return 0; }
 }
-// 出站由 content 驅動：請背景（有跨網域權限）領取待送草稿並送出。載入後即跑、之後定時跑。
-function requestCsOutbox() {
-  if (!alive() || PLATFORM !== 'booking_com') return;
-  chrome.runtime.sendMessage({ type: 'run_cs_outbox' }).catch(() => {});
+// 出站由「本頁 content.js」親自執行：向背景拿待送清單（背景做 fetch 避 CORS）→ 本頁 csSend
+// 送出 → 交背景回報。不需要背景跨分頁找就緒分頁（避免『找不到可用的 Booking 分頁』）。
+let csOutboxRunning = false;
+async function runCsOutbox() {
+  if (csOutboxRunning) return;
+  if (!alive() || PLATFORM !== 'booking_com' || !OTA_ENABLED || looksLoggedOut()) return;
+  csOutboxRunning = true;
+  try {
+    const claim = await chrome.runtime.sendMessage({ type: 'cs_outbox_claim' }).catch(() => null);
+    const items = claim && claim.ok && Array.isArray(claim.items) ? claim.items : [];
+    if (!items.length) return;
+    const results = [];
+    for (const it of items) {
+      let r;
+      try { r = await csSend(it.reservation_id, it.draft_reply); }
+      catch (e) { r = { ok: false, error: String(e) }; }
+      results.push({ id: it.id, ok: !!(r && r.ok), sent_message_id: r && r.messageId, error: r && r.error });
+    }
+    await chrome.runtime.sendMessage({ type: 'cs_outbox_report', results }).catch(() => {});
+  } finally { csOutboxRunning = false; }
 }
 let csOutboxTimer = null;
 function startCsOutboxDriver() {
   if (PLATFORM !== 'booking_com' || csOutboxTimer) return;
-  setTimeout(requestCsOutbox, 6000);
-  csOutboxTimer = setInterval(requestCsOutbox, 25_000);
+  setTimeout(() => runCsOutbox().catch(() => {}), 6000);
+  csOutboxTimer = setInterval(() => runCsOutbox().catch(() => {}), 25_000);
 }
 
 // ───────── 客服出站：在 Booking 訊息頁用 postFreeTextMessage 送出房東回覆（重放 GraphQL）─────────
