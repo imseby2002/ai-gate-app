@@ -331,7 +331,8 @@ function extractRepliedReservations() {
   }
   return [...set];
 }
-let sentCsKeys = new Set();
+let sentCsKeys = new Map();   // key → 最後送出時間(ms)；去重有時效，避免曾失敗的訊息被永久壓住
+const CS_RESEND_TTL = 120000; // 2 分鐘後同一則未回覆可再送一次，讓伺服器端暫時失敗能自癒
 // 記住 Booking 訊息頁網址，供背景無分頁時自動開啟送出草稿
 let reportedCsUrl = '';
 function reportCsPage() {
@@ -358,8 +359,9 @@ function pushCsMessages() {
     const replied = extractRepliedReservations();   // 已回覆的訂單號 → 伺服器清掉其舊草稿
     // 去重鍵含內容長度：合併後內容變了（客人又多傳）就會重送，讓伺服器更新該對話草稿
     const key = m => m.messageId + '|' + (m.content || '').length;
-    const fresh = extractCsMessages().filter(m => !sentCsKeys.has(key(m)));
-    if (fresh.length) fresh.forEach(m => sentCsKeys.add(key(m)));
+    const now = Date.now();
+    const fresh = extractCsMessages().filter(m => { const t = sentCsKeys.get(key(m)); return !t || (now - t) > CS_RESEND_TTL; });
+    if (fresh.length) fresh.forEach(m => sentCsKeys.set(key(m), now));
     if (fresh.length || replied.length) {
       chrome.runtime.sendMessage({ type: 'cs_messages', platform: PLATFORM, messages: fresh, replied }).catch(() => {});
     }
