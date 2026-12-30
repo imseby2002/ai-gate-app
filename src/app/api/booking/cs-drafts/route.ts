@@ -48,7 +48,7 @@ export async function PATCH(req: NextRequest) {
     const config = { ...((cur?.config as Record<string, unknown>) || {}), otaAutoSend: body.autoSend }
     const { error } = cur?.id
       ? await admin.from('cs_data_sources').update({ config }).eq('id', cur.id)
-      : await admin.from('cs_data_sources').insert({ user_id: ctx.ownerId, type: 'source_prefs', config })
+      : await admin.from('cs_data_sources').insert({ user_id: ctx.ownerId, type: 'source_prefs', name: '客服偏好', config })
     if (error) return NextResponse.json({ error: error.message }, { status: 500 })
     return NextResponse.json({ ok: true, autoSend: body.autoSend })
   }
