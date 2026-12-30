@@ -399,6 +399,68 @@ function extractRepliedReservations() {
   }
   return [...set];
 }
+
+// ───────── Agoda 客服擷取（chat 服務：searchConversations 清單）─────────
+// 發話者以 senderId 前綴判斷：host: / guest: / agoda:(系統/機器人)。
+function agodaSenderRole(sid) { const s = String(sid || '').toLowerCase(); if (s.startsWith('guest')) return 'guest'; if (s.startsWith('host')) return 'host'; return 'other'; }
+// 純致謝/告知（非提問）→ 不主動建草稿（客人沒問問題不用主動回覆）
+function agodaLooksNoReplyNeeded(text) {
+  const t = String(text || '').trim();
+  if (!t) return true;
+  if (/[?？]/.test(t)) return false;                       // 有問號 → 視為提問
+  if (t.length > 25) return false;                          // 稍長 → 當作有內容需看
+  return /^(謝謝|感謝|thanks|thank you|thx|好的?|收到|ok|okay|了解|沒問題|👍|🙏|讚)[\s!！。.~]*$/i.test(t);
+}
+// 以 getBookingAndPropertyDetails 建 bookingId → 客人姓名
+function agodaGuestNames() {
+  const map = {};
+  for (const item of buffer) {
+    if (!String(item.url || '').includes('/chat/getBookingAndPropertyDetails')) continue;
+    const arr = item?.body?.bookingAndPropertyDetails;
+    if (!Array.isArray(arr)) continue;
+    for (const d of arr) { if (d && d.bookingId != null) { const n = `${d.guestFirstName || ''} ${d.guestLastName || ''}`.trim(); if (n) map[String(d.bookingId)] = n; } }
+  }
+  return map;
+}
+function extractAgodaCsMessages() {
+  const names = agodaGuestNames();
+  const byRes = new Map();
+  for (const item of buffer) {
+    if (!String(item.url || '').includes('/chat/searchConversations')) continue;
+    const convs = item?.body?.conversations;
+    if (!Array.isArray(convs)) continue;
+    for (const c of convs) {
+      if (!c || c.bookingId == null || c.isClosed) continue;
+      const msgs = Array.isArray(c.messages) ? c.messages : [];
+      if (!msgs.length) continue;
+      const last = msgs[msgs.length - 1];
+      if (agodaSenderRole(last?.senderId) !== 'guest') continue;         // 只有客人最後發言才需回覆
+      if (last?.messsageType && last.messsageType !== 'Regular') continue; // 略過排程/系統訊息
+      const content = String(last?.content || '').trim();
+      if (!content || agodaLooksNoReplyNeeded(content)) continue;         // 沒提問不主動回覆
+      const rid = String(c.bookingId);
+      byRes.set(rid, { reservationId: rid, guestName: names[rid] || '', messageId: String(last.id || ('agoda:' + rid + ':' + content.length)), content, created: '', sender: 'GUEST', replyNeeded: true });
+    }
+  }
+  return [...byRes.values()];
+}
+// Agoda「最後發言非客人(host/系統)」的 bookingId → 供伺服器清掉舊草稿
+function extractAgodaReplied() {
+  const set = new Set();
+  for (const item of buffer) {
+    if (!String(item.url || '').includes('/chat/searchConversations')) continue;
+    const convs = item?.body?.conversations;
+    if (!Array.isArray(convs)) continue;
+    for (const c of convs) {
+      if (!c || c.bookingId == null) continue;
+      const msgs = Array.isArray(c.messages) ? c.messages : [];
+      const last = msgs.length ? msgs[msgs.length - 1] : null;
+      if (c.isClosed || (last && agodaSenderRole(last.senderId) !== 'guest')) set.add(String(c.bookingId));
+    }
+  }
+  return [...set];
+}
+
 let sentCsKeys = new Map();   // key → 最後送出時間(ms)；去重有時效，避免曾失敗的訊息被永久壓住
 const CS_RESEND_TTL = 120000; // 2 分鐘後同一則未回覆可再送一次，讓伺服器端暫時失敗能自癒
 // 記住 Booking 訊息頁網址，供背景無分頁時自動開啟送出草稿
@@ -413,22 +475,25 @@ function reportCsPage() {
   } catch (e) {}
 }
 function scheduleCsParse() {
-  if (PLATFORM !== 'booking_com') return;   // 目前只支援 Booking 訊息
-  reportCsPage();
-  csDiag();
-  runCsOutbox().catch(() => {});             // 有對話活動時順便跑一次出站（本頁親自送）
+  if (PLATFORM !== 'booking_com' && PLATFORM !== 'agoda') return;   // 支援 Booking 與 Agoda 訊息
+  if (PLATFORM === 'booking_com') {
+    reportCsPage();
+    csDiag();
+    runCsOutbox().catch(() => {});             // 出站目前僅 Booking（Agoda 送出端點尚未接）
+  }
   clearTimeout(csParseTimer);
   csParseTimer = setTimeout(pushCsMessages, 2600);
 }
 function pushCsMessages() {
   // 客服入站獨立於「各大平台抓單」開關：客人訊息一定要能讀進來擬稿
-  if (!alive() || PLATFORM !== 'booking_com') return 0;
+  if (!alive() || (PLATFORM !== 'booking_com' && PLATFORM !== 'agoda')) return 0;
   try {
-    const replied = extractRepliedReservations();   // 已回覆的訂單號 → 伺服器清掉其舊草稿
+    const replied = PLATFORM === 'agoda' ? extractAgodaReplied() : extractRepliedReservations();   // 已回覆→伺服器清舊草稿
     // 去重鍵含內容長度：合併後內容變了（客人又多傳）就會重送，讓伺服器更新該對話草稿
     const key = m => m.messageId + '|' + (m.content || '').length;
     const now = Date.now();
-    const fresh = extractCsMessages().filter(m => { const t = sentCsKeys.get(key(m)); return !t || (now - t) > CS_RESEND_TTL; });
+    const parsed = PLATFORM === 'agoda' ? extractAgodaCsMessages() : extractCsMessages();
+    const fresh = parsed.filter(m => { const t = sentCsKeys.get(key(m)); return !t || (now - t) > CS_RESEND_TTL; });
     if (fresh.length) fresh.forEach(m => sentCsKeys.set(key(m), now));
     if (fresh.length || replied.length) {
       chrome.runtime.sendMessage({ type: 'cs_messages', platform: PLATFORM, messages: fresh, replied }).catch(() => {});
