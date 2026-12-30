@@ -52,6 +52,7 @@ const MAX_REQ = 60;
 // 若訊息在其 let 宣告行執行前就到達，會觸發 TDZ「Cannot access before initialization」而讓整段腳本中止。
 let parseTimer = null;
 let csParseTimer = null;
+let csOutboxTimer = null;   // 同理：startCsOutboxDriver() 在 init 就呼叫，須先宣告避免 TDZ
 
 window.addEventListener('message', ev => {
   const d = ev.data;
@@ -402,7 +403,7 @@ function csDiag(extra) {
     chrome.runtime.sendMessage({ type: 'cs_debug', status }).catch(() => {});
   } catch (e) {}
 }
-let csOutboxTimer = null;
+// csOutboxTimer 已在檔案前段宣告（避免 init 期間呼叫 startCsOutboxDriver 造成 TDZ）
 function startCsOutboxDriver() {
   if (PLATFORM !== 'booking_com' || csOutboxTimer) return;
   setTimeout(() => runCsOutbox().catch(() => {}), 6000);
