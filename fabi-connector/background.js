@@ -87,6 +87,27 @@ async function maybeCatchUp() {
 
 // ── 主流程 ─────────────────────────────────────────────────
 // TPBank Biz 診斷：記下 biz.tpb.vn/gateway 的請求網址、方法、來源類型與送出內容（不含標頭、不含回應），供「匯出樣本」判斷
+// TPBank Biz 唯讀查詢：交易明細、彙總、繳費紀錄、分類清單（只查詢，不發起任何交易）
+const TPB_BASE = 'https://biz.tpb.vn/gateway/api'
+const TPB_QUERIES = {
+  history: { suffix: '/casa-core-service/client-api/v1/account/casa/history/paging', method: 'POST' },
+  summary: { suffix: '/casa-core-service/client-api/v1/account/casa/history/summary', method: 'POST' },
+  bills: { suffix: '/common-core-service/client-api/v1/customer-trans/searchs', method: 'POST', qs: '?response=queryList&succeed=true' },
+  categories: { suffix: '/casa-core-service/client-api/v1/category/list', method: 'GET' },
+}
+const TPB_SKIP_HEADER = /^(cookie|host|origin|referer|user-agent|accept-encoding|content-length|connection|sec-|priority$)/i
+// 記下網銀自己送出請求時帶的標頭（登入用），只存在瀏覽器記憶體，不寫進樣本
+chrome.webRequest.onBeforeSendHeaders.addListener(
+  (d) => {
+    if (d.tabId <= 0 || d.type !== 'xmlhttprequest') return
+    const h = {}
+    for (const x of d.requestHeaders || []) if (x.value && !TPB_SKIP_HEADER.test(x.name)) h[x.name] = x.value
+    if (Object.keys(h).length) chrome.storage.session.set({ tpbHdrs: { headers: h, tabId: d.tabId, at: Date.now() } }).catch(() => {})
+  },
+  { urls: ['https://biz.tpb.vn/gateway/*'] },
+  ['requestHeaders', 'extraHeaders'],
+)
+
 const tpbWebLog = []
 const tpbMask = (t) => String(t).replace(/\d{10,}/g, (m) => m.slice(0, 2) + '***' + m.slice(-2))
 chrome.webRequest.onBeforeRequest.addListener(
@@ -97,6 +118,12 @@ chrome.webRequest.onBeforeRequest.addListener(
       if (raw) body = new TextDecoder().decode(raw).slice(0, 3000)
       else if (d.requestBody?.formData) body = JSON.stringify(d.requestBody.formData).slice(0, 3000)
     } catch (e) {}
+    const path = d.url.replace('https://biz.tpb.vn', '').split('?')[0]
+    const key = Object.keys(TPB_QUERIES).find(k => path.endsWith(TPB_QUERIES[k].suffix))
+    if (key && body && d.tabId > 0) {
+      // 網銀自己送出的查詢內容（未遮罩）只存在瀏覽器記憶體（storage.session，關閉瀏覽器即清除），供唯讀查詢沿用
+      chrome.storage.session.get('tpbTpl').then(({ tpbTpl }) => chrome.storage.session.set({ tpbTpl: { ...(tpbTpl || {}), [key]: { body, tabId: d.tabId, at: Date.now() } } })).catch(() => {})
+    }
     tpbWebLog.push({ at: new Date().toISOString(), method: d.method, url: tpbMask(d.url.replace('https://biz.tpb.vn', '')), type: d.type, tabId: d.tabId, frameId: d.frameId, initiator: d.initiator || '', body: tpbMask(body) })
     while (tpbWebLog.length > 150) tpbWebLog.shift()
     chrome.storage.session.set({ tpbWebLog }).catch(() => {}) // 背景程式被瀏覽器停掉後仍保留
@@ -116,6 +143,7 @@ function keepAlive(on) {
 }
 chrome.runtime.onMessage.addListener((msg, _s, reply) => {
   if (msg?.type === 'run') { run('手動').then(r => reply(r)); return true }
+  if (msg?.type === 'tpb_probe') { tpbProbe().then(r => reply(r)).catch(e => reply({ ok: false, error: String(e?.message || e) })); return true }
   if (msg?.type === 'tpb_weblog') {
     chrome.storage.session.get('tpbWebLog').then(({ tpbWebLog: saved }) => reply({ ok: true, items: tpbWebLog.length ? tpbWebLog.slice() : (saved || []) })).catch(() => reply({ ok: true, items: tpbWebLog.slice() }))
     return true
@@ -690,4 +718,61 @@ async function archiveIvtDay(app, key, date, dir, rows) {
     if (!r.ok) throw new Error(`Drive 存檔失敗：${j.error || r.status}`)
   }
   return blobs.length
+}
+
+
+// ── TPBank Biz：在使用者已登入的分頁裡，用網銀剛送出時的標頭與查詢內容，各重送一次唯讀查詢（每頁 5 筆），
+// 回應遮罩後放進樣本，供開發者確認欄位。不登入、不存帳密、不發起任何交易。
+const TPB_SECRET_KEY = /token|password|passwd|otp|secret|session|authorization|cookie|signature|pin/i
+function tpbClean(v, key = '') {
+  if (TPB_SECRET_KEY.test(key)) return '***'
+  if (Array.isArray(v)) return v.slice(0, 5).map((x) => tpbClean(x))
+  if (v && typeof v === 'object') { const o = {}; for (const k in v) o[k] = tpbClean(v[k], k); return o }
+  if (typeof v === 'string') return tpbMask(v)
+  return v
+}
+async function tpbProbe() {
+  const { tpbHdrs, tpbTpl } = await chrome.storage.session.get(['tpbHdrs', 'tpbTpl'])
+  if (!tpbHdrs?.headers) return { ok: false, error: '還沒取得 TPBank 登入狀態：請在這個瀏覽器登入 biz.tpb.vn 並點開交易列表' }
+  const tab = await chrome.tabs.get(tpbHdrs.tabId).catch(() => null)
+  if (!tab || !/^https:\/\/biz\.tpb\.vn\//.test(tab.url || '')) return { ok: false, error: 'TPBank 分頁已關閉，請重新開啟並點開交易列表' }
+  const reqs = []
+  for (const [key, q] of Object.entries(TPB_QUERIES)) {
+    let body = null
+    if (q.method === 'POST') {
+      const tpl = tpbTpl?.[key]?.body
+      if (!tpl) { reqs.push({ key, skip: '網銀還沒送過這個查詢（請點開對應頁面）' }); continue }
+      try {
+        const b = JSON.parse(tpl)
+        if (b.paging) b.paging = { ...b.paging, page: 0, size: 5 }
+        if (b.page && typeof b.page === 'object') b.page = { ...b.page, pageIndex: 0, pageSize: 5 }
+        body = JSON.stringify(b)
+      } catch { body = tpl }
+    }
+    reqs.push({ key, url: TPB_BASE + q.suffix + (q.qs || ''), method: q.method, body })
+  }
+  const [res] = await withTimeout(chrome.scripting.executeScript({
+    target: { tabId: tab.id },
+    world: 'MAIN',
+    func: async (list, h) => {
+      const out = []
+      for (const r of list) {
+        if (r.skip) { out.push(r); continue }
+        try {
+          const headers = { ...h }
+          if (r.body && !Object.keys(headers).some(k => k.toLowerCase() === 'content-type')) headers['Content-Type'] = 'application/json'
+          const resp = await fetch(r.url, { method: r.method, headers, body: r.body || undefined, credentials: 'include', cache: 'no-store' })
+          out.push({ key: r.key, status: resp.status, text: (await resp.text()).slice(0, 200_000) })
+        } catch (e) { out.push({ key: r.key, error: String(e).slice(0, 200) }) }
+      }
+      return out
+    },
+    args: [reqs, tpbHdrs.headers],
+  }), 60_000, 'TPBank 查詢')
+  const results = (res?.result || []).map((r) => {
+    let parsed = r.text
+    try { parsed = JSON.parse(r.text) } catch { parsed = r.text ? tpbMask(String(r.text).slice(0, 2000)) : r.text }
+    return { key: r.key, skip: r.skip, status: r.status, error: r.error, response: tpbClean(parsed) }
+  })
+  return { ok: true, headerNames: Object.keys(tpbHdrs.headers), headersAgeSec: Math.round((Date.now() - tpbHdrs.at) / 1000), results }
 }
