@@ -14,8 +14,10 @@ export async function POST(req: NextRequest) {
   if (!status) return NextResponse.json({ error: '沒有狀態' }, { status: 400 })
 
   const admin = createAdminClient()
-  // 分頁端(page)與背景(bg)分開存不同列，避免讀改寫競態互相覆蓋
-  const type = status.source === 'bg' ? 'connector_status_bg' : 'connector_status'
+  // 分頁端(page)／背景(bg)／Agoda 探針分開存不同列，避免互相覆蓋
+  const type = status.source === 'bg' ? 'connector_status_bg'
+    : status.source === 'agoda' ? 'connector_status_agoda'
+    : 'connector_status'
   const config: Record<string, unknown> = { ...status, received_at: new Date().toISOString() }
   const { data: cur } = await admin.from('cs_data_sources').select('id, config')
     .eq('user_id', userId).eq('type', type).maybeSingle()
