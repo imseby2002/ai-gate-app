@@ -109,7 +109,9 @@ chrome.webRequest.onBeforeSendHeaders.addListener(
 )
 
 const tpbWebLog = []
-const tpbMask = (t) => String(t).replace(/\d{10,}/g, (m) => m.slice(0, 2) + '***' + m.slice(-2))
+// 遮罩長數字（帳號）與長字串（登入權杖、QR 雜湊）；登入相關請求的內容一律不記錄
+const tpbMask = (t) => String(t).replace(/eyJ[A-Za-z0-9_\-]*(\.[A-Za-z0-9_\-]+)+/g, '[token]').replace(/[A-Za-z0-9_\-]{40,}/g, '[token]').replace(/\d{10,}/g, (m) => m.slice(0, 2) + '***' + m.slice(-2))
+const TPB_NO_BODY = /\/(auth|otp|smartotp|login|logout|password|token)/i
 chrome.webRequest.onBeforeRequest.addListener(
   (d) => {
     let body = ''
@@ -124,7 +126,7 @@ chrome.webRequest.onBeforeRequest.addListener(
       // 網銀自己送出的查詢內容（未遮罩）只存在瀏覽器記憶體（storage.session，關閉瀏覽器即清除），供唯讀查詢沿用
       chrome.storage.session.get('tpbTpl').then(({ tpbTpl }) => chrome.storage.session.set({ tpbTpl: { ...(tpbTpl || {}), [key]: { body, tabId: d.tabId, at: Date.now() } } })).catch(() => {})
     }
-    tpbWebLog.push({ at: new Date().toISOString(), method: d.method, url: tpbMask(d.url.replace('https://biz.tpb.vn', '')), type: d.type, tabId: d.tabId, frameId: d.frameId, initiator: d.initiator || '', body: tpbMask(body) })
+    tpbWebLog.push({ at: new Date().toISOString(), method: d.method, url: tpbMask(d.url.replace('https://biz.tpb.vn', '')), type: d.type, tabId: d.tabId, frameId: d.frameId, initiator: d.initiator || '', body: TPB_NO_BODY.test(path) ? (body ? '[略過登入內容]' : '') : tpbMask(body) })
     while (tpbWebLog.length > 150) tpbWebLog.shift()
     chrome.storage.session.set({ tpbWebLog }).catch(() => {}) // 背景程式被瀏覽器停掉後仍保留
   },

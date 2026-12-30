@@ -24,7 +24,7 @@ const parse = (t) => { try { return JSON.parse(t) } catch (e) { return t ? maskS
 
 function dump() {
   const items = buf.map((b) => ({
-    at: b.at, page: b.page, kind: b.kind, method: b.method, url: maskStr(b.url.replace(/^https:\/\/biz\.tpb\.vn/, '')),
+    at: b.at, page: maskStr(b.page), kind: b.kind, method: b.method, url: maskStr(b.url.replace(/^https:\/\/biz\.tpb\.vn/, '')),
     headerNames: b.headerNames, status: b.status, request: clean(parse(b.reqBody)), response: clean(parse(b.resBody)),
   }))
   return { ok: true, frame: maskStr(location.href), top: window === window.top, hookReady, count: items.length, items }
