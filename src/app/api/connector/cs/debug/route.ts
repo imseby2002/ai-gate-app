@@ -17,7 +17,13 @@ export async function POST(req: NextRequest) {
   const config = { ...status, received_at: new Date().toISOString() }
   const { data: cur } = await admin.from('cs_data_sources').select('id')
     .eq('user_id', userId).eq('type', 'connector_status').maybeSingle()
-  if (cur?.id) await admin.from('cs_data_sources').update({ config }).eq('id', cur.id)
-  else await admin.from('cs_data_sources').insert({ user_id: userId, type: 'connector_status', config })
+  if (cur?.id) {
+    const { error } = await admin.from('cs_data_sources').update({ config }).eq('id', cur.id)
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+  } else {
+    // name 為 NOT NULL，必須帶（否則 insert 失敗）
+    const { error } = await admin.from('cs_data_sources').insert({ user_id: userId, type: 'connector_status', name: '連接器狀態', config })
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+  }
   return NextResponse.json({ ok: true })
 }
