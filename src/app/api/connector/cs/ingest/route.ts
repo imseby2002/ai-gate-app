@@ -10,7 +10,7 @@ import { isHandoffActive, getHumanIdleMinutes } from '@/lib/cs/handoff'
 
 interface InMsg {
   reservationId?: string; guestName?: string; messageId?: string
-  content?: string; created?: string; sender?: string
+  content?: string; created?: string; sender?: string; replyNeeded?: boolean
 }
 
 type Admin = ReturnType<typeof createAdminClient>
@@ -77,8 +77,9 @@ export async function POST(req: NextRequest) {
   for (const m of messages) {
     const tr = { res: m.reservationId, sender: m.sender, clen: (m.content || '').length, action: '' }
     trace.push(tr)
-    // 只處理客人（GUEST）訊息；自己（PARTNER）的不擬稿
-    if (!m?.messageId || m.sender !== 'GUEST') { result.skipped++; tr.action = 'skip-not-guest'; continue }
+    // 未回覆以 Booking 的 isReplyNeeded 為準：客人(GUEST)訊息、或連接器標記需回覆者都建卡片
+    if (!m?.messageId) { result.skipped++; tr.action = 'skip-no-msgid'; continue }
+    if (m.sender !== 'GUEST' && !m.replyNeeded) { result.skipped++; tr.action = 'skip-not-guest'; continue }
     // 必須有訂單號才建草稿：無訂單號無法辨識是誰、也無法經連接器回覆（跳過避免無名草稿）
     if (!m.reservationId) { result.skipped++; tr.action = 'skip-no-res'; continue }
 
@@ -95,14 +96,18 @@ export async function POST(req: NextRequest) {
     // 內容沒變且已有可用草稿(new)→不重擬；但 send_failed 同內容要讓它重新浮現，不可略過
     if (existing && existing.draft_status === 'new' && existing.message_id === m.messageId && (existing.content || '') === (m.content || '')) { result.skipped++; tr.action = 'skip-same'; continue }
 
-    // 擬草稿（把整串合併內容交給 AI，只回一則）
+    // 擬草稿（把整串合併內容交給 AI，只回一則）。
+    // 只有客人(GUEST)的最後訊息才擬稿；若是我方最後發言但 Booking 仍判需回覆，
+    // 先建卡片讓房東看到（草稿留空，開啟對話後會以完整訊息串重擬），避免對自己的訊息亂回。
     let draft: string | null = null, provider: string | null = null
-    try {
-      const ctx = await bookingContext(admin, userId, m.reservationId)
-      const system = buildDraftSystemPrompt(ctx, m.guestName)
-      const r = await generateCsReplyL2(system, [{ role: 'user', content: m.content || '' }] as ChatMsg[])
-      if (r) { draft = r.reply; provider = r.provider }
-    } catch (e) { result.errors.push(`${m.messageId}: draft ${String(e)}`) }
+    if (m.sender === 'GUEST' && (m.content || '').trim()) {
+      try {
+        const ctx = await bookingContext(admin, userId, m.reservationId)
+        const system = buildDraftSystemPrompt(ctx, m.guestName)
+        const r = await generateCsReplyL2(system, [{ role: 'user', content: m.content || '' }] as ChatMsg[])
+        if (r) { draft = r.reply; provider = r.provider }
+      } catch (e) { result.errors.push(`${m.messageId}: draft ${String(e)}`) }
+    }
 
     // 自動送決策：開啟自動送 且 有草稿 且「該對話沒有真人接管中」→ 排入出站佇列（to_send）；否則草稿（new）
     let draftStatus = 'new'
