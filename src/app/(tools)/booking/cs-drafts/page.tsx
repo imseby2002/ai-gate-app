@@ -112,13 +112,16 @@ export default function CsDraftsPage() {
         const s = connStatus as Record<string, unknown>
         const ob = (s.outbox as Record<string, unknown>) || {}
         const ago = s.at ? Math.round((Date.now() - Number(s.at)) / 1000) : null
+        const bg = s.source === 'bg'
         return (
-          <div className="mb-3 text-xs text-gray-500 bg-gray-50 border rounded px-3 py-2">
-            連接器 v{String(s.ver ?? '?')} ·
-            {ago != null && ago < 180 ? ' 在 Booking 頁' : ' 近期未在 Booking 頁（請開著收件匣）'} ·
-            抓到清單 {String(s.listN ?? 0)} 筆／對話 {String(s.singleN ?? 0)} 則 ·
-            出站 {ob.claimed != null ? `領取 ${String(ob.claimed)}／送出 ${String(ob.sent ?? 0)}` : '未領取'}
-            {ob.lastErr ? `（${String(ob.lastErr)}）` : ob.claimErr ? `（${String(ob.claimErr)}）` : ''}
+          <div className="mb-3 text-xs text-gray-600 bg-gray-50 border rounded px-3 py-2">
+            連接器 v{String(s.ver ?? '?')}（{bg ? '背景' : '分頁'}）
+            {bg
+              ? ` · 已開 Booking 分頁 ${String(s.bookingTabs ?? 0)} 個 · 待送 ${s.peek == null ? '?' : String(s.peek)} 筆`
+              : ` · ${ago != null && ago < 180 ? '在 Booking 頁' : '近期未在 Booking 頁'} · 抓到清單 ${String(s.listN ?? 0)} 筆／對話 ${String(s.singleN ?? 0)} 則`}
+            {' · 出站 '}
+            {ob.sent != null ? `送出 ${String(ob.sent)}／失敗 ${String(ob.failed ?? 0)}` : ob.claimed != null ? `領取 ${String(ob.claimed)}` : ob.autoOpened ? '已自開分頁' : ob.error ? `錯誤:${String(ob.error)}` : '—'}
+            {ob.lastErr ? `（${String(ob.lastErr)}）` : ''}
             {ago != null ? ` · ${ago}s 前` : ''}
           </div>
         )
