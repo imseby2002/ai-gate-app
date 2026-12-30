@@ -286,8 +286,11 @@ function extractCsMessages() {
       const ident = { reservationId: a.reservationId, guestName: a.guestName || '' };
       for (const k of convKeys({ ...c, ...a })) idMap.set(k, ident);
       const lm = c.lastMessage;
-      if (lm && lm.sender?.participantType === 'GUEST' && lm.messageId) {
-        byRes.set(a.reservationId, { ...ident, messageId: lm.messageId, content: lm.content || '', created: lm.created || '', sender: 'GUEST', grouped: false });
+      // 收件匣清單的 lastMessage 不帶 messageId（messageId 只在單一對話的完整訊息上）。
+      // 只要最後一則是客人(GUEST)就建一則待擬稿；沒 messageId 時用訂單號+內容長度合成穩定鍵。
+      if (lm && lm.sender?.participantType === 'GUEST' && ((lm.content && lm.content.trim()) || lm.messageId)) {
+        const mid = lm.messageId || ('lm:' + a.reservationId + ':' + (lm.content || '').length);
+        byRes.set(a.reservationId, { ...ident, messageId: mid, content: lm.content || '', created: lm.created || lm.time || '', sender: 'GUEST', grouped: false });
       }
     }
   }
@@ -411,6 +414,7 @@ function csSample() {
         resId: !!c.attributes?.reservationId,
         guestName: !!c.attributes?.guestName,
         lastSender: c.lastMessage?.sender?.participantType || null,
+        lmKeys: Object.keys(c.lastMessage || {}),
         flags: Object.assign(flagVals(c), flagVals(c.attributes)),
       }));
     }
