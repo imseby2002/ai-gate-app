@@ -96,6 +96,7 @@ async function loadRules() {
   } catch (e) {}
 }
 loadRules();
+startCsOutboxDriver();   // 客服出站：由本頁定時請背景跑（不依賴背景 alarm）
 
 const reDate = /\d{4}[-/.]\d{1,2}[-/.]\d{1,2}/;
 const looksDate = v => typeof v === 'string' && reDate.test(v);
@@ -250,50 +251,36 @@ function convKeys(o) {
   push(o.attributes?.conversationId); push(o.attributes?.reservationId);
   return ks;
 }
+// 只取收件匣清單中「客人最後發言＝未回覆」的那則 lastMessage（＝Booking 的『未回覆』），
+// 不再抓開啟對話的歷史訊息（那是雜訊、且常無訂單號）。
 function extractCsMessages() {
-  // 先用收件匣清單建立「關聯鍵 → {訂單號, 姓名}」對照（清單一定帶訂單號/姓名）
-  const idMap = new Map();
+  const out = [];
   for (const item of buffer) {
     const list = item?.body?.data?.chatConversation?.listConversations?.conversations;
     if (!Array.isArray(list)) continue;
     for (const c of list) {
-      const a = c.attributes || {};
-      if (!a.reservationId) continue;
-      const ident = { reservationId: a.reservationId, guestName: a.guestName || '' };
-      for (const k of convKeys({ ...c, ...a })) if (!idMap.has(k)) idMap.set(k, ident);
-    }
-  }
-  const out = [];
-  for (const item of buffer) {
-    const cc = item?.body?.data?.chatConversation;
-    if (!cc) continue;
-    const list = cc.listConversations?.conversations;
-    if (Array.isArray(list)) {
-      for (const c of list) {
-        const lm = c.lastMessage, a = c.attributes || {};
-        if (lm && lm.sender?.participantType === 'GUEST' && lm.messageId && a.reservationId) {
-          out.push({ reservationId: a.reservationId, guestName: a.guestName || '', messageId: lm.messageId, content: lm.content || '', created: lm.created || '', sender: 'GUEST' });
-        }
-      }
-    }
-    const sc = cc.singleConversation;
-    if (sc?.messages) {
-      // 單一對話回應常沒帶 attributes → 用關聯鍵回查收件匣已知身分；查不到就跳過（不建無名草稿）
-      let ident = null;
-      const a = sc.conversation?.attributes || {};
-      if (a.reservationId) ident = { reservationId: a.reservationId, guestName: a.guestName || '' };
-      else for (const k of convKeys({ ...(sc.conversation || {}), ...a })) { if (idMap.has(k)) { ident = idMap.get(k); break; } }
-      if (ident) {
-        for (const msg of sc.messages) {
-          if (msg?.sender?.participantType !== 'GUEST' || !msg.messageId) continue;
-          out.push({ reservationId: ident.reservationId, guestName: ident.guestName, messageId: msg.messageId, content: msg.content || '', created: msg.created || '', sender: 'GUEST' });
-        }
+      const lm = c.lastMessage, a = c.attributes || {};
+      if (lm && lm.sender?.participantType === 'GUEST' && lm.messageId && a.reservationId) {
+        out.push({ reservationId: a.reservationId, guestName: a.guestName || '', messageId: lm.messageId, content: lm.content || '', created: lm.created || '', sender: 'GUEST' });
       }
     }
   }
   const map = new Map();
   for (const m of out) map.set(m.messageId, m);  // 去重
   return [...map.values()];
+}
+// 收件匣清單中「我方(PARTNER)最後發言＝已回覆」的訂單號 → 供伺服器把其舊草稿標為已忽略
+function extractRepliedReservations() {
+  const set = new Set();
+  for (const item of buffer) {
+    const list = item?.body?.data?.chatConversation?.listConversations?.conversations;
+    if (!Array.isArray(list)) continue;
+    for (const c of list) {
+      const lm = c.lastMessage, a = c.attributes || {};
+      if (a.reservationId && lm && lm.sender?.participantType && lm.sender.participantType !== 'GUEST') set.add(a.reservationId);
+    }
+  }
+  return [...set];
 }
 let sentCsKeys = new Set();
 let csParseTimer = null;
@@ -311,18 +298,32 @@ function reportCsPage() {
 function scheduleCsParse() {
   if (PLATFORM !== 'booking_com') return;   // 目前只支援 Booking 訊息
   reportCsPage();
+  requestCsOutbox();                         // 有對話活動時順便請背景跑出站（content 驅動，較鬧鐘可靠）
   clearTimeout(csParseTimer);
   csParseTimer = setTimeout(pushCsMessages, 2600);
 }
 function pushCsMessages() {
   if (!alive() || PLATFORM !== 'booking_com' || !OTA_ENABLED) return 0;
   try {
+    const replied = extractRepliedReservations();   // 已回覆的訂單號 → 伺服器清掉其舊草稿
     const fresh = extractCsMessages().filter(m => !sentCsKeys.has(m.messageId));
-    if (!fresh.length) return 0;
-    fresh.forEach(m => sentCsKeys.add(m.messageId));
-    chrome.runtime.sendMessage({ type: 'cs_messages', platform: PLATFORM, messages: fresh }).catch(() => {});
+    if (fresh.length) fresh.forEach(m => sentCsKeys.add(m.messageId));
+    if (fresh.length || replied.length) {
+      chrome.runtime.sendMessage({ type: 'cs_messages', platform: PLATFORM, messages: fresh, replied }).catch(() => {});
+    }
     return fresh.length;
   } catch (e) { return 0; }
+}
+// 出站由 content 驅動：請背景（有跨網域權限）領取待送草稿並送出。載入後即跑、之後定時跑。
+function requestCsOutbox() {
+  if (!alive() || PLATFORM !== 'booking_com') return;
+  chrome.runtime.sendMessage({ type: 'run_cs_outbox' }).catch(() => {});
+}
+let csOutboxTimer = null;
+function startCsOutboxDriver() {
+  if (PLATFORM !== 'booking_com' || csOutboxTimer) return;
+  setTimeout(requestCsOutbox, 6000);
+  csOutboxTimer = setInterval(requestCsOutbox, 25_000);
 }
 
 // ───────── 客服出站：在 Booking 訊息頁用 postFreeTextMessage 送出房東回覆（重放 GraphQL）─────────
