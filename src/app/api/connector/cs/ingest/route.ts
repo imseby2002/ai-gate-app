@@ -111,7 +111,7 @@ export async function POST(req: NextRequest) {
     const isPayment = m.sender === 'GUEST' && looksLikePayment(m.content || '')
     if (m.sender === 'GUEST' && (m.content || '').trim()) {
       if (isPayment) {
-        // 付款類：用固定安全句，不交給 AI 自由發揮（避免誤確認入帳）
+        // 付款類：用固定安全句（只告知已收到、將轉人工核對），不交給 AI 自由發揮（避免誤確認入帳）
         draft = PAYMENT_SAFE_REPLY; provider = 'rule:payment'
       } else {
         try {
@@ -124,9 +124,9 @@ export async function POST(req: NextRequest) {
     }
 
     // 自動送決策：開啟自動送 且 有草稿 且「該對話沒有真人接管中」→ 排入出站佇列（to_send）；否則草稿（new）
-    // 付款類一律不自動送：房東須人工核對入帳後才回覆（避免自動確認付款）
+    // 付款類也會自動送，但送的是固定安全句（告知已收到、將轉人工核對），不確認入帳
     let draftStatus = 'new'
-    if (autoSend && draft && !isPayment) {
+    if (autoSend && draft) {
       const handoff = await isConversationHandoff(admin, userId, `${platform}:${m.reservationId}`, idleMinutes)
       if (!handoff) draftStatus = 'to_send'
     }
