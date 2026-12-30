@@ -286,11 +286,12 @@ function extractCsMessages() {
       const ident = { reservationId: a.reservationId, guestName: a.guestName || '' };
       for (const k of convKeys({ ...c, ...a })) idMap.set(k, ident);
       const lm = c.lastMessage;
-      // 收件匣清單的 lastMessage 不帶 messageId（messageId 只在單一對話的完整訊息上）。
-      // 只要最後一則是客人(GUEST)就建一則待擬稿；沒 messageId 時用訂單號+內容長度合成穩定鍵。
-      if (lm && lm.sender?.participantType === 'GUEST' && ((lm.content && lm.content.trim()) || lm.messageId)) {
+      // 未回覆以 Booking 自己的旗標 flags.isReplyNeeded 為準（而非「最後是不是客人」），
+      // 才能涵蓋「我方最後發言但 Booking 仍判需回覆」的對話，與收件匣「未回覆」清單一致。
+      const replyNeeded = c.flags?.isReplyNeeded === true;
+      if (replyNeeded && lm && ((lm.content && lm.content.trim()) || lm.messageId)) {
         const mid = lm.messageId || ('lm:' + a.reservationId + ':' + (lm.content || '').length);
-        byRes.set(a.reservationId, { ...ident, messageId: mid, content: lm.content || '', created: lm.created || lm.time || '', sender: 'GUEST', grouped: false });
+        byRes.set(a.reservationId, { ...ident, messageId: mid, content: lm.content || '', created: lm.created || lm.time || '', sender: lm.sender?.participantType || 'GUEST', grouped: false, replyNeeded: true });
       }
     }
   }
@@ -314,19 +315,19 @@ function extractCsMessages() {
     if (!tail.length) continue;
     const last = tail[tail.length - 1];
     const combined = tail.map(m => (m.content || '').trim()).filter(Boolean).join('\n');
-    byRes.set(ident.reservationId, { reservationId: ident.reservationId, guestName: ident.guestName, messageId: last.messageId, content: combined, created: last.created || '', sender: 'GUEST', grouped: tail.length > 1 });
+    byRes.set(ident.reservationId, { reservationId: ident.reservationId, guestName: ident.guestName, messageId: last.messageId, content: combined, created: last.created || '', sender: 'GUEST', grouped: tail.length > 1, replyNeeded: true });
   }
   return [...byRes.values()];
 }
-// 收件匣清單中「我方(PARTNER)最後發言＝已回覆」的訂單號 → 供伺服器把其舊草稿標為已忽略
+// 收件匣清單中「Booking 判定不需回覆(isReplyNeeded=false)」的訂單號 → 供伺服器把其舊草稿標為已忽略
 function extractRepliedReservations() {
   const set = new Set();
   for (const item of buffer) {
     const list = item?.body?.data?.chatConversation?.listConversations?.conversations;
     if (!Array.isArray(list)) continue;
     for (const c of list) {
-      const lm = c.lastMessage, a = c.attributes || {};
-      if (a.reservationId && lm && lm.sender?.participantType && lm.sender.participantType !== 'GUEST') set.add(a.reservationId);
+      const a = c.attributes || {};
+      if (a.reservationId && c.flags && c.flags.isReplyNeeded === false) set.add(a.reservationId);
     }
   }
   return [...set];
