@@ -43,3 +43,5 @@ v1.5.0 起，「匯出樣本」另會在使用者已登入的 TPBank 分頁裡�
 ```bash
 cd fabi-connector && zip -qr ../public/connector/fabi-connector.zip . -x 'README.md'
 ```
+
+v1.6.0 起，TPBank 自動同步：網銀分頁開著且最近有網銀請求時（打開網銀即觸發，之後每小時一次；每晚排程也會順便同步），沿用網銀自己送出時的標頭，在該分頁內唯讀查詢 `history/summary`（取筆數與 maxEntryNo）、`history/paging`（每頁 100 筆，不接受時改 25 筆）、`customer-trans/searchs`（繳費紀錄），以 31 天為一段，送到 `/api/connector/bank/tpbank/ingest`。日期範圍由 `/api/connector/bank/tpbank/plan` 決定：第一次往回 90 天，之後從上次同步到的日期往前重疊 3 天。主 app「銀行收支」頁（/finance/bank）顯示每日收支、交易明細與繳費紀錄。網銀登入過期或分頁關閉就略過，不影響 FABI／IVT。
