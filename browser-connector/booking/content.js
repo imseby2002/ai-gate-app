@@ -365,15 +365,16 @@ function pushCsMessages() {
 // 出站由「本頁 content.js」親自執行：向背景拿待送清單（背景做 fetch 避 CORS）→ 本頁 csSend
 // 送出 → 交背景回報。不需要背景跨分頁找就緒分頁（避免『找不到可用的 Booking 分頁』）。
 let csOutboxRunning = false;
+let lastOutbox = null;   // 最後一次出站結果，讓每次 csDiag 都帶著（不被入站回報覆蓋掉）
 async function runCsOutbox() {
   if (csOutboxRunning) return;
   // 客服出站獨立於「各大平台抓單」開關：客人訊息一定要能回
-  if (!alive() || PLATFORM !== 'booking_com' || looksLoggedOut()) { csDiag({ outbox: { skip: 'not-ready' } }); return; }
+  if (!alive() || PLATFORM !== 'booking_com' || looksLoggedOut()) { lastOutbox = { skip: 'not-ready', t: Date.now() }; csDiag(); return; }
   csOutboxRunning = true;
   try {
-    const claim = await chrome.runtime.sendMessage({ type: 'cs_outbox_claim' }).catch(() => null);
+    const claim = await chrome.runtime.sendMessage({ type: 'cs_outbox_claim' }).catch(e => ({ ok: false, error: String(e) }));
     const items = claim && claim.ok && Array.isArray(claim.items) ? claim.items : [];
-    if (!items.length) { csDiag({ outbox: { claimed: 0, claimErr: claim && claim.error } }); return; }
+    if (!items.length) { lastOutbox = { claimed: 0, claimErr: (claim && claim.error) || null, t: Date.now() }; csDiag(); return; }
     const results = [];
     for (const it of items) {
       let r;
@@ -382,7 +383,8 @@ async function runCsOutbox() {
       results.push({ id: it.id, ok: !!(r && r.ok), sent_message_id: r && r.messageId, error: r && r.error });
     }
     await chrome.runtime.sendMessage({ type: 'cs_outbox_report', results }).catch(() => {});
-    csDiag({ outbox: { claimed: items.length, sent: results.filter(r => r.ok).length, lastErr: (results.find(r => !r.ok) || {}).error || null } });
+    lastOutbox = { claimed: items.length, sent: results.filter(r => r.ok).length, lastErr: (results.find(r => !r.ok) || {}).error || null, t: Date.now() };
+    csDiag();
   } finally { csOutboxRunning = false; }
 }
 // 連接器狀態回報：讓「客服草稿」頁能看到連接器在幹嘛（版本/是否在Booking頁/抓到幾筆/出站結果）
@@ -396,7 +398,7 @@ function csDiag(extra) {
       if (cc?.singleConversation?.messages) singleN += cc.singleConversation.messages.length;
     }
     let ver = ''; try { ver = chrome.runtime.getManifest().version; } catch (e) {}
-    const status = Object.assign({ ver, url: location.href, ota: OTA_ENABLED, listN, singleN, at: Date.now() }, extra || {});
+    const status = Object.assign({ ver, url: location.href, ota: OTA_ENABLED, listN, singleN, outbox: lastOutbox, at: Date.now() }, extra || {});
     chrome.runtime.sendMessage({ type: 'cs_debug', status }).catch(() => {});
   } catch (e) {}
 }
