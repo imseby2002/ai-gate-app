@@ -174,7 +174,7 @@ async function setupAlarm() {
   chrome.alarms.create('keepAlive', { periodInMinutes: Math.max(5, s.keepAliveMin || 10) });
   chrome.alarms.create('traiwanAuto', { periodInMinutes: Math.max(5, s.traiwanAutoMin || 15) });
   // 客服出站專用：短週期輪詢，讓手動「透過連接器送出」能及時送出（不必等 keepAlive）
-  chrome.alarms.create('csOutbox', { periodInMinutes: 2 });
+  chrome.alarms.create('csOutbox', { periodInMinutes: 1 });
 }
 chrome.runtime.onInstalled.addListener(setupAlarm);
 chrome.runtime.onStartup.addListener(setupAlarm);
@@ -213,18 +213,15 @@ async function autoGrab(url) {
   }
 }
 
-// 客服出站：實際領取/送出/回報由「Booking 分頁的 content.js 自己」完成（見 content.js runCsOutbox，
-// 透過 cs_outbox_claim / cs_outbox_report 讓背景代為 fetch 避開 CORS）。
-// 背景這支只在「有待送但沒開著任何 Booking 分頁」時，自動開一下訊息頁，讓該頁 content.js 去送，再關。
+// 客服出站 fallback：有待送草稿就由背景「自己開一個全新 Booking 分頁」去送再關。
+// 重點：不再因為「使用者已開著 Booking 分頁」就略過——因為擴充更新後，使用者那個舊分頁裡的
+// content script 可能已孤兒化（chrome.runtime 失效）而不會送。開全新分頁的 content.js 一定是新的。
 let csOutboxBusy = false;
 async function processCsOutbox() {
   if (csOutboxBusy) return;
   const { apiBase, token } = await cfg();
   if (!apiBase || !token) return;
   const base = apiBase.replace(/\/$/, '');
-  // 已開著 Booking 分頁 → 由該頁 content.js 自己送，背景不插手
-  const open = await chrome.tabs.query({ url: 'https://admin.booking.com/*' });
-  if (open.length) return;
   // peek：只問待送筆數（不 claim）
   let count = 0;
   try {
