@@ -251,23 +251,50 @@ function convKeys(o) {
   push(o.attributes?.conversationId); push(o.attributes?.reservationId);
   return ks;
 }
-// 只取收件匣清單中「客人最後發言＝未回覆」的那則 lastMessage（＝Booking 的『未回覆』），
-// 不再抓開啟對話的歷史訊息（那是雜訊、且常無訂單號）。
+// 每個未回覆對話只產生「一則」待擬稿：把客人「最後一次回覆後連續傳的所有訊息」合併在一起，
+// 讓 AI 綜合理解後只回一次（例如客人先說今晚付、再補交易編號/姓名 → 視為已付款，只回付款那件事）。
+// 來源：開啟對話(singleConversation)有完整訊息串時用它合併；否則退回收件匣清單的最後一則。
+function tval(c) { if (typeof c === 'number') return c; const t = Date.parse(c); return isNaN(t) ? 0 : t; }
 function extractCsMessages() {
-  const out = [];
+  // 1) 收件匣清單：身分對照 + 每對話最後一則（fallback）
+  const idMap = new Map();
+  const byRes = new Map();   // reservationId → 一則合併後的待擬稿
   for (const item of buffer) {
     const list = item?.body?.data?.chatConversation?.listConversations?.conversations;
     if (!Array.isArray(list)) continue;
     for (const c of list) {
-      const lm = c.lastMessage, a = c.attributes || {};
-      if (lm && lm.sender?.participantType === 'GUEST' && lm.messageId && a.reservationId) {
-        out.push({ reservationId: a.reservationId, guestName: a.guestName || '', messageId: lm.messageId, content: lm.content || '', created: lm.created || '', sender: 'GUEST' });
+      const a = c.attributes || {}; if (!a.reservationId) continue;
+      const ident = { reservationId: a.reservationId, guestName: a.guestName || '' };
+      for (const k of convKeys({ ...c, ...a })) idMap.set(k, ident);
+      const lm = c.lastMessage;
+      if (lm && lm.sender?.participantType === 'GUEST' && lm.messageId) {
+        byRes.set(a.reservationId, { ...ident, messageId: lm.messageId, content: lm.content || '', created: lm.created || '', sender: 'GUEST', grouped: false });
       }
     }
   }
-  const map = new Map();
-  for (const m of out) map.set(m.messageId, m);  // 去重
-  return [...map.values()];
+  // 2) 開啟的對話：合併「最後一則我方(PARTNER)之後」客人連續傳的所有訊息（覆蓋 fallback）
+  for (const item of buffer) {
+    const sc = item?.body?.data?.chatConversation?.singleConversation;
+    const msgs = sc?.messages;
+    if (!Array.isArray(msgs) || !msgs.length) continue;
+    let ident = null;
+    const a = sc.conversation?.attributes || {};
+    if (a.reservationId) ident = { reservationId: a.reservationId, guestName: a.guestName || '' };
+    else for (const k of convKeys({ ...(sc.conversation || {}), ...a })) { if (idMap.has(k)) { ident = idMap.get(k); break; } }
+    if (!ident) continue;
+    const sorted = msgs.slice().sort((x, y) => tval(x.created) - tval(y.created));
+    let start = 0;
+    for (let i = sorted.length - 1; i >= 0; i--) {
+      const pt = sorted[i]?.sender?.participantType;
+      if (pt && pt !== 'GUEST') { start = i + 1; break; }   // 最後一則我方回覆之後才算未回覆
+    }
+    const tail = sorted.slice(start).filter(m => m?.sender?.participantType === 'GUEST' && m.messageId);
+    if (!tail.length) continue;
+    const last = tail[tail.length - 1];
+    const combined = tail.map(m => (m.content || '').trim()).filter(Boolean).join('\n');
+    byRes.set(ident.reservationId, { reservationId: ident.reservationId, guestName: ident.guestName, messageId: last.messageId, content: combined, created: last.created || '', sender: 'GUEST', grouped: tail.length > 1 });
+  }
+  return [...byRes.values()];
 }
 // 收件匣清單中「我方(PARTNER)最後發言＝已回覆」的訂單號 → 供伺服器把其舊草稿標為已忽略
 function extractRepliedReservations() {
@@ -306,8 +333,10 @@ function pushCsMessages() {
   if (!alive() || PLATFORM !== 'booking_com' || !OTA_ENABLED) return 0;
   try {
     const replied = extractRepliedReservations();   // 已回覆的訂單號 → 伺服器清掉其舊草稿
-    const fresh = extractCsMessages().filter(m => !sentCsKeys.has(m.messageId));
-    if (fresh.length) fresh.forEach(m => sentCsKeys.add(m.messageId));
+    // 去重鍵含內容長度：合併後內容變了（客人又多傳）就會重送，讓伺服器更新該對話草稿
+    const key = m => m.messageId + '|' + (m.content || '').length;
+    const fresh = extractCsMessages().filter(m => !sentCsKeys.has(key(m)));
+    if (fresh.length) fresh.forEach(m => sentCsKeys.add(key(m)));
     if (fresh.length || replied.length) {
       chrome.runtime.sendMessage({ type: 'cs_messages', platform: PLATFORM, messages: fresh, replied }).catch(() => {});
     }
