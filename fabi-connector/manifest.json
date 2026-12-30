@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AI-GATE FABI 連接器",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "description": "每天越南時間 23:20，用你已登入的 FABI／IVT 帳號抓取門市營收（A02）、品項報表（B04）與進銷存出入庫明細，送進 AI-GATE 系統。",
   "permissions": [
     "alarms",
@@ -39,7 +39,8 @@
         "tpbank-inject.js"
       ],
       "run_at": "document_start",
-      "world": "MAIN"
+      "world": "MAIN",
+      "all_frames": true
     },
     {
       "matches": [
@@ -48,7 +49,8 @@
       "js": [
         "tpbank-content.js"
       ],
-      "run_at": "document_start"
+      "run_at": "document_start",
+      "all_frames": true
     }
   ]
 }

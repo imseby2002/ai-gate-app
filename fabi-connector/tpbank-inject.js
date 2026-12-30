@@ -6,6 +6,7 @@
   const post = (d) => { try { window.postMessage({ __aigate_tpb: TAG, ...d }, '*') } catch (e) {} }
   const want = (u) => /\/gateway\/api\//.test(String(u || ''))
   const bodyText = (b) => (typeof b === 'string' ? b : '')
+  post({ ready: true })
 
   const origFetch = window.fetch
   if (origFetch) {
