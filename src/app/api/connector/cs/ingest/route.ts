@@ -117,6 +117,10 @@ export async function POST(req: NextRequest) {
       draft_reply: draft, draft_provider: provider, draft_status: draftStatus,
       send_error: null, sent_at: null, sent_message_id: null,
     }
+    // 先清掉同 messageId 的已忽略殘列（它們無用途），避免寫入時撞唯一鍵 (user_id, message_id)
+    await admin.from('connector_cs_messages').delete()
+      .eq('user_id', userId).eq('message_id', m.messageId).eq('draft_status', 'dismissed')
+
     if (existing) {
       // 覆蓋更新該對話的草稿，並把同訂單其他殘留草稿標為已忽略（維持一對話一草稿）
       const { error } = await admin.from('connector_cs_messages').update(payload).eq('id', existing.id)
@@ -125,7 +129,10 @@ export async function POST(req: NextRequest) {
       if (others.length) await admin.from('connector_cs_messages').update({ draft_status: 'dismissed' }).in('id', others)
       tr.action = 'update'
     } else {
-      const { error } = await admin.from('connector_cs_messages').insert({ user_id: userId, platform, reservation_id: m.reservationId, ...payload })
+      // upsert 依唯一鍵 (user_id, message_id)：同 messageId 若已有舊列（常是先前 dismissed 的）
+      // 直接更新復活，避免撞唯一鍵而整筆未回覆進不來
+      const { error } = await admin.from('connector_cs_messages')
+        .upsert({ user_id: userId, platform, reservation_id: m.reservationId, ...payload }, { onConflict: 'user_id,message_id' })
       if (error) { result.errors.push(`${m.messageId}: ${error.message}`); tr.action = 'err-insert'; continue }
       tr.action = 'insert'
     }
