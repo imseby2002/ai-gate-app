@@ -123,7 +123,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       // content.js 在看到客服對話 API 後回報訊息頁網址，供背景無分頁時自動開啟送出
       await chrome.storage.local.set({ [`csPageUrl_${msg.platform}`]: msg.url });
       sendResponse({ ok: true });
-    } else if (msg?.type === 'cs_messages' && (((Array.isArray(msg.messages) && msg.messages.length)) || (Array.isArray(msg.replied) && msg.replied.length))) {
+    } else if (msg?.type === 'cs_messages' && (((Array.isArray(msg.messages) && msg.messages.length)) || (Array.isArray(msg.replied) && msg.replied.length) || (Array.isArray(msg.conversations) && msg.conversations.length))) {
       // 客服入站：OTA 收件匣「未回覆」的客人訊息 → AI-GATE 擬稿（不自動送）；
       // 並帶上「已回覆」訂單號讓伺服器清掉其舊草稿（＝與 Booking 未回覆同步）
       const { apiBase, token } = await cfg();
@@ -132,7 +132,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         const res = await fetch(`${apiBase.replace(/\/$/, '')}/api/connector/cs/ingest`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-          body: JSON.stringify({ platform: msg.platform, messages: msg.messages || [], replied: msg.replied || [] }),
+          body: JSON.stringify({ platform: msg.platform, messages: msg.messages || [], replied: msg.replied || [], conversations: msg.conversations || [] }),
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) { sendResponse({ ok: false, error: data.error || `HTTP ${res.status}` }); }
