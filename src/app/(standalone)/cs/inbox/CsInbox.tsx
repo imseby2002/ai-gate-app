@@ -19,6 +19,9 @@ const PLATFORM_LABELS: Record<string, { name: string; emoji: string }> = {
   zalo:               { name: 'Zalo',    emoji: '🔵' },
   'zalo-oa':          { name: 'Zalo',    emoji: '🔵' },
   wechat:             { name: 'WeChat',  emoji: '🟢' },
+  booking_com:        { name: 'Booking', emoji: '🏨' },
+  agoda:              { name: 'Agoda',   emoji: '🏩' },
+  trip_com:           { name: 'Trip',    emoji: '🧳' },
   test:               { name: 'Test',    emoji: '🧪' },
 }
 const plat = (p: string) => PLATFORM_LABELS[p] ?? { name: p, emoji: '🔗' }
@@ -56,6 +59,7 @@ interface Conversation {
   messageCount: number
   lastMessageAt: string
   takeover: boolean
+  unreplied?: boolean
   match?: string | null
   matchAt?: string | null
   preview?: string | null
@@ -523,6 +527,8 @@ export function CsInbox({ initialIndustry, initialTarget }: { initialIndustry: s
                   <button key={`${c.platform}:${c.from_id}`} onClick={() => openConvo(c)}
                     className={`w-full text-left px-4 py-3 transition-colors border-l-4 ${c.alert ? 'border-l-rose-500' : 'border-l-transparent'} ${isActive ? 'bg-[#eaf2ff]' : c.alert ? 'bg-rose-50' : 'hover:bg-gray-50'}`}>
                     <div className="flex items-center gap-2">
+                      {c.unreplied && <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" aria-label="未回覆" />}
+                      <span className="text-[13px] shrink-0" title={plat(c.platform).name}>{plat(c.platform).emoji}</span>
                       <span className="text-[16px] font-semibold text-gray-900 truncate flex-1">{highlight(formatCustomerName(c.name, c.from_id, t), searchQ)}</span>
                       {c.lastMessageAt && (
                         <span className="text-[12px] text-gray-400 whitespace-nowrap shrink-0">{fmtTime(c.lastMessageAt)}</span>

@@ -10,6 +10,25 @@ import { loadChannelCredentials } from '@/lib/channels/resolve'
 import type { ChannelModuleId } from '@/lib/channels/platforms'
 import { LINE_QUOTA_ERROR } from '@/lib/cs/line-quota'
 import { parseSentRef, type SentRef } from '@/lib/cs/sent-refs'
+import { createAdminClient } from '@/lib/supabase/admin'
+
+// OTA 後台平台（Booking / Agoda / Trip）：沒有主動推播 API，一律改排入連接器出站佇列，
+// 由連接器在使用者已登入的後台分頁重放送出（見 /api/connector/cs/outbox 與瀏覽器連接器）。
+export const OTA_PLATFORMS = ['booking_com', 'agoda', 'trip_com']
+export const isOtaPlatform = (p: string) => OTA_PLATFORMS.includes(p)
+// 把一則房東回覆排入連接器出站佇列（to_send），回傳是否成功
+async function enqueueOtaOutbound(userId: string, platform: string, reservationId: string, text: string, guestName?: string): Promise<SendResult> {
+  const admin = createAdminClient()
+  const messageId = `out:${platform}:${reservationId}:${Date.now()}`
+  const { error } = await admin.from('connector_cs_messages').upsert({
+    user_id: userId, platform, reservation_id: String(reservationId), message_id: messageId,
+    guest_name: guestName ?? null, content: null, sender: 'HOST', msg_created_at: null,
+    draft_reply: text, draft_provider: 'inbox', draft_status: 'to_send',
+    send_error: null, sent_at: null, sent_message_id: null,
+  }, { onConflict: 'user_id,message_id' })
+  if (error) return { ok: false, error: error.message }
+  return { ok: true, ref: { id: messageId } }
+}
 
 // 收件匣真人回覆寫進 AI 對話紀錄時加的標記：AI 依此知道這句是員工說的，內容優先於知識庫
 export const HUMAN_AGENT_TAG = '【真人客服】'
@@ -51,6 +70,8 @@ export async function sendToCustomer(
 ): Promise<SendResult & { channel?: 'reply' | 'push' }> {
   if (!text.trim()) return { ok: false, error: '訊息不可為空' }
   if (!to) return { ok: false, error: '缺少收件人 id' }
+  // ── OTA 後台：排入連接器出站佇列，由連接器重放送出（非即時）──
+  if (isOtaPlatform(platform)) return enqueueOtaOutbound(userId, platform, to, text, opts.sender?.name)
   const loadCredentials = (u: string, p: string) => loadChannelCredentials(u, p, opts.module ?? 'cs')
 
   try {
@@ -206,6 +227,7 @@ export async function sendImageToCustomer(
   opts: SendOptions = {},
 ): Promise<SendResult> {
   if (!to) return { ok: false, error: '缺少收件人 id' }
+  if (isOtaPlatform(platform)) return { ok: false, error: 'OTA 後台目前僅支援文字回覆，暫不支援傳圖' }
   const loadCredentials = (u: string, p: string) => loadChannelCredentials(u, p, opts.module ?? 'cs')
   try {
     if (platform === 'line' || platform === 'line-oa') {
