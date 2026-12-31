@@ -503,6 +503,74 @@ function extractAgodaReplied() {
   return [...set];
 }
 
+// ───────── Ctrip 客服擷取（ebooking IM：getImGroupListV2 清單、queryMessageListV2 訊息）─────────
+// 角色以 members[sender.uid].roleType 判斷（guest/hotel/robot/other）；文字在 messageBody.messageText。
+function tripMsgText(m) { const b = m && m.messageBody; return (b && typeof b.messageText === 'string') ? b.messageText.trim() : ''; }
+function tripIsTextMsg(m) { const b = m && m.messageBody; return !!(b && b.messageText && !b.actionCode); }  // 排除訂單/動作卡
+// 建立 groupId → { uid:roleType } 與 groupId → messages[]（來自已開啟對話 queryMessageListV2）
+function tripOpenedByGroup() {
+  const roles = {}, msgs = {};
+  for (const item of buffer) {
+    if (!/\/queryMessageListV2/i.test(String(item.url || ''))) continue;
+    const b = item.body; if (!b || !Array.isArray(b.messages) || !b.messages.length) continue;
+    const gid = b.messages[0].groupId; if (!gid) continue;
+    const mem = (b.members && typeof b.members === 'object') ? b.members : {};
+    const rm = {}; for (const [uid, m] of Object.entries(mem)) rm[uid] = (m && m.roleType) || '';
+    roles[gid] = rm; msgs[gid] = b.messages;
+  }
+  return { roles, msgs };
+}
+// 合併「最後一則我方(hotel)之後」客人連續的文字訊息
+function tripTailGuestText(roleMap, messages) {
+  const sorted = messages.slice().sort((a, b) => (a.createTime || 0) - (b.createTime || 0));
+  let start = 0;
+  for (let i = sorted.length - 1; i >= 0; i--) {
+    const role = roleMap[sorted[i]?.sender?.uid];
+    if (role === 'hotel') { start = i + 1; break; }
+  }
+  const tail = sorted.slice(start).filter(m => roleMap[m?.sender?.uid] === 'guest' && tripIsTextMsg(m));
+  if (!tail.length) return null;
+  const last = tail[tail.length - 1];
+  return { messageId: String(last.messageBody?.messageId || last.messageId || ''), content: tail.map(tripMsgText).filter(Boolean).join('\n') };
+}
+function extractTripCsMessages() {
+  const { roles, msgs } = tripOpenedByGroup();
+  const byRes = new Map();
+  for (const item of buffer) {
+    if (!/\/getImGroupListV2/i.test(String(item.url || ''))) continue;
+    const groups = item?.body?.groupList;
+    if (!Array.isArray(groups)) continue;
+    for (const g of groups) {
+      const orderId = g && g.orderInfo && g.orderInfo.orderId;
+      if (!orderId) continue;                                  // 無訂單號（Ctrip 客服群組）跳過
+      if (!(Number(g.unreadCount) > 0)) continue;              // 以未讀當「客人有新訊息需回覆」
+      let messageId = String(g.lastMessageId || ('trip:' + orderId)), content = '';
+      if (roles[g.groupId] && Array.isArray(msgs[g.groupId])) {
+        const t = tripTailGuestText(roles[g.groupId], msgs[g.groupId]);
+        if (t && t.content) { content = t.content; if (t.messageId) messageId = t.messageId; }
+      }
+      if (!content) content = String(g.lastMessageTitle || '').trim();   // 退回清單最後訊息預覽
+      if (!content || agodaLooksNoReplyNeeded(content)) continue;        // 客人沒提問不主動回覆
+      byRes.set(String(orderId), { reservationId: String(orderId), guestName: String(g.title || ''), messageId, content, created: '', sender: 'GUEST', replyNeeded: true });
+    }
+  }
+  return [...byRes.values()];
+}
+// Ctrip「未讀=0（客人沒有待回覆新訊息）」的訂單號 → 供伺服器清掉舊草稿
+function extractTripReplied() {
+  const set = new Set();
+  for (const item of buffer) {
+    if (!/\/getImGroupListV2/i.test(String(item.url || ''))) continue;
+    const groups = item?.body?.groupList;
+    if (!Array.isArray(groups)) continue;
+    for (const g of groups) {
+      const orderId = g && g.orderInfo && g.orderInfo.orderId;
+      if (orderId && !(Number(g.unreadCount) > 0)) set.add(String(orderId));
+    }
+  }
+  return [...set];
+}
+
 let sentCsKeys = new Map();   // key → 最後送出時間(ms)；去重有時效，避免曾失敗的訊息被永久壓住
 const CS_RESEND_TTL = 120000; // 2 分鐘後同一則未回覆可再送一次，讓伺服器端暫時失敗能自癒
 // 記住 Booking 訊息頁網址，供背景無分頁時自動開啟送出草稿
@@ -516,25 +584,26 @@ function reportCsPage() {
     chrome.runtime.sendMessage({ type: 'cs_page', platform: PLATFORM, url }).catch(() => {});
   } catch (e) {}
 }
+const CS_PLATFORMS = ['booking_com', 'agoda', 'trip_com'];
 function scheduleCsParse() {
-  if (PLATFORM !== 'booking_com' && PLATFORM !== 'agoda') return;   // 支援 Booking 與 Agoda 訊息
+  if (!CS_PLATFORMS.includes(PLATFORM)) return;   // 支援 Booking / Agoda / Trip 訊息
   if (PLATFORM === 'booking_com') {
     reportCsPage();
     csDiag();
   }
-  runCsOutbox().catch(() => {});                // 有對話活動時順便跑一次出站（Booking 與 Agoda）
+  runCsOutbox().catch(() => {});                // 有對話活動時順便跑一次出站（Booking 與 Agoda；Trip 送出未接）
   clearTimeout(csParseTimer);
   csParseTimer = setTimeout(pushCsMessages, 2600);
 }
 function pushCsMessages() {
   // 客服入站獨立於「各大平台抓單」開關：客人訊息一定要能讀進來擬稿
-  if (!alive() || (PLATFORM !== 'booking_com' && PLATFORM !== 'agoda')) return 0;
+  if (!alive() || !CS_PLATFORMS.includes(PLATFORM)) return 0;
   try {
-    const replied = PLATFORM === 'agoda' ? extractAgodaReplied() : extractRepliedReservations();   // 已回覆→伺服器清舊草稿
+    const replied = PLATFORM === 'agoda' ? extractAgodaReplied() : PLATFORM === 'trip_com' ? extractTripReplied() : extractRepliedReservations();
     // 去重鍵含內容長度：合併後內容變了（客人又多傳）就會重送，讓伺服器更新該對話草稿
     const key = m => m.messageId + '|' + (m.content || '').length;
     const now = Date.now();
-    const parsed = PLATFORM === 'agoda' ? extractAgodaCsMessages() : extractCsMessages();
+    const parsed = PLATFORM === 'agoda' ? extractAgodaCsMessages() : PLATFORM === 'trip_com' ? extractTripCsMessages() : extractCsMessages();
     const fresh = parsed.filter(m => { const t = sentCsKeys.get(key(m)); return !t || (now - t) > CS_RESEND_TTL; });
     if (fresh.length) fresh.forEach(m => sentCsKeys.set(key(m), now));
     if (fresh.length || replied.length) {
