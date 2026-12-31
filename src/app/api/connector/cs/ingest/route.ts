@@ -60,6 +60,11 @@ export async function POST(req: NextRequest) {
     // 必須有訂單號才建草稿：無訂單號無法辨識是誰、也無法經連接器回覆（跳過避免無名草稿）
     if (!m.reservationId) { result.skipped++; tr.action = 'skip-no-res'; continue }
 
+    // 融合進統一客服收件匣：把客人訊息鏡射到 cs_customers/cs_messages，讓 OTA 對話與 LINE/WhatsApp 並列顯示
+    if (m.sender === 'GUEST' && (m.content || '').trim()) {
+      try { await mirrorGuestToInbox(admin, userId, platform, m) } catch (e) { result.errors.push(`${m.messageId}: mirror ${String(e)}`) }
+    }
+
     // 一對話一草稿：找該訂單目前仍在處理中的草稿
     const { data: activeRows } = await admin.from('connector_cs_messages')
       .select('id, message_id, content, draft_status')
@@ -133,6 +138,36 @@ export async function POST(req: NextRequest) {
   } catch {}
 
   return NextResponse.json({ ok: true, ...result })
+}
+
+// 把一則 OTA 客人訊息鏡射到統一收件匣（cs_customers 清單 + cs_messages 氣泡串）。
+// from_id＝訂單號、industry＝'homestay'、platform＝booking_com/agoda/trip_com；去重以 platform_msg_id。
+async function mirrorGuestToInbox(admin: Admin, userId: string, platform: string, m: InMsg) {
+  const fromId = String(m.reservationId)
+  const industry = 'homestay'
+  const msgId = String(m.messageId)
+  const createdAt = m.created || new Date().toISOString()
+  const { data: ex } = await admin.from('cs_messages').select('id')
+    .eq('user_id', userId).eq('platform', platform).eq('from_id', fromId).eq('platform_msg_id', msgId).maybeSingle()
+  if (!ex) {
+    await admin.from('cs_messages').insert({
+      user_id: userId, industry, platform, from_id: fromId, from_name: m.guestName || null,
+      message: m.content || '', reply: null, intent: 'ota-in', platform_msg_id: msgId, created_at: createdAt,
+    })
+  }
+  const { data: cust } = await admin.from('cs_customers').select('id, message_count, name')
+    .eq('user_id', userId).eq('platform', platform).eq('from_id', fromId).eq('industry', industry).maybeSingle()
+  if (cust?.id) {
+    await admin.from('cs_customers').update({
+      name: cust.name || m.guestName || null, last_message_at: createdAt,
+      message_count: (cust.message_count || 0) + (ex ? 0 : 1), updated_at: new Date().toISOString(),
+    }).eq('id', cust.id)
+  } else {
+    await admin.from('cs_customers').insert({
+      user_id: userId, platform, from_id: fromId, industry, name: m.guestName || null,
+      stage: 'new', message_count: 1, first_seen_at: createdAt, last_message_at: createdAt,
+    })
+  }
 }
 
 // 這個 OTA 對話是否有真人接管中（沿用 cs 的 isHandoffActive；以 平台:訂單號 當對話鍵）
