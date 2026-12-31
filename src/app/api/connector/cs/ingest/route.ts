@@ -12,6 +12,11 @@ interface InMsg {
   reservationId?: string; guestName?: string; messageId?: string
   content?: string; created?: string; sender?: string; replyNeeded?: boolean
 }
+// 全部對話（含已回覆）：每個對話的最後一則，供收件匣列出所有對話，不只未回覆
+interface InConv {
+  reservationId?: string; guestName?: string; lastText?: string
+  lastSender?: string; lastAt?: string; lastMessageId?: string
+}
 
 type Admin = ReturnType<typeof createAdminClient>
 
@@ -24,7 +29,8 @@ export async function POST(req: NextRequest) {
   const platform: string = typeof body?.platform === 'string' ? body.platform : 'booking_com'
   const messages: InMsg[] = Array.isArray(body?.messages) ? body.messages : []
   const replied: string[] = Array.isArray(body?.replied) ? body.replied.filter((x: unknown) => typeof x === 'string').slice(0, 300) : []
-  if (messages.length === 0 && replied.length === 0) return NextResponse.json({ error: '沒有訊息' }, { status: 400 })
+  const conversations: InConv[] = Array.isArray(body?.conversations) ? body.conversations.slice(0, 300) : []
+  if (messages.length === 0 && replied.length === 0 && conversations.length === 0) return NextResponse.json({ error: '沒有訊息' }, { status: 400 })
   if (messages.length > 200) return NextResponse.json({ error: '單次最多 200 則' }, { status: 400 })
 
   const admin = createAdminClient()
@@ -128,6 +134,12 @@ export async function POST(req: NextRequest) {
     result.stored++; if (draft) result.drafted++; if (draftStatus === 'to_send') result.queued++
   }
 
+  // 全部對話鏡射：讓已回覆的對話也列在收件匣（未回覆由上方 messages 走豐富內容，這裡補齊其餘）
+  for (const c of conversations) {
+    if (!c?.reservationId || !c?.lastMessageId) continue
+    try { await mirrorConversationToInbox(admin, userId, platform, c) } catch (e) { result.errors.push(`${c.reservationId}: conv ${String(e)}`) }
+  }
+
   // 寫入診斷追蹤（最後一批）：供定位為何某些未回覆沒進草稿
   try {
     const logConfig = { trace, replied, msgCount: messages.length, result, at: new Date().toISOString() }
@@ -166,6 +178,48 @@ async function mirrorGuestToInbox(admin: Admin, userId: string, platform: string
     await admin.from('cs_customers').insert({
       user_id: userId, platform, from_id: fromId, industry, name: m.guestName || null,
       stage: 'new', message_count: 1, first_seen_at: createdAt, last_message_at: createdAt,
+    })
+  }
+}
+
+// 把一個「對話的最後一則」鏡射到收件匣，讓已回覆對話也列出（HOST 最後＝已回覆、GUEST 最後＝未回覆）。
+// cs_messages 去重以 platform_msg_id；cs_customers 的 last_message_at 只前進不後退。
+async function mirrorConversationToInbox(admin: Admin, userId: string, platform: string, c: InConv) {
+  const fromId = String(c.reservationId)
+  const industry = 'homestay'
+  const msgId = String(c.lastMessageId)
+  const createdAt = c.lastAt || null
+  const isGuest = String(c.lastSender || '').toUpperCase() === 'GUEST'
+  const text = String(c.lastText || '').trim()
+
+  const { data: ex } = await admin.from('cs_messages').select('id')
+    .eq('user_id', userId).eq('platform', platform).eq('from_id', fromId).eq('platform_msg_id', msgId).maybeSingle()
+  let inserted = false
+  if (!ex) {
+    const row = isGuest
+      ? { message: text || '（訊息）', reply: null as string | null, intent: 'ota-in' }
+      : { message: '', reply: text || '（已回覆）', intent: 'agent' }
+    const { error } = await admin.from('cs_messages').insert({
+      user_id: userId, industry, platform, from_id: fromId, from_name: c.guestName || null,
+      platform_msg_id: msgId, created_at: createdAt || new Date().toISOString(), ...row,
+    })
+    if (!error) inserted = true
+  }
+
+  const { data: cust } = await admin.from('cs_customers').select('id, message_count, name, last_message_at')
+    .eq('user_id', userId).eq('platform', platform).eq('from_id', fromId).eq('industry', industry).maybeSingle()
+  if (cust?.id) {
+    const patch: Record<string, unknown> = { updated_at: new Date().toISOString() }
+    if (!cust.name && c.guestName) patch.name = c.guestName
+    if (inserted) patch.message_count = (cust.message_count || 0) + 1
+    // last_message_at 只前進（createdAt 可能為空或較舊）
+    if (createdAt && (!cust.last_message_at || createdAt > String(cust.last_message_at))) patch.last_message_at = createdAt
+    await admin.from('cs_customers').update(patch).eq('id', cust.id)
+  } else {
+    const at = createdAt || new Date().toISOString()
+    await admin.from('cs_customers').insert({
+      user_id: userId, platform, from_id: fromId, industry, name: c.guestName || null,
+      stage: 'new', message_count: 1, first_seen_at: at, last_message_at: at,
     })
   }
 }

@@ -584,7 +584,61 @@ function extractTripReplied() {
   return [...set];
 }
 
+// ───────── 全部對話（含已回覆）：供收件匣列出所有對話，不只未回覆 ─────────
+// 每個對話回報最後一則：{ reservationId, guestName, lastText, lastSender('GUEST'|'HOST'), lastAt, lastMessageId }
+function extractAllConvsBooking() {
+  const byRes = new Map();
+  for (const item of buffer) {
+    const list = item?.body?.data?.chatConversation?.listConversations?.conversations;
+    if (!Array.isArray(list)) continue;
+    for (const c of list) {
+      const a = c.attributes || {}; if (!a.reservationId) continue;
+      const lm = c.lastMessage; if (!lm) continue;
+      const sender = (lm.sender?.participantType === 'GUEST') ? 'GUEST' : 'HOST';
+      const mid = lm.messageId || ('lm:' + a.reservationId + ':' + (lm.content || '').length);
+      byRes.set(a.reservationId, { reservationId: a.reservationId, guestName: a.guestName || '', lastText: lm.content || '', lastSender: sender, lastAt: lm.created || lm.time || '', lastMessageId: mid });
+    }
+  }
+  return [...byRes.values()];
+}
+function extractAllConvsAgoda() {
+  const names = agodaGuestNames(); const byRes = new Map();
+  for (const item of buffer) {
+    if (!String(item.url || '').includes('/chat/searchConversations')) continue;
+    const convs = item?.body?.conversations;
+    if (!Array.isArray(convs)) continue;
+    for (const c of convs) {
+      if (!c || c.bookingId == null) continue;
+      const msgs = Array.isArray(c.messages) ? c.messages : [];
+      const last = msgs.length ? msgs[msgs.length - 1] : null;
+      const rid = String(c.bookingId);
+      const sender = (last && agodaSenderRole(last.senderId) === 'guest') ? 'GUEST' : 'HOST';
+      byRes.set(rid, { reservationId: rid, guestName: names[rid] || '', lastText: String(last?.content || ''), lastSender: sender, lastAt: '', lastMessageId: String((last && last.id) || ('agoda:' + rid)) });
+    }
+  }
+  return [...byRes.values()];
+}
+function extractAllConvsTrip() {
+  const byRes = new Map();
+  for (const item of buffer) {
+    if (!/\/getImGroupListV2/i.test(String(item.url || ''))) continue;
+    const groups = item?.body?.groupList;
+    if (!Array.isArray(groups)) continue;
+    for (const g of groups) {
+      const orderId = g && g.orderInfo && g.orderInfo.orderId;
+      if (!orderId) continue;
+      const unread = Number(g.unreadCount) > 0;   // 有未讀＝客人最後發言(未回覆)；否則視為已回覆
+      byRes.set(String(orderId), { reservationId: String(orderId), guestName: String(g.title || ''), lastText: String(g.lastMessageTitle || ''), lastSender: unread ? 'GUEST' : 'HOST', lastAt: '', lastMessageId: String(g.lastMessageId || ('trip:' + orderId)) });
+    }
+  }
+  return [...byRes.values()];
+}
+function extractAllConversations() {
+  return PLATFORM === 'trip_com' ? extractAllConvsTrip() : PLATFORM === 'agoda' ? extractAllConvsAgoda() : extractAllConvsBooking();
+}
+
 let sentCsKeys = new Map();   // key → 最後送出時間(ms)；去重有時效，避免曾失敗的訊息被永久壓住
+let lastConvSig = '';         // 最後送出的「全部對話」簽章；相同就不重送整份清單
 const CS_RESEND_TTL = 120000; // 2 分鐘後同一則未回覆可再送一次，讓伺服器端暫時失敗能自癒
 // 記住 Booking 訊息頁網址，供背景無分頁時自動開啟送出草稿
 let reportedCsUrl = '';
@@ -618,8 +672,14 @@ function pushCsMessages() {
     const parsed = PLATFORM === 'agoda' ? extractAgodaCsMessages() : PLATFORM === 'trip_com' ? extractTripCsMessages() : extractCsMessages();
     const fresh = parsed.filter(m => { const t = sentCsKeys.get(key(m)); return !t || (now - t) > CS_RESEND_TTL; });
     if (fresh.length) fresh.forEach(m => sentCsKeys.set(key(m), now));
-    if (fresh.length || replied.length) {
-      chrome.runtime.sendMessage({ type: 'cs_messages', platform: PLATFORM, messages: fresh, replied }).catch(() => {});
+    // 全部對話（含已回覆）：變動時才帶上，避免每輪重送整份清單
+    const allConvs = extractAllConversations();
+    const sig = allConvs.map(c => c.reservationId + ':' + c.lastMessageId).join('|');
+    const convChanged = sig && sig !== lastConvSig;
+    const convs = convChanged ? allConvs : [];
+    if (fresh.length || replied.length || convs.length) {
+      chrome.runtime.sendMessage({ type: 'cs_messages', platform: PLATFORM, messages: fresh, replied, conversations: convs }).catch(() => {});
+      if (convChanged) lastConvSig = sig;
     }
     return fresh.length;
   } catch (e) { return 0; }
