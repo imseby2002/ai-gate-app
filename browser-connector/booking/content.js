@@ -91,6 +91,18 @@ function agodaPickPart(p) {
   for (const k of Object.keys(p)) { if (/type|role|kind|isHost|isGuest|participant|origin|^id$|memberId/i.test(k)) { const v = p[k]; if (['string', 'number', 'boolean'].includes(typeof v)) o[k] = v; } }
   return o;
 }
+// 送出請求探針：回報攔到的 /chat/ POST 請求的端點與 body 結構（鍵名/型別，不含內容值），供定位送出端點
+function agodaReqSample() {
+  const out = [];
+  for (const r of reqBuffer) {
+    const u = String(r?.url || '');
+    if (!/\/chat\//i.test(u)) continue;
+    if (!/post|put/i.test(String(r?.method || ''))) continue;
+    let body = r.body; if (typeof body === 'string') { try { body = JSON.parse(body); } catch (e) {} }
+    out.push({ url: u.split('?')[0], method: r.method, bodyShape: agodaShape(body, 4), headerKeys: r.headers ? Object.keys(r.headers) : [] });
+  }
+  return out.slice(-12);
+}
 function agodaChatSample() {
   const out = {};
   for (const item of buffer) {
@@ -126,7 +138,7 @@ function runAgodaProbe() {
     }
     const probe = [...byUrl.entries()].slice(-40).map(([url, shape]) => ({ url, shape }));
     let ver = ''; try { ver = chrome.runtime.getManifest().version; } catch (e) {}
-    chrome.runtime.sendMessage({ type: 'cs_debug', status: { source: PLATFORM, ver, url: location.href, probeN: buffer.length, probe, chatSample: agodaChatSample(), at: Date.now() } }).catch(() => {});
+    chrome.runtime.sendMessage({ type: 'cs_debug', status: { source: PLATFORM, ver, url: location.href, probeN: buffer.length, probe, chatSample: agodaChatSample(), reqSample: agodaReqSample(), at: Date.now() } }).catch(() => {});
   } catch (e) {}
 }
 function scheduleAgodaProbe() {
