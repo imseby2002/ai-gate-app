@@ -34,6 +34,10 @@ export async function POST(req: NextRequest) {
   const inReq = (Array.isArray(status.reqSample) && status.reqSample.length) ? status.reqSample : null
   const prevReq = (cur?.config as { last_reqSample?: unknown } | null)?.last_reqSample ?? null
   config.last_reqSample = inReq || prevReq || null
+  // Ctrip 分類取樣同理保留最後一次有資料的
+  const inTrip = (status.tripSample && typeof status.tripSample === 'object' && Object.keys(status.tripSample).length) ? status.tripSample : null
+  const prevTrip = (cur?.config as { last_tripSample?: unknown } | null)?.last_tripSample ?? null
+  config.last_tripSample = inTrip || prevTrip || null
   if (cur?.id) {
     const { error } = await admin.from('cs_data_sources').update({ config }).eq('id', cur.id)
     if (error) return NextResponse.json({ error: error.message }, { status: 500 })

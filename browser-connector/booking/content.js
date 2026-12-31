@@ -103,6 +103,35 @@ function agodaReqSample() {
   }
   return out.slice(-12);
 }
+// Ctrip 分類取樣：members 角色(isSelf/roleType)、sender 與 messageBody 的鍵名（不含訊息內容/暱稱）
+function tripChatSample() {
+  const out = {};
+  for (const item of buffer) {
+    const b = item && item.body; if (!b || typeof b !== 'object') continue;
+    const u = String(item.url || '');
+    if (/\/getImGroupListV2/i.test(u) && Array.isArray(b.groupList)) {
+      out.groups = b.groupList.slice(0, 8).map(g => ({
+        keys: Object.keys(g || {}),
+        groupId: typeof g.groupId, unreadCount: g.unreadCount, sessionType: g.sessionType, bizType: g.bizType,
+        isFinished: g.isFinished, disableSendMessage: g.disableSendMessage, supportRead: g.supportRead, aiUnreadCount: g.aiUnreadCount,
+        orderInfoKeys: Object.keys(g.orderInfo || {}),
+      }));
+    }
+    if (/\/queryMessageListV2/i.test(u)) {
+      const mem = (b.members && typeof b.members === 'object') ? b.members : {};
+      out.memberRoles = Object.values(mem).slice(0, 8).map(m => ({ isSelf: m && m.isSelf, roleType: m && m.roleType, keys: Object.keys(m || {}) }));
+      const msgs = Array.isArray(b.messages) ? b.messages : [];
+      out.messages = msgs.slice(-6).map(m => ({
+        messageType: m && m.messageType, moduleType: m && m.moduleType, bizType: m && m.bizType,
+        senderKeys: Object.keys((m && m.sender) || {}),
+        sender: (m && m.sender && typeof m.sender === 'object') ? { uid: m.sender.uid, isSelf: m.sender.isSelf, roleType: m.sender.roleType } : m && m.sender,
+        bodyKeys: Object.keys((m && m.messageBody) || {}),
+        createTime: typeof (m && m.createTime),
+      }));
+    }
+  }
+  return out;
+}
 function agodaChatSample() {
   const out = {};
   for (const item of buffer) {
@@ -138,7 +167,8 @@ function runAgodaProbe() {
     }
     const probe = [...byUrl.entries()].slice(-40).map(([url, shape]) => ({ url, shape }));
     let ver = ''; try { ver = chrome.runtime.getManifest().version; } catch (e) {}
-    chrome.runtime.sendMessage({ type: 'cs_debug', status: { source: PLATFORM, ver, url: location.href, probeN: buffer.length, probe, chatSample: agodaChatSample(), reqSample: agodaReqSample(), at: Date.now() } }).catch(() => {});
+    const extra = PLATFORM === 'trip_com' ? { tripSample: tripChatSample() } : { chatSample: agodaChatSample(), reqSample: agodaReqSample() };
+    chrome.runtime.sendMessage({ type: 'cs_debug', status: Object.assign({ source: PLATFORM, ver, url: location.href, probeN: buffer.length, probe, at: Date.now() }, extra) }).catch(() => {});
   } catch (e) {}
 }
 function scheduleAgodaProbe() {
