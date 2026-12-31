@@ -30,6 +30,10 @@ export async function POST(req: NextRequest) {
   const inChat = (status.chatSample && typeof status.chatSample === 'object' && Object.keys(status.chatSample).length) ? status.chatSample : null
   const prevChat = (cur?.config as { last_chatSample?: unknown } | null)?.last_chatSample ?? null
   config.last_chatSample = inChat || prevChat || null
+  // Agoda 送出請求樣本同理保留最後一次有資料的
+  const inReq = (Array.isArray(status.reqSample) && status.reqSample.length) ? status.reqSample : null
+  const prevReq = (cur?.config as { last_reqSample?: unknown } | null)?.last_reqSample ?? null
+  config.last_reqSample = inReq || prevReq || null
   if (cur?.id) {
     const { error } = await admin.from('cs_data_sources').update({ config }).eq('id', cur.id)
     if (error) return NextResponse.json({ error: error.message }, { status: 500 })
