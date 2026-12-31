@@ -54,6 +54,7 @@ let parseTimer = null;
 let csParseTimer = null;
 let csOutboxTimer = null;   // 同理：startCsOutboxDriver() 在 init 就呼叫，須先宣告避免 TDZ
 let agodaProbeTimer = null; // Agoda 訊息 API 探針（只在 agoda 平台用，回報攔到的 API 結構供定位）
+const CS_PLATFORMS = ['booking_com', 'agoda', 'trip_com'];  // 走客服管線的平台（須早宣告：init 的 startCsOutboxDriver 會用到，避免 TDZ）
 
 window.addEventListener('message', ev => {
   const d = ev.data;
@@ -596,14 +597,13 @@ function reportCsPage() {
     chrome.runtime.sendMessage({ type: 'cs_page', platform: PLATFORM, url }).catch(() => {});
   } catch (e) {}
 }
-const CS_PLATFORMS = ['booking_com', 'agoda', 'trip_com'];
 function scheduleCsParse() {
   if (!CS_PLATFORMS.includes(PLATFORM)) return;   // 支援 Booking / Agoda / Trip 訊息
   if (PLATFORM === 'booking_com') {
     reportCsPage();
     csDiag();
   }
-  runCsOutbox().catch(() => {});                // 有對話活動時順便跑一次出站（Booking 與 Agoda；Trip 送出未接）
+  runCsOutbox().catch(() => {});                // 有對話活動時順便跑一次出站（Booking / Agoda / Trip）
   clearTimeout(csParseTimer);
   csParseTimer = setTimeout(pushCsMessages, 2600);
 }
@@ -630,13 +630,15 @@ let csOutboxRunning = false;
 let lastOutbox = null;   // 最後一次出站結果，讓每次 csDiag 都帶著（不被入站回報覆蓋掉）
 async function runCsOutbox() {
   if (csOutboxRunning) return;
-  if (!alive() || (PLATFORM !== 'booking_com' && PLATFORM !== 'agoda')) { lastOutbox = { skip: 'not-ready', t: Date.now() }; csDiag(); return; }
-  // 就緒條件：Booking＝有訊息 graphql 的訊息頁；Agoda＝已攔到 sendMessage 模板（＝訊息頁且曾送過）
+  if (!alive() || !CS_PLATFORMS.includes(PLATFORM)) { lastOutbox = { skip: 'not-ready', t: Date.now() }; csDiag(); return; }
+  // 就緒條件：Booking＝有訊息 graphql 的訊息頁；Agoda/Trip＝已攔到送訊模板（＝訊息頁且曾送過）
   if (PLATFORM === 'booking_com') {
     if (looksLoggedOut()) { lastOutbox = { skip: 'not-ready', t: Date.now() }; csDiag(); return; }
     if (!latestGraphqlUrl()) { lastOutbox = { skip: 'no-graphql', t: Date.now() }; csDiag(); return; }
   } else if (PLATFORM === 'agoda') {
     if (!findAgodaSendTemplate()) { lastOutbox = { skip: 'no-send-template', t: Date.now() }; return; }
+  } else if (PLATFORM === 'trip_com') {
+    if (!findTripSendTemplate()) { lastOutbox = { skip: 'no-send-template', t: Date.now() }; return; }
   }
   csOutboxRunning = true;
   try {
@@ -646,7 +648,7 @@ async function runCsOutbox() {
     const results = [];
     for (const it of items) {
       let r;
-      try { r = PLATFORM === 'agoda' ? await agodaCsSend(it.reservation_id, it.draft_reply) : await csSend(it.reservation_id, it.draft_reply); }
+      try { r = PLATFORM === 'agoda' ? await agodaCsSend(it.reservation_id, it.draft_reply) : PLATFORM === 'trip_com' ? await tripCsSend(it.reservation_id, it.draft_reply) : await csSend(it.reservation_id, it.draft_reply); }
       catch (e) { r = { ok: false, error: String(e) }; }
       results.push({ id: it.id, ok: !!(r && r.ok), sent_message_id: r && r.messageId, error: r && r.error });
     }
@@ -714,7 +716,7 @@ function csDiag(extra) {
 }
 // csOutboxTimer 已在檔案前段宣告（避免 init 期間呼叫 startCsOutboxDriver 造成 TDZ）
 function startCsOutboxDriver() {
-  if ((PLATFORM !== 'booking_com' && PLATFORM !== 'agoda') || csOutboxTimer) return;
+  if (!CS_PLATFORMS.includes(PLATFORM) || csOutboxTimer) return;
   setTimeout(() => runCsOutbox().catch(() => {}), 6000);
   csOutboxTimer = setInterval(() => runCsOutbox().catch(() => {}), 25_000);
 }
@@ -830,6 +832,74 @@ async function agodaCsSend(reservationId, content) {
       }
       const mid = bd.id || bd.messageId || (bd.message && bd.message.id) || ('agoda-sent-' + sentAt);
       return { ok: true, messageId: String(mid) };
+    }
+  }
+  return { ok: false, error: '送出後未取得確認回應' };
+}
+// ───────── Ctrip 客服出站：用攔到的 sendImMessageBody 請求當模板，替換內容與目標群組後重放 ─────────
+function findTripSendTemplate() {
+  for (let i = reqBuffer.length - 1; i >= 0; i--) {
+    const r = reqBuffer[i]; let b = r?.body;
+    if (typeof b === 'string') { try { b = JSON.parse(b); } catch (e) {} }
+    if (r && /\/sendImMessageBody/i.test(r.url || '') && b && typeof b === 'object' && b.message && typeof b.message === 'object') return { r, body: b };
+  }
+  return null;
+}
+function tripFindGroup(orderId) {
+  for (let i = buffer.length - 1; i >= 0; i--) {
+    if (!/\/getImGroupListV2/i.test(buffer[i]?.url || '')) continue;
+    const groups = buffer[i]?.body?.groupList;
+    if (!Array.isArray(groups)) continue;
+    const g = groups.find(x => x && x.orderInfo && String(x.orderInfo.orderId) === String(orderId));
+    if (g) return g;
+  }
+  return null;
+}
+// 該群組的 sessionId：取自已攔到的 queryMessageListV2 請求（真實值，不猜）
+function tripSessionId(groupId) {
+  for (let i = reqBuffer.length - 1; i >= 0; i--) {
+    const r = reqBuffer[i]; if (!/\/queryMessageListV2/i.test(r?.url || '')) continue;
+    let b = r?.body; if (typeof b === 'string') { try { b = JSON.parse(b); } catch (e) {} }
+    if (b && String(b.groupId) === String(groupId) && b.sessionId != null) return b.sessionId;
+  }
+  return null;
+}
+function tripUuid() {
+  try { if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID(); } catch (e) {}
+  return 'xxxxxxxxxxxx4xxxyxxxxxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16); });
+}
+async function tripCsSend(reservationId, content) {
+  if (!reservationId || !content) return { ok: false, error: '缺對話 id 或內容' };
+  const tpl = findTripSendTemplate();
+  if (!tpl) return { ok: false, error: '尚未學到送訊模板：請在 Ctrip 客服手動送一則，連接器攔到後即可自動送' };
+  const g = tripFindGroup(reservationId);
+  if (!g || !g.groupId) return { ok: false, error: '找不到該對話群組（請開著 Ctrip 客服訊息頁）' };
+  const body = JSON.parse(JSON.stringify(tpl.body));
+  body.groupId = String(g.groupId);
+  if (g.bizType != null) body.bizType = String(g.bizType);
+  const sid = tripSessionId(g.groupId) ?? g.sessionId ?? tpl.body.sessionId;
+  if (sid != null) body.sessionId = sid;
+  // 沿用模板 message 骨架（type/renderType/ext），只換文字與訊息 key
+  body.message = Object.assign({}, tpl.body.message);
+  body.message.text = String(content);
+  body.message.messageText = String(content);
+  body.message.messageDesc = String(content);
+  body.message.messageKey = tripUuid();
+  const url = tpl.r.url;
+  const headers = Object.assign({}, tpl.r.headers || {}, { 'content-type': (tpl.r.headers && (tpl.r.headers['content-type'] || tpl.r.headers['Content-type'])) || 'application/json' });
+  const sentAt = Date.now();
+  window.postMessage({ __aigate_cmd: 'aigate-capture', action: 'refetch', url, method: 'POST', headers, body }, '*');
+  for (let t = 0; t < 50; t++) {   // ~10s
+    await new Promise(r => setTimeout(r, 200));
+    for (let i = buffer.length - 1; i >= 0; i--) {
+      const b = buffer[i];
+      if (!b || (b.at || 0) < sentAt || !/\/sendImMessageBody/i.test(b.url || '')) continue;
+      const bd = b.body || {};
+      const rcode = bd.resStatus && bd.resStatus.rcode;
+      if (bd.data && bd.data.msgId && (rcode === 0 || rcode == null)) return { ok: true, messageId: String(bd.data.msgId) };
+      if (rcode != null && rcode !== 0) return { ok: false, error: 'Ctrip 拒絕：' + String((bd.resStatus && bd.resStatus.rmsg) || ('rcode ' + rcode)).slice(0, 200) };
+      const ack = bd.ResponseStatus && bd.ResponseStatus.Ack;
+      if (ack && String(ack).toLowerCase() !== 'success') return { ok: false, error: 'Ctrip 拒絕：' + String(ack).slice(0, 200) };
     }
   }
   return { ok: false, error: '送出後未取得確認回應' };
