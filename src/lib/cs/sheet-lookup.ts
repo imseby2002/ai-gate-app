@@ -18,6 +18,17 @@ export interface SheetConfig {
   triggerMode?: 'keyword' | 'numeric' | 'both'
 }
 
+/**
+ * cs_data_sources 裡只有真的設定了試算表（spreadsheetId）的列才是 Google 試算表資料來源。
+ * 真實案例：OTA 連接器把狀態紀錄（connector_status* 等）也存進 cs_data_sources，被當成試算表查詢，
+ * config.triggerKeywords 不存在導致整個 AI 回覆失敗，客人只收到「感謝您的訊息…」罐頭回覆。
+ */
+export function isSheetSource(src: { type?: string | null; config?: unknown }): boolean {
+  if (String(src.type ?? '').startsWith('connector_')) return false
+  const c = src.config as Partial<SheetConfig> | null | undefined
+  return !!c && typeof c.spreadsheetId === 'string' && !!c.spreadsheetId
+}
+
 // Matches numbers with 8+ digits, not starting with 0, not preceded by +
 const NUMERIC_ORDER_RE = /(?<!\+)\b[1-9]\d{7,}\b/
 
@@ -41,7 +52,7 @@ export async function queryGoogleSheet(config: SheetConfig, message: string, opt
   const exactKey: string | null = numMatch ? numMatch[0] : null
 
   if (triggerMode === 'keyword' || triggerMode === 'both') {
-    if (config.triggerKeywords.some(kw => kw.trim() && message.toLowerCase().includes(kw.trim().toLowerCase()))) {
+    if ((config.triggerKeywords ?? []).some(kw => kw.trim() && message.toLowerCase().includes(kw.trim().toLowerCase()))) {
       triggered = true
     }
   }
