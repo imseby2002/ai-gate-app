@@ -155,7 +155,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       const { apiBase, token } = await cfg();
       if (!apiBase || !token) { sendResponse({ ok: false, error: '尚未設定 API 位址或配對 token' }); return; }
       try {
-        const res = await fetch(`${apiBase.replace(/\/$/, '')}/api/connector/cs/outbox`, { headers: { Authorization: `Bearer ${token}` } });
+        const qs = msg.platform ? `?platform=${encodeURIComponent(msg.platform)}` : '';
+        const res = await fetch(`${apiBase.replace(/\/$/, '')}/api/connector/cs/outbox${qs}`, { headers: { Authorization: `Bearer ${token}` } });
         const d = await res.json().catch(() => ({}));
         if (!res.ok) { sendResponse({ ok: false, error: d.error || `HTTP ${res.status}` }); return; }
         sendResponse({ ok: true, items: Array.isArray(d.items) ? d.items : [] });
