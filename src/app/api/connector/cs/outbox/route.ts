@@ -12,12 +12,15 @@ export async function GET(req: NextRequest) {
   const userId = auth.device.userId
 
   const admin = createAdminClient()
-  // peek：只回報待送筆數，不 claim（供背景判斷是否需要開分頁，實際送出交給 content.js 自己領）
+  // 平台分流：各平台分頁只領自己平台的待送（Booking 分頁別領走 Agoda 的待送卻送不出）
+  const platform = req.nextUrl.searchParams.get('platform') || ''
   if (req.nextUrl.searchParams.get('peek') === '1') {
-    const { count } = await admin.from('connector_cs_messages')
+    let q = admin.from('connector_cs_messages')
       .select('id', { count: 'exact', head: true })
       .eq('user_id', userId).eq('draft_status', 'to_send')
       .not('draft_reply', 'is', null).not('reservation_id', 'is', null)
+    if (platform) q = q.eq('platform', platform)
+    const { count } = await q
     return NextResponse.json({ count: count ?? 0 })
   }
   // 回收逾時未回報的 sending（連接器中途掛掉）→ 重新可領（避免卡死）
@@ -25,9 +28,11 @@ export async function GET(req: NextRequest) {
   await admin.from('connector_cs_messages').update({ draft_status: 'to_send' })
     .eq('user_id', userId).eq('draft_status', 'sending').or(`sent_at.is.null,sent_at.lt.${staleBefore}`)
   // 領取並「claim」成 sending，避免下一輪或並發重複送同一則（需有對話 id 才送得出去）
-  const { data: cand } = await admin.from('connector_cs_messages')
+  let candQ = admin.from('connector_cs_messages')
     .select('id').eq('user_id', userId).eq('draft_status', 'to_send')
     .not('draft_reply', 'is', null).not('reservation_id', 'is', null)
+  if (platform) candQ = candQ.eq('platform', platform)
+  const { data: cand } = await candQ
     .order('created_at', { ascending: true }).limit(20)
   const ids = (cand ?? []).map(c => (c as { id: string }).id)
   if (ids.length === 0) return NextResponse.json({ items: [] })

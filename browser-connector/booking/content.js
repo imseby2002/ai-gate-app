@@ -491,8 +491,8 @@ function scheduleCsParse() {
   if (PLATFORM === 'booking_com') {
     reportCsPage();
     csDiag();
-    runCsOutbox().catch(() => {});             // 出站目前僅 Booking（Agoda 送出端點尚未接）
   }
+  runCsOutbox().catch(() => {});                // 有對話活動時順便跑一次出站（Booking 與 Agoda）
   clearTimeout(csParseTimer);
   csParseTimer = setTimeout(pushCsMessages, 2600);
 }
@@ -519,25 +519,29 @@ let csOutboxRunning = false;
 let lastOutbox = null;   // 最後一次出站結果，讓每次 csDiag 都帶著（不被入站回報覆蓋掉）
 async function runCsOutbox() {
   if (csOutboxRunning) return;
-  // 客服出站獨立於「各大平台抓單」開關：客人訊息一定要能回
-  if (!alive() || PLATFORM !== 'booking_com' || looksLoggedOut()) { lastOutbox = { skip: 'not-ready', t: Date.now() }; csDiag(); return; }
-  // 只有「有攔到 Booking 訊息 graphql」的分頁（＝訊息頁）才領取並送出；訂單頁等沒有 graphql 不要搶領（會領走卻送不出、卡 sending）
-  if (!latestGraphqlUrl()) { lastOutbox = { skip: 'no-graphql', t: Date.now() }; csDiag(); return; }
+  if (!alive() || (PLATFORM !== 'booking_com' && PLATFORM !== 'agoda')) { lastOutbox = { skip: 'not-ready', t: Date.now() }; csDiag(); return; }
+  // 就緒條件：Booking＝有訊息 graphql 的訊息頁；Agoda＝已攔到 sendMessage 模板（＝訊息頁且曾送過）
+  if (PLATFORM === 'booking_com') {
+    if (looksLoggedOut()) { lastOutbox = { skip: 'not-ready', t: Date.now() }; csDiag(); return; }
+    if (!latestGraphqlUrl()) { lastOutbox = { skip: 'no-graphql', t: Date.now() }; csDiag(); return; }
+  } else if (PLATFORM === 'agoda') {
+    if (!findAgodaSendTemplate()) { lastOutbox = { skip: 'no-send-template', t: Date.now() }; return; }
+  }
   csOutboxRunning = true;
   try {
-    const claim = await chrome.runtime.sendMessage({ type: 'cs_outbox_claim' }).catch(e => ({ ok: false, error: String(e) }));
+    const claim = await chrome.runtime.sendMessage({ type: 'cs_outbox_claim', platform: PLATFORM }).catch(e => ({ ok: false, error: String(e) }));
     const items = claim && claim.ok && Array.isArray(claim.items) ? claim.items : [];
-    if (!items.length) { lastOutbox = { claimed: 0, claimErr: (claim && claim.error) || null, t: Date.now() }; csDiag(); return; }
+    if (!items.length) { lastOutbox = { claimed: 0, claimErr: (claim && claim.error) || null, t: Date.now() }; if (PLATFORM === 'booking_com') csDiag(); return; }
     const results = [];
     for (const it of items) {
       let r;
-      try { r = await csSend(it.reservation_id, it.draft_reply); }
+      try { r = PLATFORM === 'agoda' ? await agodaCsSend(it.reservation_id, it.draft_reply) : await csSend(it.reservation_id, it.draft_reply); }
       catch (e) { r = { ok: false, error: String(e) }; }
       results.push({ id: it.id, ok: !!(r && r.ok), sent_message_id: r && r.messageId, error: r && r.error });
     }
     await chrome.runtime.sendMessage({ type: 'cs_outbox_report', results }).catch(() => {});
     lastOutbox = { claimed: items.length, sent: results.filter(r => r.ok).length, lastErr: (results.find(r => !r.ok) || {}).error || null, t: Date.now() };
-    csDiag();
+    if (PLATFORM === 'booking_com') csDiag();
   } finally { csOutboxRunning = false; }
 }
 // 結構診斷：把 Booking 實際回傳的「對話」物件欄位名抓回來（只回欄位名/旗標，不含訊息內容），
@@ -599,7 +603,7 @@ function csDiag(extra) {
 }
 // csOutboxTimer 已在檔案前段宣告（避免 init 期間呼叫 startCsOutboxDriver 造成 TDZ）
 function startCsOutboxDriver() {
-  if (PLATFORM !== 'booking_com' || csOutboxTimer) return;
+  if ((PLATFORM !== 'booking_com' && PLATFORM !== 'agoda') || csOutboxTimer) return;
   setTimeout(() => runCsOutbox().catch(() => {}), 6000);
   csOutboxTimer = setInterval(() => runCsOutbox().catch(() => {}), 25_000);
 }
@@ -662,6 +666,62 @@ async function csSend(productId, content) {
     }
   }
   return { ok: false, error: tpl ? '送出後未取得確認回應' : '送出後未取得確認回應（尚未學到送訊模板：請在 Booking 訊息頁手動送一則，連接器攔到後即可自動送）' };
+}
+// ───────── Agoda 客服出站：用攔到的 /chat/sendMessage 請求當模板，替換內容與目標對話後重放 ─────────
+function findAgodaSendTemplate() {
+  for (let i = reqBuffer.length - 1; i >= 0; i--) {
+    const r = reqBuffer[i]; let b = r?.body;
+    if (typeof b === 'string') { try { b = JSON.parse(b); } catch (e) {} }
+    if (r && /\/chat\/sendMessage/i.test(r.url || '') && b && typeof b === 'object' && 'message' in b) return { r, body: b };
+  }
+  return null;
+}
+function agodaFindConversation(bookingId) {
+  for (let i = buffer.length - 1; i >= 0; i--) {
+    if (!/\/chat\/searchConversations/i.test(buffer[i]?.url || '')) continue;
+    const convs = buffer[i]?.body?.conversations;
+    if (!Array.isArray(convs)) continue;
+    const c = convs.find(x => x && String(x.bookingId) === String(bookingId));
+    if (c) return c;
+  }
+  return null;
+}
+async function agodaCsSend(reservationId, content) {
+  if (!reservationId || !content) return { ok: false, error: '缺對話 id 或內容' };
+  const tpl = findAgodaSendTemplate();
+  if (!tpl) return { ok: false, error: '尚未學到送訊模板：請在 Agoda 收件匣手動送一則，連接器攔到後即可自動送' };
+  const conv = agodaFindConversation(reservationId);
+  if (!conv) return { ok: false, error: '找不到該對話（請開著 Agoda 收件匣）' };
+  const body = JSON.parse(JSON.stringify(tpl.body));
+  body.message = String(content);
+  if ('conversationId' in body) body.conversationId = conv.id;
+  if ('bookingId' in body) body.bookingId = Number(conv.bookingId) || conv.bookingId;
+  if ('memberId' in body) body.memberId = conv.memberId;
+  if ('checkIn' in body) body.checkIn = conv.checkIn;
+  if ('checkOut' in body) body.checkOut = conv.checkOut;
+  if ('propertyId' in body) body.propertyId = conv.propertyId;
+  if ('createConversationIfNotExist' in body) body.createConversationIfNotExist = false;
+  // 收件人：該對話的客人 participant externalId（取不到就沿用模板原值）
+  const guest = Array.isArray(conv.participants) ? conv.participants.find(p => String(p && p.type).toLowerCase() === 'guest') : null;
+  if (guest && guest.externalId && 'target' in body) body.target = guest.externalId;
+  const url = tpl.r.url;
+  const headers = Object.assign({}, tpl.r.headers || {}, { 'content-type': (tpl.r.headers && (tpl.r.headers['content-type'] || tpl.r.headers['Content-type'])) || 'application/json' });
+  const sentAt = Date.now();
+  window.postMessage({ __aigate_cmd: 'aigate-capture', action: 'refetch', url, method: 'POST', headers, body }, '*');
+  for (let t = 0; t < 50; t++) {   // ~10s
+    await new Promise(r => setTimeout(r, 200));
+    for (let i = buffer.length - 1; i >= 0; i--) {
+      const b = buffer[i];
+      if (!b || (b.at || 0) < sentAt || !/\/chat\/sendMessage/i.test(b.url || '')) continue;
+      const bd = b.body || {};
+      if (bd.error || bd.errors || bd.isFailed === true || bd.success === false) {
+        return { ok: false, error: 'Agoda 拒絕：' + String((bd.error && (bd.error.message || bd.error)) || bd.message || 'sendMessage error').slice(0, 200) };
+      }
+      const mid = bd.id || bd.messageId || (bd.message && bd.message.id) || ('agoda-sent-' + sentAt);
+      return { ok: true, messageId: String(mid) };
+    }
+  }
+  return { ok: false, error: '送出後未取得確認回應' };
 }
 // 客服出站：實際 GET/POST 由背景 service worker 進行（MV3 內容腳本 fetch 受頁面 CORS 限制，
 // 打 AI-GATE 會被擋）。本頁只負責收到背景的 cs_send 後，用攔到的 postFreeTextMessage 模板重放送出。
