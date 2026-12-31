@@ -138,7 +138,16 @@ export async function GET(req: NextRequest) {
         }).catch(() => null),
         findCrmContactId(ctx.ownerId, platform, to).catch(() => null),
       ])
-      return NextResponse.json({ booking, reservation, crmContactId })
+      // OTA 平台：帶出連接器擬好的 AI 建議稿，讓收件匣開啟對話時預填（可編輯後送出）
+      let suggestedReply: string | null = null
+      if (platform === 'booking_com' || platform === 'agoda' || platform === 'trip_com') {
+        const { data: d } = await createAdminClient().from('connector_cs_messages')
+          .select('draft_reply').eq('user_id', ctx.ownerId)
+          .eq('platform', platform).eq('reservation_id', to).in('draft_status', ['new', 'send_failed'])
+          .order('created_at', { ascending: false }).limit(1).maybeSingle()
+        if (d?.draft_reply && String(d.draft_reply).trim()) suggestedReply = String(d.draft_reply)
+      }
+      return NextResponse.json({ booking, reservation, crmContactId, suggestedReply })
     }
     const base = () => supabase
       .from('cs_messages')
