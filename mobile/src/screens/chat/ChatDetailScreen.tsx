@@ -96,6 +96,11 @@ export default function ChatDetailScreen() {
   const [faq, setFaq] = useState<{ q: string; a: string; saving: boolean; done: boolean } | null>(null)
 
   const flatListRef = useRef<FlatList>(null)
+  // 使用者往上看舊訊息時，新訊息進來不要把畫面拉回最底部（真實案例：無法往上拉看之前的訊息）
+  const nearBottomRef = useRef(true)
+  const [hasOlder, setHasOlder] = useState(false)
+  const [loadingOlder, setLoadingOlder] = useState(false)
+  const loadingOlderRef = useRef(false)
 
   // silent：即時更新時帶 lite=1，伺服器不重查訂房／預約／CRM
   const fetchThread = useCallback(async (silent = false) => {
@@ -106,7 +111,17 @@ export default function ChatDetailScreen() {
       )
       if (res.ok) {
         const json = await res.json()
-        setBubbles((json.bubbles || []) as Bubble[])
+        const fresh = (json.bubbles || []) as Bubble[]
+        if (silent) {
+          // 即時更新只回最新一段：保留已經往前載入的更早訊息
+          setBubbles((prev) => {
+            const first = fresh[0]?.at
+            return first ? [...prev.filter((b) => b.at < first), ...fresh] : fresh
+          })
+        } else {
+          setBubbles(fresh)
+          setHasOlder(!!json.hasOlder)
+        }
         if (typeof json.takeover === 'boolean') setTakeover(json.takeover)
         setSummary(json.summary ?? null)
         setExtras((prev) => ({
@@ -124,6 +139,30 @@ export default function ChatDetailScreen() {
       setLoading(false)
     }
   }, [platform, from_id])
+
+  // 往上捲到頂端或按「載入更早訊息」：用最舊一則的時間往前抓一頁
+  const loadOlder = useCallback(async () => {
+    if (loadingOlderRef.current || !bubbles.length) return
+    loadingOlderRef.current = true
+    setLoadingOlder(true)
+    try {
+      const res = await apiFetch(
+        `/api/marketing/cs-thread?platform=${encodeURIComponent(platform)}&to=${encodeURIComponent(from_id)}&before=${encodeURIComponent(bubbles[0].at)}`
+      )
+      if (res.ok) {
+        const json = await res.json()
+        const older = (json.bubbles || []) as Bubble[]
+        nearBottomRef.current = false
+        setBubbles((prev) => [...older, ...prev])
+        setHasOlder(!!json.hasOlder)
+      }
+    } catch (err) {
+      console.log('載入更早訊息失敗:', err)
+    } finally {
+      loadingOlderRef.current = false
+      setLoadingOlder(false)
+    }
+  }, [bubbles, platform, from_id])
 
   useEffect(() => {
     navigation.setOptions({
@@ -204,6 +243,7 @@ export default function ChatDetailScreen() {
   }
 
   const handleSend = async () => {
+    nearBottomRef.current = true
     const text = inputText.trim()
     if (!text || sending) return
 
@@ -246,6 +286,7 @@ export default function ChatDetailScreen() {
 
   // 傳送圖片：先上傳到 cs-upload 取得路徑，再交給 cs-send 發到客人原平台（與網頁版同流程）
   const handleSendImage = async () => {
+    nearBottomRef.current = true
     if (sending) return
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync()
     if (perm.status !== 'granted') {
@@ -508,11 +549,24 @@ export default function ChatDetailScreen() {
         <FlatList
           ref={flatListRef}
           data={bubbles}
-          keyExtractor={(_, index) => String(index)}
+          keyExtractor={(item: Bubble) => `${item.at}|${item.side}|${item.sender}|${item.image ? "i" : "t"}`}
           renderItem={renderBubble}
           contentContainerStyle={styles.bubbleList}
-          onContentSizeChange={() => flatListRef.current?.scrollToEnd({ animated: false })}
-          onLayout={() => flatListRef.current?.scrollToEnd({ animated: false })}
+          // 往前載入舊訊息時維持目前看到的位置，不跳動
+          maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
+          onScroll={(e) => {
+            const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent
+            nearBottomRef.current = contentSize.height - contentOffset.y - layoutMeasurement.height < 120
+            if (contentOffset.y < 40 && hasOlder) void loadOlder()
+          }}
+          scrollEventThrottle={100}
+          ListHeaderComponent={hasOlder ? (
+            <TouchableOpacity style={styles.loadOlderBtn} onPress={() => void loadOlder()} disabled={loadingOlder}>
+              {loadingOlder ? <ActivityIndicator size="small" color="#2563EB" /> : <Text style={styles.loadOlderText}>載入更早訊息</Text>}
+            </TouchableOpacity>
+          ) : null}
+          onContentSizeChange={() => { if (nearBottomRef.current) flatListRef.current?.scrollToEnd({ animated: false }) }}
+          onLayout={() => { if (nearBottomRef.current) flatListRef.current?.scrollToEnd({ animated: false }) }}
         />
       )}
 
@@ -796,6 +850,8 @@ const styles = StyleSheet.create({
   },
   infoLink: { fontSize: 13, color: '#1A73E8' },
   summaryRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+  loadOlderBtn: { alignSelf: 'center', paddingHorizontal: 14, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: '#CBD5E1', backgroundColor: '#fff', marginBottom: 8 },
+  loadOlderText: { fontSize: 12, color: '#475569' },
   summaryText: { flex: 1, fontSize: 13, color: '#334155' },
   summaryTitle: { fontWeight: '700', color: '#1E293B' },
   summaryToggle: { fontSize: 11, color: '#1A73E8', marginTop: 2 },
