@@ -117,7 +117,7 @@ function agodaChatSample() {
 }
 function runAgodaProbe() {
   try {
-    if (PLATFORM !== 'agoda' || !alive()) return;
+    if ((PLATFORM !== 'agoda' && PLATFORM !== 'trip_com') || !alive()) return;
     const byUrl = new Map();
     for (const item of buffer) {
       const b = item && item.body;
@@ -126,11 +126,11 @@ function runAgodaProbe() {
     }
     const probe = [...byUrl.entries()].slice(-40).map(([url, shape]) => ({ url, shape }));
     let ver = ''; try { ver = chrome.runtime.getManifest().version; } catch (e) {}
-    chrome.runtime.sendMessage({ type: 'cs_debug', status: { source: 'agoda', ver, url: location.href, probeN: buffer.length, probe, chatSample: agodaChatSample(), at: Date.now() } }).catch(() => {});
+    chrome.runtime.sendMessage({ type: 'cs_debug', status: { source: PLATFORM, ver, url: location.href, probeN: buffer.length, probe, chatSample: agodaChatSample(), at: Date.now() } }).catch(() => {});
   } catch (e) {}
 }
 function scheduleAgodaProbe() {
-  if (PLATFORM !== 'agoda') return;
+  if (PLATFORM !== 'agoda' && PLATFORM !== 'trip_com') return;
   clearTimeout(agodaProbeTimer);
   agodaProbeTimer = setTimeout(runAgodaProbe, 2500);
 }
