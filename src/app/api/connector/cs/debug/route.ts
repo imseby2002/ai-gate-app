@@ -38,6 +38,10 @@ export async function POST(req: NextRequest) {
   const inTrip = (status.tripSample && typeof status.tripSample === 'object' && Object.keys(status.tripSample).length) ? status.tripSample : null
   const prevTrip = (cur?.config as { last_tripSample?: unknown } | null)?.last_tripSample ?? null
   config.last_tripSample = inTrip || prevTrip || null
+  // Ctrip 送出請求樣本同理保留最後一次有資料的
+  const inTripReq = (Array.isArray(status.tripReqSample) && status.tripReqSample.length) ? status.tripReqSample : null
+  const prevTripReq = (cur?.config as { last_tripReqSample?: unknown } | null)?.last_tripReqSample ?? null
+  config.last_tripReqSample = inTripReq || prevTripReq || null
   if (cur?.id) {
     const { error } = await admin.from('cs_data_sources').update({ config }).eq('id', cur.id)
     if (error) return NextResponse.json({ error: error.message }, { status: 500 })

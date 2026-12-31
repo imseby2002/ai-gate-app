@@ -132,6 +132,18 @@ function tripChatSample() {
   }
   return out;
 }
+// Ctrip 送出請求探針：回報攔到的 IM(24521)/send 類 POST 請求端點與 body 結構（鍵名/型別，不含內容值），供定位送出端點
+function tripReqSample() {
+  const out = [];
+  for (const r of reqBuffer) {
+    const u = String(r?.url || '');
+    if (!/post|put/i.test(String(r?.method || ''))) continue;
+    if (!/24521|sendMessage|sendImMessage|\/im\/|imsend/i.test(u)) continue;
+    let body = r.body; if (typeof body === 'string') { try { body = JSON.parse(body); } catch (e) {} }
+    out.push({ url: u.split('?')[0], method: r.method, bodyShape: agodaShape(body, 4), headerKeys: r.headers ? Object.keys(r.headers) : [] });
+  }
+  return out.slice(-12);
+}
 function agodaChatSample() {
   const out = {};
   for (const item of buffer) {
@@ -167,7 +179,7 @@ function runAgodaProbe() {
     }
     const probe = [...byUrl.entries()].slice(-40).map(([url, shape]) => ({ url, shape }));
     let ver = ''; try { ver = chrome.runtime.getManifest().version; } catch (e) {}
-    const extra = PLATFORM === 'trip_com' ? { tripSample: tripChatSample() } : { chatSample: agodaChatSample(), reqSample: agodaReqSample() };
+    const extra = PLATFORM === 'trip_com' ? { tripSample: tripChatSample(), tripReqSample: tripReqSample() } : { chatSample: agodaChatSample(), reqSample: agodaReqSample() };
     chrome.runtime.sendMessage({ type: 'cs_debug', status: Object.assign({ source: PLATFORM, ver, url: location.href, probeN: buffer.length, probe, at: Date.now() }, extra) }).catch(() => {});
   } catch (e) {}
 }
