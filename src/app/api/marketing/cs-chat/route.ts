@@ -7,7 +7,7 @@ import { isSafeWebhookUrl } from '@/lib/ssrf'
 import { buildDeterministicQuote } from '@/lib/cs/quote'
 import { buildBookingModuleQuote } from '@/lib/cs/booking-quote'
 import { formatPricingForAI, queryJsonPricing, type PricingConfig } from '@/lib/cs/pricing'
-import { queryGoogleSheet, type SheetConfig } from '@/lib/cs/sheet-lookup'
+import { isSheetSource, queryGoogleSheet, type SheetConfig } from '@/lib/cs/sheet-lookup'
 import { buildBookingSystemPrompt, BOOKING_HUMAN_CONFIRM_NOTICE, type BookingFlowDef } from '@/lib/cs/booking-prompt'
 import { getCsBookingMode, getOfficialBookingUrl, buildReferStandingRule } from '@/lib/cs/booking-commit'
 import { sendTicketNotification, type NotifyWebhook } from '@/lib/cs/ticket-notify'
@@ -345,7 +345,7 @@ ${csBookingMode === 'manual' ? `接著一行：「以上資訊是否正確？」
           : queryJsonPricing(src.name, src.config as PricingConfig, message)
       } else if (src.type === 'breakfast_webhook') {
         return // 早餐設定單獨處理
-      } else {
+      } else if (isSheetSource(src)) {
         const sheetCfg = src.config as SheetConfig
         // 預訂流程啟用時，若資料來源名稱含付款相關關鍵字，直接注入不需觸發
         const PAYMENT_KEYWORDS = ['帳號', '付款', '匯款', '銀行', '轉帳', 'payment', 'account']

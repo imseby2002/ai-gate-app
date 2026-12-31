@@ -18,7 +18,7 @@ import { generateText, type LanguageModel } from 'ai'
 import { buildDeterministicQuote } from '@/lib/cs/quote'
 import { buildBookingModuleQuote } from '@/lib/cs/booking-quote'
 import { formatPricingForAI, queryJsonPricing, type PricingConfig } from '@/lib/cs/pricing'
-import { queryGoogleSheet, type SheetConfig, type SheetQueryOpts } from '@/lib/cs/sheet-lookup'
+import { isSheetSource, queryGoogleSheet, type SheetConfig, type SheetQueryOpts } from '@/lib/cs/sheet-lookup'
 import { buildBookingSystemPrompt, BOOKING_HUMAN_CONFIRM_NOTICE, type BookingFlowDef } from '@/lib/cs/booking-prompt'
 import { sendTicketNotification, type NotifyWebhook } from '@/lib/cs/ticket-notify'
 import { buildSellSection, type CsCustomerRow } from '@/lib/cs/sell-section'
@@ -1764,7 +1764,7 @@ async function queryDataSources(userId: string, message: string, bookingFlowEnab
       result = bookingFlowEnabled
         ? formatPricingForAI(src.name, src.config as PricingConfig)
         : queryJsonPricing(src.name, src.config as PricingConfig, message)
-    } else {
+    } else if (isSheetSource(src)) {
       result = await queryGoogleSheet(src.config as SheetConfig, message, sheetOpts)
     }
     if (result) results.push(result)
