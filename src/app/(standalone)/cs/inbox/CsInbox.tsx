@@ -507,10 +507,12 @@ export function CsInbox({ initialIndustry, initialTarget }: { initialIndustry: s
               className={`p-1.5 rounded-lg hover:bg-accent ${searchOpen ? 'text-primary' : 'text-muted-foreground hover:text-foreground'}`}>
               <Search className="h-5 w-5" />
             </button>
-            <InstallInboxButton label={t('installMobile')} iosHint={t('installIosHintInbox')} />
+            <InstallInboxButton compact label={t('installMobile')} iosHint={t('installIosHintInbox')} />
             <button onClick={() => { loadList(); if (active) loadThread(active) }}
-              className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
-              <RefreshCw className={`h-4 w-4 ${loadingList ? 'animate-spin' : ''}`} /> {t('refresh')}
+              title={t('refresh')} aria-label={t('refresh')}
+              className="flex items-center gap-1.5 p-1.5 md:p-0 text-sm text-muted-foreground hover:text-foreground shrink-0">
+              <RefreshCw className={`h-5 w-5 md:h-4 md:w-4 ${loadingList ? 'animate-spin' : ''}`} />
+              <span className="hidden md:inline whitespace-nowrap">{t('refresh')}</span>
             </button>
           </div>
         </div>

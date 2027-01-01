@@ -7,7 +7,8 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>
 }
 
-export function InstallInboxButton({ label, iosHint }: { label: string; iosHint: string }) {
+// compact：手機只顯示圖示（桌面才顯示文字），避免小螢幕標題列擠成一直排
+export function InstallInboxButton({ label, iosHint, compact = false }: { label: string; iosHint: string; compact?: boolean }) {
   const [deferred, setDeferred] = useState<BeforeInstallPromptEvent | null>(null)
   const [standalone, setStandalone] = useState(true) // 預設 true，確認非獨立模式才顯示，避免閃爍
   const [showHint, setShowHint] = useState(false)
@@ -44,9 +45,10 @@ export function InstallInboxButton({ label, iosHint }: { label: string; iosHint:
     <div className="relative">
       <button
         onClick={onClick}
-        className="flex items-center gap-1.5 text-sm font-semibold px-3.5 py-2 rounded-lg bg-blue-600 text-white shadow-sm ring-1 ring-blue-700/20 hover:bg-blue-700">
+        title={label} aria-label={label}
+        className={`flex items-center gap-1.5 text-sm font-semibold ${compact ? 'p-2 md:px-3.5' : 'px-3.5'} py-2 rounded-lg bg-blue-600 text-white shadow-sm ring-1 ring-blue-700/20 hover:bg-blue-700 shrink-0`}>
         <Download className="h-4 w-4" />
-        {label}
+        <span className={compact ? 'hidden md:inline whitespace-nowrap' : undefined}>{label}</span>
       </button>
       {showHint && !deferred && (
         <div className="absolute right-0 mt-1 w-64 z-20 text-xs bg-white dark:bg-card border rounded-lg shadow-lg p-3 text-gray-600 dark:text-muted-foreground flex gap-2">
