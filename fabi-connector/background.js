@@ -809,26 +809,36 @@ async function tpbSetStatus(text, ok) {
 }
 
 // 在網銀分頁內送一個唯讀查詢（每次一個 executeScript，避免單次卡太久）
-async function tpbCall(tabId, headers, key, body) {
+// 每次查詢前都取網銀最新送出的標頭（網銀會定期換 Authorization），並用頁面目前的 XSRF-TOKEN cookie 覆蓋 X-XSRF-TOKEN；
+// 401／403 時等 3 秒換最新標頭再試一次，仍失敗才視為登入過期
+async function tpbCall(tabId, _headers, key, body) {
   const q = TPB_QUERIES[key]
-  const [res] = await withTimeout(chrome.scripting.executeScript({
-    target: { tabId },
-    world: 'MAIN',
-    func: async (url, method, h, b) => {
-      const ctl = new AbortController()
-      const t = setTimeout(() => ctl.abort(), 45_000)
-      try {
-        const headers = { ...h }
-        if (b && !Object.keys(headers).some(k => k.toLowerCase() === 'content-type')) headers['Content-Type'] = 'application/json'
-        const r = await fetch(url, { method, headers, body: b || undefined, credentials: 'include', cache: 'no-store', signal: ctl.signal })
-        return { status: r.status, text: await r.text() }
-      } catch (e) { return { status: 0, error: String(e).slice(0, 200) } } finally { clearTimeout(t) }
-    },
-    args: [TPB_BASE + q.suffix + (q.qs || ''), q.method, headers, body ? JSON.stringify(body) : null],
-  }), 60_000, `TPBank ${key}`)
-  const r = res?.result || {}
-  if (r.status === 401 || r.status === 403) throw new Error('TPBank 登入已過期，請重新登入網銀')
-  if (r.status !== 200) throw new Error(`TPBank ${key} 查詢失敗（${r.status || r.error || '無回應'}）`)
+  const once = async () => {
+    const { tpbHdrs } = await chrome.storage.session.get('tpbHdrs')
+    const [res] = await withTimeout(chrome.scripting.executeScript({
+      target: { tabId },
+      world: 'MAIN',
+      func: async (url, method, h, b) => {
+        const ctl = new AbortController()
+        const t = setTimeout(() => ctl.abort(), 45_000)
+        try {
+          const headers = { ...h }
+          const xsrf = (document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/) || [])[1]
+          if (xsrf) { for (const k of Object.keys(headers)) if (k.toLowerCase() === 'x-xsrf-token') delete headers[k]; headers['X-XSRF-TOKEN'] = decodeURIComponent(xsrf) }
+          if (b && !Object.keys(headers).some(k => k.toLowerCase() === 'content-type')) headers['Content-Type'] = 'application/json'
+          const r = await fetch(url, { method, headers, body: b || undefined, credentials: 'include', cache: 'no-store', signal: ctl.signal })
+          return { status: r.status, text: await r.text() }
+        } catch (e) { return { status: 0, error: String(e).slice(0, 200) } } finally { clearTimeout(t) }
+      },
+      args: [TPB_BASE + q.suffix + (q.qs || ''), q.method, tpbHdrs?.headers || _headers, body ? JSON.stringify(body) : null],
+    }), 60_000, `TPBank ${key}`)
+    return res?.result || {}
+  }
+  let r = await once()
+  if (r.status === 401 || r.status === 403) { await sleep(3000); r = await once() }
+  const detail = () => tpbMask(String(r.text || r.error || '').replace(/\s+/g, ' ').slice(0, 120))
+  if (r.status === 401 || r.status === 403) throw new Error(`TPBank 拒絕查詢（${r.status}，${key}）：${detail() || '無內容'}。若網銀畫面仍可使用，請在網銀點一下交易列表後按「立即同步 TPBank」`)
+  if (r.status !== 200) throw new Error(`TPBank ${key} 查詢失敗（${r.status || '無回應'}）：${detail()}`)
   try { return JSON.parse(r.text) } catch { throw new Error(`TPBank ${key} 回應格式錯誤`) }
 }
 
@@ -885,7 +895,7 @@ async function tpbSync(trigger) {
       for (let p = 0; seen.size < total && p < 1000; p++) {
         let r
         try { r = await tpbCall(tab.id, tpbHdrs.headers, 'history', { ...range, paging: { page: p, size }, maxEntryNo: sum.maxEntryNo }) } catch (e) {
-          if (p === 0 && size !== 25 && !/登入/.test(String(e?.message))) { size = 25; p = -1; continue } // 網銀不接受每頁 100 筆就改回網頁預設的 25 筆
+          if (p === 0 && size !== 25) { size = 25; p = -1; continue } // 網銀不接受每頁 100 筆（可能回 400／403）就改回網頁預設的 25 筆
           throw e
         }
         const list = r.casaHisoryList || []
