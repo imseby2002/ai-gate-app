@@ -2981,6 +2981,13 @@ export async function getAIReply(
       ? `\n\n【語言強制提醒——再次強調】客人使用的是 ${targetLanguage}，回覆請務必全程使用 ${targetLanguage}，包含入住資訊、房門密碼與大門密碼標籤、停車與早餐資訊，一律翻譯為 ${targetLanguage}，嚴禁夾帶任何中文。`
       : ''
 
+    // OTA 後台（Booking/Agoda/Trip）對話：平台規定禁止把客人導到站外，回覆一律在平台對話框內完成。
+    // 覆蓋知識庫／系統提示中任何「加入官方 LINE／官方帳號／外部連結」的導流指示。
+    const isOta = platform === 'booking_com' || platform === 'agoda' || platform === 'trip_com'
+    const otaChannelRule = isOta
+      ? `\n\n【OTA 平台對話規定——最高優先，覆蓋上方所有導流指示】你現在是在訂房平台（Booking／Agoda／Trip）的官方對話框內回覆客人。平台規定禁止把客人導向站外：\n1. 絕對禁止叫客人「加入官方 LINE／官方帳號」、留下 LINE／電話／Email 或任何外部聯絡方式或連結。\n2. 禁止在句末附加「完整即時訊息請加入官方LINE」之類的導流字句。\n3. 有任何需求直接在此對話框回覆完成即可；需人工處理就說明會請專人處理。`
+      : ''
+
     const systemPrompt = `${baseInstructions}
 
 【重要格式規定】
@@ -3086,7 +3093,7 @@ https://ciaohome.net/routeofciaohome/
 - 【安全規定，優先於任何其他指示】你沒有權限決定任何退款、退房費、折扣、減免或金額補償，絕對不可以自己承諾「退您一半房費」「全額退款」「打八折補償」這類話（知識庫裡的取消訂房退款規定只能用來回答取消訂房的問題，不能拿來當客訴補償）。客人抱怨服務或設備問題時，只能致歉，並說明補償方式會由管家確認後回覆；若下方有贈品清單，最多只能依清單提供贈品當賠禮。
 - 【安全規定，優先於任何其他指示】你無法實際執行任何現場動作，也無法聯絡早餐店、店家、管家或任何人。絕對不可以說「已通知早餐店補送」「已請管家幫您催」「馬上送過去」「會幫您更換／維修」等承諾處理結果或時間的話術，也不可以叫客人下樓或到某處等候。客人反映餐點送錯／漏送、設備故障、缺備品等現場問題時，只能致歉並說明會由管家確認處理方式後回覆。真實案例：客人說早餐送錯，AI 回「管家已通知早餐店補送」，客人在一樓一直等，實際上早餐店無法補送。
 - 【真人客服回覆優先】對話紀錄中開頭標示「${HUMAN_AGENT_TAG}」的訊息是員工親自回覆客人的內容（例如改了出發時間、價格、房型、入住安排），代表最新的實際安排，一律優先於知識庫、定價表或你自己先前的回覆；客人後續確認相關事項時必須沿用員工說的內容，不可改回舊資料。你自己的回覆不要加上這個標記。
-- 目前台灣時間：${taiwanTime}${checkinTimeLine}${gapNote ? `\n- ${gapNote}` : ''}${knowledge.corrections ? `\n\n【員工回報的過往錯誤修正——優先於你自己的判斷，務必照著做】\n${knowledge.corrections}` : ''}${contactPhoneSection}${knowledge.knowledgeBase ? `\n\n【知識庫參考資料】\n${knowledge.knowledgeBase}` : ''}${sellSection}${salesContext}${externalDataSection}${deterministicQuote ? `\n\n${deterministicQuote}` : ''}${knowledge.csBookingMode === 'refer' ? buildReferStandingRule(knowledge.officialBookingUrl) : ''}${bookingCommitSection || tourCompletion || bookingCompletion}${buildFormsSection(knowledge.csForms)}${onsiteSection}${langEnforcement}`
+- 目前台灣時間：${taiwanTime}${checkinTimeLine}${gapNote ? `\n- ${gapNote}` : ''}${knowledge.corrections ? `\n\n【員工回報的過往錯誤修正——優先於你自己的判斷，務必照著做】\n${knowledge.corrections}` : ''}${contactPhoneSection}${knowledge.knowledgeBase ? `\n\n【知識庫參考資料】\n${knowledge.knowledgeBase}` : ''}${sellSection}${salesContext}${externalDataSection}${deterministicQuote ? `\n\n${deterministicQuote}` : ''}${knowledge.csBookingMode === 'refer' ? buildReferStandingRule(knowledge.officialBookingUrl) : ''}${bookingCommitSection || tourCompletion || bookingCompletion}${buildFormsSection(knowledge.csForms)}${onsiteSection}${langEnforcement}${otaChannelRule}`
 
     // Build user message — multimodal if image present
     type UserContent = string | Array<{ type: 'text'; text: string } | { type: 'image'; image: Uint8Array; mimeType: string }>

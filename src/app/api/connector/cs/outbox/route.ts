@@ -62,9 +62,22 @@ export async function POST(req: NextRequest) {
     const patch: Record<string, unknown> = r.ok
       ? { draft_status: 'sent', sent_at: new Date().toISOString(), sent_message_id: r.sent_message_id || null }
       : { draft_status: 'send_failed', send_error: (r.error || '送出失敗').slice(0, 300) }
-    const { error } = await admin.from('connector_cs_messages').update(patch)
+    const { data: row, error } = await admin.from('connector_cs_messages').update(patch)
       .eq('id', r.id).eq('user_id', userId).eq('draft_status', 'sending')
+      .select('platform, reservation_id, draft_reply, guest_name').maybeSingle()
     if (!error) updated++
+    // 送出成功 → 把這則我方回覆記到收件匣（cs_messages agent 氣泡），讓統一收件匣看得到已回覆內容
+    if (r.ok && row?.reservation_id && (row.draft_reply || '').trim()) {
+      try {
+        await admin.from('cs_messages').insert({
+          user_id: userId, industry: 'homestay', platform: row.platform, from_id: String(row.reservation_id),
+          from_name: row.guest_name || null, message: '', reply: row.draft_reply, intent: 'agent',
+        })
+        const { data: cust } = await admin.from('cs_customers').select('id')
+          .eq('user_id', userId).eq('platform', row.platform).eq('from_id', String(row.reservation_id)).eq('industry', 'homestay').maybeSingle()
+        if (cust?.id) await admin.from('cs_customers').update({ last_message_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', cust.id)
+      } catch { /* 記錄失敗不影響回報 */ }
+    }
   }
   return NextResponse.json({ ok: true, updated })
 }

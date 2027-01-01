@@ -71,6 +71,11 @@ export async function POST(req: NextRequest) {
       try { await mirrorGuestToInbox(admin, userId, platform, m) } catch (e) { result.errors.push(`${m.messageId}: mirror ${String(e)}`) }
     }
 
+    // 防重複自動送：這則客人訊息若已經送出過回覆(sent)，不要再擬稿/再排程（避免每輪重送造成連續多則回覆）
+    const { data: sentRow } = await admin.from('connector_cs_messages').select('id')
+      .eq('user_id', userId).eq('message_id', m.messageId).eq('draft_status', 'sent').maybeSingle()
+    if (sentRow) { result.skipped++; tr.action = 'skip-already-sent'; continue }
+
     // 一對話一草稿：找該訂單目前仍在處理中的草稿
     const { data: activeRows } = await admin.from('connector_cs_messages')
       .select('id, message_id, content, draft_status')
