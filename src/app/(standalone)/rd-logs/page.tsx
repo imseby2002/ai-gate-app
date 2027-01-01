@@ -12,6 +12,7 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { ExcelImportModal } from '@/components/common/ExcelImportModal'
 import { AttachmentPicker, AttachmentList, LogAiAnalysis, LogTranslate, type LogAttachment } from '@/components/logs/LogAttachments'
+import { LogProgressPanel } from '@/components/logs/LogProgressPanel'
 import type { ImportColumn } from '@/lib/excel/universal-import'
 
 const RD_LOGS_IMPORT_COLUMNS: ImportColumn[] = [
@@ -148,6 +149,7 @@ export default function RdLogsPage() {
             className="h-9 rounded-lg border border-gray-200 bg-white px-3 text-sm text-gray-700">
             {DAYS.map(d => <option key={d} value={d}>近 {d} 天</option>)}
           </select>
+          <LogProgressPanel scope="rd" />
           <Button size="sm" className="gap-1.5" onClick={() => (showForm ? closeForm() : setShowForm(true))}>
             <Plus className="h-4 w-4" />{t('newLog')}
           </Button>

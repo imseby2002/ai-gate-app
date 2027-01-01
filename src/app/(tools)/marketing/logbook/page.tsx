@@ -8,6 +8,7 @@ import {
   Palette, Bot, User, Filter, RefreshCw, Pencil
 } from 'lucide-react'
 import { AttachmentPicker, AttachmentList, LogAiAnalysis, LogTranslate, type LogAttachment } from '@/components/logs/LogAttachments'
+import { LogProgressPanel } from '@/components/logs/LogProgressPanel'
 import Link from 'next/link'
 import { useTranslations, useLocale } from 'next-intl'
 
@@ -253,6 +254,7 @@ export default function MarketingLogbookPage() {
         </div>
 
         <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+          <LogProgressPanel scope="marketing" />
           <select
             value={days}
             onChange={e => setDays(Number(e.target.value))}
