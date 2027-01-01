@@ -28,6 +28,7 @@ interface LogItem {
   title: string
   summary: string
   staff: string
+  staffEmail?: string | null
   editable: boolean
   attachments?: LogAttachment[]
   ai_analysis?: string | null
@@ -261,7 +262,7 @@ export default function RdLogsPage() {
                         <span className="font-semibold text-sm text-gray-900">{it.title || t('untitled')}</span>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
-                        <span className="inline-flex items-center gap-1 text-xs text-purple-700 bg-purple-50 px-2 py-0.5 rounded-full font-medium"><User className="h-3 w-3" />{it.staff}</span>
+                        <span className="inline-flex items-center gap-1 text-xs text-purple-700 bg-purple-50 px-2 py-0.5 rounded-full font-medium"><User className="h-3 w-3" />{it.staff}{it.staffEmail && it.staffEmail !== it.staff && <span className="font-normal text-purple-500/80">· {it.staffEmail}</span>}</span>
                         <span className="text-xs text-gray-400" title={edited ? `修改於 ${fmtTime(it.updated_at!)}` : undefined}>
                           {fmtTime(it.created_at)}{edited ? '（已修改）' : ''}
                         </span>

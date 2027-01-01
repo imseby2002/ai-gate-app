@@ -1,5 +1,6 @@
 import { getUnitContext } from '@/lib/auth/unit-access'
 import { NextRequest, NextResponse } from 'next/server'
+import { attachStaffEmail } from '@/lib/logs/staff-email'
 import { summarizeChat } from '@/lib/rd/summarize'
 import { cleanAttachments, signAttachments, removeAttachments, stampAttachments, type LogAttachment } from '@/lib/logs/attachments'
 
@@ -14,6 +15,7 @@ export interface RdLogItem {
   title: string
   summary: string
   staff: string
+  staffEmail?: string | null
   userId?: string | null
   editable: boolean
   attachments?: LogAttachment[]
@@ -104,6 +106,7 @@ export async function GET(req: NextRequest) {
   }
 
   items.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+  await attachStaffEmail(db, items)
   await signAttachments(db, items.map(i => i.attachments ?? []))
 
   const byStaff: Record<string, number> = {}
