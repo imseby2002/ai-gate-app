@@ -1791,6 +1791,23 @@ function Unit12CustomerService({
     return () => { cancelled = true; clearTimeout(id) }
   }, [inboxSearch, ind])
 
+  // 切換平台晶片時，若目前開著的對話不屬於該平台，自動切到該平台第一筆（避免右側仍停在別平台的對話）
+  useEffect(() => {
+    if (tab !== 'inbox' || inboxSearch.trim()) return
+    if (inboxPlatformFilter === 'all') return
+    if (activeConvo && activeConvo.platform === inboxPlatformFilter) return
+    const first = inboxConvos.find(c => c.platform === inboxPlatformFilter)
+    if (first) {
+      setActiveConvo(first)
+      setInboxThreadKey(`${first.platform}:${first.from_id}`)
+      void loadThreadBubbles(first.platform, first.from_id)
+    } else {
+      setActiveConvo(null)
+      setThreadBubbles([])
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inboxPlatformFilter, inboxConvos, tab])
+
   // 從搜尋結果開啟對話：捲到最後一則符合的訊息
   async function loadOlderThreadBubbles() {
     if (!activeConvo || !threadBubbles.length || threadLoadingOlder) return
