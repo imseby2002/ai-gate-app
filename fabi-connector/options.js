@@ -66,6 +66,7 @@ $('bfRun').onclick = async () => {
 // 匯出樣本：向各個支援的網站分頁要記錄到的請求（之後新增網站，在 SAMPLE_SOURCES 加一行）
 const SAMPLE_SOURCES = [
   { name: 'TPBank Biz', url: 'https://biz.tpb.vn/*', weblog: 'tpb_weblog', probe: 'tpb_probe' },
+  { name: 'FABI', url: 'https://fabi.ipos.vn/*', weblog: 'fabi_weblog', probe: 'fabi_probe', noFrames: true },
 ]
 $('sampleExport').onclick = async () => {
   const out = []
@@ -73,7 +74,7 @@ $('sampleExport').onclick = async () => {
   for (const src of SAMPLE_SOURCES) {
     const tabs = await chrome.tabs.query({ url: src.url })
     const frames = []
-    for (const t of tabs) {
+    for (const t of src.noFrames ? [] : tabs) {
       const res = await chrome.scripting.executeScript({
         target: { tabId: t.id, allFrames: true },
         func: () => (globalThis.__aigateTpbDump ? globalThis.__aigateTpbDump() : { ok: false, frame: location.href, missing: true }),
