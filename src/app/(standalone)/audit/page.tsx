@@ -7,8 +7,9 @@ import { ClipboardCheck, Loader2, AlertCircle, Upload, Store, ShoppingCart, Boxe
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { IvtChecksTab } from '@/components/audit/IvtChecksTab'
 
-type Tab = 'analysis' | 'chat' | 'sales' | 'balance' | 'prices' | 'recipes'
+type Tab = 'analysis' | 'ivt' | 'chat' | 'sales' | 'balance' | 'prices' | 'recipes'
 const fmt = (n: number, locale: string) => (Math.round((Number(n) || 0) * 100) / 100).toLocaleString(locale === 'vi' ? 'vi-VN' : locale === 'en' ? 'en-US' : 'zh-TW')
 const now = new Date()
 
@@ -34,6 +35,7 @@ export default function AuditPage() {
 
   const TABS: [Tab, string, ReactNode][] = [
     ['analysis', t('tabAnalysis'), <Gauge key="z" className="h-4 w-4" />],
+    ['ivt', t('tabIvt'), <Boxes key="x" className="h-4 w-4" />],
     ['chat', t('tabChat'), <MessageSquare key="y" className="h-4 w-4" />],
     ['sales', t('tabSales'), <ShoppingCart key="a" className="h-4 w-4" />],
     ['balance', t('tabBalance'), <Boxes key="b" className="h-4 w-4" />],
@@ -97,6 +99,7 @@ export default function AuditPage() {
       </div>
 
       {tab === 'analysis' ? <AnalysisTab store={store} year={year} month={month} />
+        : tab === 'ivt' ? <IvtChecksTab year={year} month={month} />
         : tab === 'chat' ? <ChatTab store={store} year={year} month={month} />
         : tab === 'sales' ? <SalesTab store={store} year={year} month={month} />
         : tab === 'balance' ? <BalanceTab store={store} year={year} month={month} />
