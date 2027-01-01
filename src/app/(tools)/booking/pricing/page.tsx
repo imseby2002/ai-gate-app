@@ -256,6 +256,31 @@ function PricingContent() {
     } finally { setApplySaving(false) }
   }
 
+  // 定價規則一鍵套用成當日覆蓋價
+  const [showApplyRules, setShowApplyRules] = useState(false)
+  const [arFrom, setArFrom] = useState('')
+  const [arTo, setArTo] = useState('')
+  const [arProps, setArProps] = useState<string[]>([])
+  const [arDow, setArDow] = useState<number[]>([0, 1, 2, 3, 4, 5, 6])
+  const [arSaving, setArSaving] = useState(false)
+  const [arMsg, setArMsg] = useState<string | null>(null)
+  async function applyRulesToDaily() {
+    if (!arFrom || !arTo || arFrom > arTo) { setArMsg('請選擇正確的日期範圍'); return }
+    setArSaving(true); setArMsg(null)
+    try {
+      const res = await fetch('/api/booking/pricing/apply-rules', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from: arFrom, to: arTo, property_ids: arProps.length ? arProps : undefined, dow: arDow }),
+      })
+      const d = await res.json()
+      if (!res.ok) { setArMsg(d.error ?? '套用失敗'); return }
+      setArMsg(`已套用：${d.props} 個房型 × ${d.days} 天（共 ${d.applied} 筆）`)
+      await fetchData()
+    } catch (e) {
+      setArMsg(String(e))
+    } finally { setArSaving(false) }
+  }
+
   // 手動立即執行市場跟隨（只跑當前用戶，不用等排程）
   const [marketRunning, setMarketRunning] = useState(false)
   const [marketRunMsg, setMarketRunMsg] = useState<string | null>(null)
@@ -816,6 +841,11 @@ function PricingContent() {
                 <div className="mt-2"><WeekendEditor /></div>
               </div>
               <div className="flex items-center gap-2">
+                <button onClick={() => { setArProps(properties.map(p => p.id)); setShowApplyRules(true); setArMsg(null) }}
+                  title="把週末／假日／季節規則算出的價格，一次寫進當日覆蓋價，之後直接讀固定價"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-semibold border text-indigo-600 border-indigo-300 hover:bg-indigo-50">
+                  <CalendarRange className="h-3.5 w-3.5" /> 一鍵套用成當日價
+                </button>
                 {rules.some(r => r.rule_type === 'market') && (
                   <button onClick={runMarketNow} disabled={marketRunning}
                     title={t('pricing.marketRunTitle')}
@@ -1453,6 +1483,94 @@ function PricingContent() {
                 disabled={getAllSelectedDates().length === 0 || (!batchPrice && !batchStatus) || batchSaving}
                 className="flex-1 py-2.5 rounded-xl text-sm font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50">
                 {batchSaving ? t('pricing.applying') : t('pricing.applyDays', { count: getAllSelectedDates().length })}
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* 一鍵套用規則成當日覆蓋價 modal */}
+      {showApplyRules && typeof window !== 'undefined' && createPortal(
+        <div className="fixed inset-0 bg-black/40 z-[9999] flex items-end sm:items-center justify-center sm:p-4"
+          onClick={e => { if (e.target === e.currentTarget) setShowApplyRules(false) }}>
+          <div className="bg-white rounded-t-2xl sm:rounded-2xl shadow-xl w-full sm:max-w-lg p-5 space-y-4 max-h-[92dvh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-gray-900">一鍵套用規則成當日價</h3>
+                <p className="text-xs text-gray-400 mt-0.5">把週末／假日／季節規則算出的價格寫進當日覆蓋價，固定下來不再每次重算。住房率、早鳥等動態規則不會被固定。</p>
+              </div>
+              <button onClick={() => setShowApplyRules(false)} className="p-1.5 hover:bg-gray-100 rounded-lg">
+                <X className="h-4 w-4 text-gray-500" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-[11px] text-gray-500 mb-1 block">開始日期</label>
+                <input type="date" value={arFrom} onChange={e => setArFrom(e.target.value)}
+                  className="w-full text-sm border rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-300" />
+              </div>
+              <div>
+                <label className="text-[11px] text-gray-500 mb-1 block">結束日期</label>
+                <input type="date" value={arTo} onChange={e => setArTo(e.target.value)}
+                  className="w-full text-sm border rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-300" />
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <div className="text-xs font-semibold text-gray-700">套用星期</div>
+                <div className="flex gap-2 text-xs text-indigo-600">
+                  <button onClick={() => setArDow([0,1,2,3,4,5,6])} className="hover:underline">全部</button>
+                  <button onClick={() => setArDow([1,2,3,4,5])} className="hover:underline">平日</button>
+                  <button onClick={() => setArDow([0,6])} className="hover:underline">週末</button>
+                </div>
+              </div>
+              <div className="flex gap-1.5 flex-wrap">
+                {DOW.map((d, i) => (
+                  <button key={i}
+                    onClick={() => setArDow(prev => prev.includes(i) ? prev.filter(x => x !== i) : [...prev, i])}
+                    className={`w-9 h-9 rounded-full text-sm font-semibold border transition-colors
+                      ${arDow.includes(i)
+                        ? (i === 0 ? 'bg-red-500 text-white border-red-500' : i === 6 ? 'bg-blue-500 text-white border-blue-500' : 'bg-indigo-600 text-white border-indigo-600')
+                        : (i === 0 ? 'text-red-500 border-gray-200' : i === 6 ? 'text-blue-500 border-gray-200' : 'text-gray-600 border-gray-200 hover:bg-gray-50')
+                      }`}>
+                    {d}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {properties.length > 1 && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <div className="text-xs font-semibold text-gray-700">套用房型</div>
+                  <button onClick={() => setArProps(p => p.length === properties.length ? [] : properties.map(x => x.id))}
+                    className="text-xs text-indigo-600 hover:underline">
+                    {arProps.length === properties.length ? '全不選' : '全選'}
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {properties.map(p => (
+                    <button key={p.id} onClick={() => setArProps(prev => prev.includes(p.id) ? prev.filter(x => x !== p.id) : [...prev, p.id])}
+                      className={`px-2 py-1 rounded-lg text-xs font-medium border transition-colors ${arProps.includes(p.id) ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-gray-600 border-gray-200'} ${p.dynamic_pricing_enabled ? '' : 'opacity-50'}`}>
+                      {p.name}{p.dynamic_pricing_enabled ? '' : '（未開動態）'}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[11px] text-gray-400">只會套用「已開動態定價」的房型；未開動態的會被略過。</p>
+              </div>
+            )}
+
+            {arMsg && <div className="text-xs text-emerald-600">{arMsg}</div>}
+
+            <div className="flex gap-2 pt-1">
+              <button onClick={() => setShowApplyRules(false)}
+                className="flex-1 py-2.5 rounded-xl text-sm border text-gray-600 hover:bg-gray-50">{t('bookings.form.cancel')}</button>
+              <button onClick={applyRulesToDaily} disabled={arSaving || !arFrom || !arTo}
+                className="flex-1 py-2.5 rounded-xl text-sm font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50">
+                {arSaving ? '套用中…' : '套用'}
               </button>
             </div>
           </div>
