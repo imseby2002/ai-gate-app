@@ -91,6 +91,7 @@ function systemPrompt(scope: LogScope, lang: ProgressLang) {
 - 「new_work」列本期新出現的工作或新進展。
 - 「progress」只能是 improving（有明顯新進展或成果）、steady（例行工作穩定）、stagnant（多為重複、看不到進展）、insufficient（日誌太少或內容太簡略無法判斷）。
 - 「suggestions」給主管的具體追蹤建議（1～3 點）。
+- 提到員工時一律用員工代號（例如 E1），系統會換成姓名。
 - 全部文字使用${LANG_NAME[lang]}，每點一句話、簡潔。
 只輸出 JSON，不要其他文字，格式：
 {"team_summary":"整體 2～4 句","employees":[{"key":"員工代號","completed":[],"in_progress":[],"repeated":[],"new_work":[],"progress":"steady","progress_note":"一句話說明判斷理由","suggestions":[]}]}`
@@ -116,7 +117,7 @@ export async function buildProgressReport(admin: Admin, ownerId: string, scope: 
 
   // 以 user_id 分人（無 user_id 時用名稱）
   const keyOf = (l: RawLog) => l.user_id || `name:${(l.user_name || '').trim() || '?'}`
-  const people = new Map<string, { name: string; cur: RawLog[]; prev: RawLog[] }>()
+  const people = new Map<string, { name: string; short?: string; cur: RawLog[]; prev: RawLog[] }>()
   for (const l of cur) {
     const k = keyOf(l)
     const p = people.get(k) ?? { name: '', cur: [], prev: [] }
@@ -132,16 +133,18 @@ export async function buildProgressReport(admin: Admin, ownerId: string, scope: 
     for (const pr of profs ?? []) {
       const p = people.get(pr.id)
       const n = String(pr.full_name || '').trim(), em = String(pr.email || '').trim()
-      if (p && (n || em)) p.name = n && em && n !== em ? `${n}（${em}）` : (n || em)
+      if (p && (n || em)) { p.name = n && em && n !== em ? `${n}（${em}）` : (n || em); p.short = n || em }
     }
   }
 
   const employees: ProgressEmployee[] = []
   const blocks: string[] = []
   let idx = 0
+  const codeName = new Map<string, string>()
   for (const [key, p] of people) {
     idx++
     const code = `E${idx}`
+    codeName.set(code, p.short || p.name || code)
     const all = [...p.prev, ...p.cur].sort((a, b) => a.created_at.localeCompare(b.created_at))
     const grams = new Map(all.map(l => [l.id, bigrams(`${l.title ?? ''}\n${l.summary ?? ''}`)]))
     const refs: ProgressLogRef[] = p.cur.map(l => {
@@ -194,16 +197,18 @@ export async function buildProgressReport(admin: Admin, ownerId: string, scope: 
   })
   const j = parseJson(res.text)
   if (!j) throw new Error('AI 回覆格式無法解析')
-  result.team_summary = String(j.team_summary ?? '').trim()
+  // AI 以員工代號（E1、E2…）指稱員工，顯示前換回姓名
+  const named = (t: string) => t.replace(/(?<![A-Za-z0-9])E(\d+)(?!\d)/g, (m, n) => codeName.get(`E${n}`) ?? m)
+  result.team_summary = named(String(j.team_summary ?? '').trim())
   result.model = res.usedModel
   const byCode = new Map((j.employees ?? []).map(e => [String(e.key ?? ''), e]))
   for (const e of employees as (ProgressEmployee & { code?: string })[]) {
     const a = byCode.get(e.code ?? '')
     if (a) {
-      e.completed = strs(a.completed); e.in_progress = strs(a.in_progress); e.repeated = strs(a.repeated)
-      e.new_work = strs(a.new_work); e.suggestions = strs(a.suggestions)
+      e.completed = strs(a.completed).map(named); e.in_progress = strs(a.in_progress).map(named); e.repeated = strs(a.repeated).map(named)
+      e.new_work = strs(a.new_work).map(named); e.suggestions = strs(a.suggestions).map(named)
       e.progress = (PROGRESS as readonly string[]).includes(String(a.progress)) ? a.progress as ProgressEmployee['progress'] : 'insufficient'
-      e.progress_note = String(a.progress_note ?? '').trim()
+      e.progress_note = named(String(a.progress_note ?? '').trim())
     }
     delete e.code
   }
