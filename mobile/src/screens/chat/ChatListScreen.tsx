@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react'
+import React, { useEffect, useLayoutEffect, useState, useCallback } from 'react'
 import {
   View,
   Text,
@@ -9,6 +9,8 @@ import {
   ActivityIndicator,
   TextInput,
   StatusBar,
+  Modal,
+  Pressable,
 } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { useNavigation, useFocusEffect } from '@react-navigation/native'
@@ -46,11 +48,45 @@ const PLATFORM_META: Record<string, { label: string; color: string; icon: keyof 
   'whatsapp-biz': { label: 'WhatsApp', color: '#25D366', icon: 'logo-whatsapp' },
   telegram: { label: 'Telegram', color: '#2AABEE', icon: 'paper-plane' },
   wechat: { label: 'WeChat', color: '#07C160', icon: 'chatbubbles' },
+  booking_com: { label: 'Booking.com', color: '#003580', icon: 'bed' },
+  agoda: { label: 'Agoda', color: '#E4002B', icon: 'bed' },
+  trip_com: { label: 'Trip.com', color: '#287DFA', icon: 'airplane' },
   test: { label: '測試', color: '#8B5CF6', icon: 'flask' },
+}
+
+// 平台篩選（同網頁版收件匣平台晶片），在用戶端即時過濾
+const PLATFORM_FILTERS = ['all', 'line', 'whatsapp', 'telegram', 'booking_com', 'agoda', 'trip_com', 'test'] as const
+const PLATFORM_ALIASES: Record<string, string[]> = {
+  line: ['line', 'line-oa'],
+  whatsapp: ['whatsapp', 'whatsapp-biz'],
+}
+function matchPlatform(filter: string, platform: string): boolean {
+  if (filter === 'all') return true
+  return (PLATFORM_ALIASES[filter] ?? [filter]).includes(platform)
+}
+function filterLabel(filter: string): string {
+  return filter === 'all' ? '全部平台' : PLATFORM_META[filter]?.label ?? filter
 }
 
 export default function ChatListScreen() {
   const navigation = useNavigation<any>()
+  const [platformFilter, setPlatformFilter] = useState<string>('all')
+  const [pickerOpen, setPickerOpen] = useState(false)
+
+  // 標題「客服對話」旁放平台下拉
+  useLayoutEffect(() => {
+    navigation.setOptions({
+      headerTitle: () => (
+        <View style={styles.headerTitleRow}>
+          <Text style={styles.headerTitleText}>客服對話</Text>
+          <TouchableOpacity style={styles.platformPicker} onPress={() => setPickerOpen(true)} hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}>
+            <Text style={styles.platformPickerText} numberOfLines={1}>{filterLabel(platformFilter)}</Text>
+            <Ionicons name="chevron-down" size={14} color="#2563EB" />
+          </TouchableOpacity>
+        </View>
+      ),
+    })
+  }, [navigation, platformFilter])
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -121,7 +157,7 @@ export default function ChatListScreen() {
     }
   }
 
-  const filtered = conversations
+  const filtered = conversations.filter(c => matchPlatform(platformFilter, c.platform))
 
   const renderItem = ({ item }: { item: Conversation }) => {
     const meta = PLATFORM_META[item.platform] || { label: item.platform, color: '#64748B', icon: 'chatbubble-ellipses' }
@@ -239,11 +275,50 @@ export default function ChatListScreen() {
           }
         />
       )}
+      {/* 平台下拉選單 */}
+      <Modal visible={pickerOpen} transparent animationType="fade" onRequestClose={() => setPickerOpen(false)}>
+        <Pressable style={styles.pickerBackdrop} onPress={() => setPickerOpen(false)}>
+          <View style={styles.pickerSheet}>
+            {PLATFORM_FILTERS.map(p => {
+              const meta = PLATFORM_META[p]
+              const active = platformFilter === p
+              const count = conversations.filter(c => matchPlatform(p, c.platform)).length
+              return (
+                <TouchableOpacity
+                  key={p}
+                  style={[styles.pickerItem, active && styles.pickerItemActive]}
+                  onPress={() => { setPlatformFilter(p); setPickerOpen(false) }}
+                >
+                  <Ionicons name={p === 'all' ? 'apps' : meta?.icon ?? 'chatbubble-ellipses'} size={18} color={p === 'all' ? '#334155' : meta?.color ?? '#64748B'} />
+                  <Text style={[styles.pickerItemText, active && styles.pickerItemTextActive]}>{filterLabel(p)}</Text>
+                  <Text style={styles.pickerCount}>{count}</Text>
+                  {active && <Ionicons name="checkmark" size={18} color="#2563EB" />}
+                </TouchableOpacity>
+              )
+            })}
+          </View>
+        </Pressable>
+      </Modal>
     </View>
   )
 }
 
 const styles = StyleSheet.create({
+  headerTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  headerTitleText: { fontSize: 17, fontWeight: '700', color: '#0F172A' },
+  platformPicker: {
+    flexDirection: 'row', alignItems: 'center', gap: 2, maxWidth: 140,
+    paddingHorizontal: 10, paddingVertical: 4, borderRadius: 14,
+    backgroundColor: '#EFF6FF', borderWidth: 1, borderColor: '#BFDBFE',
+  },
+  platformPickerText: { fontSize: 13, fontWeight: '600', color: '#2563EB', flexShrink: 1 },
+  pickerBackdrop: { flex: 1, backgroundColor: 'rgba(15,23,42,0.35)', justifyContent: 'flex-start', paddingTop: 100, paddingHorizontal: 24 },
+  pickerSheet: { backgroundColor: '#FFFFFF', borderRadius: 14, paddingVertical: 6 },
+  pickerItem: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 12 },
+  pickerItemActive: { backgroundColor: '#F1F5F9' },
+  pickerItemText: { flex: 1, fontSize: 15, color: '#334155' },
+  pickerItemTextActive: { color: '#2563EB', fontWeight: '700' },
+  pickerCount: { fontSize: 13, color: '#94A3B8' },
   container: {
     flex: 1,
     backgroundColor: '#F8FAFC',
