@@ -185,6 +185,8 @@ export function CsInbox({ initialIndustry, initialTarget }: { initialIndustry: s
           const pr = await fetch(threadUrl(c) + '&part=profile').then(r => r.json())
           if (activeKeyRef.current !== `${c.platform}:${c.from_id}`) return
           setExtras(prev => ({ alert: prev?.alert ?? null, booking: pr.booking ?? null, reservation: pr.reservation ?? null, crmContactId: pr.crmContactId ?? null }))
+          // OTA：連接器擬好的 AI 建議稿預填到輸入框（僅在輸入框為空時，不覆蓋已輸入內容）
+          if (pr.suggestedReply && String(pr.suggestedReply).trim()) setDraft(prev => prev.trim() ? prev : String(pr.suggestedReply))
         } catch { /* 客戶資料補不到不影響對話 */ }
       })()
       const res = await fetch(threadUrl(c) + (around ? `&around=${encodeURIComponent(around)}` : '') + '&lite=1')
