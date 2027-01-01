@@ -308,6 +308,7 @@ interface InboxConvo {
   messageCount?: number
   lastMessageAt?: string
   takeover?: boolean
+  unreplied?: boolean
   match?: string | null
   matchAt?: string | null
   preview?: string | null
@@ -318,6 +319,7 @@ interface ThreadProfile {
   booking: { id: string; guestName: string | null; checkIn: string; checkOut: string; room: string | null; orderNo: string | null; guests: number | null; platform: string | null } | null
   reservation: { id: string; appointmentNo: string; startTime: string; service: string | null; staff: string | null; store: string | null; statusLabel: string; customerName: string | null } | null
   crmContactId: string | null
+  suggestedReply?: string | null
 }
 
 // 把搜尋字詞在文字中標黃
@@ -1742,11 +1744,13 @@ function Unit12CustomerService({
         const pr = await fetch(`${base}&part=profile`).then(r => r.json())
         if (threadRequestKey.current !== key) return
         setThreadProfile(prev => {
-          const next = { summary: prev?.summary ?? null, booking: pr.booking ?? null, reservation: pr.reservation ?? null, crmContactId: pr.crmContactId ?? null }
+          const next = { summary: prev?.summary ?? null, booking: pr.booking ?? null, reservation: pr.reservation ?? null, crmContactId: pr.crmContactId ?? null, suggestedReply: pr.suggestedReply ?? null }
           const c = threadCache.current.get(key)
           if (c) c.profile = next
           return next
         })
+        // OTA：連接器擬好的 AI 建議稿預填到輸入框（僅在輸入框為空時，不覆蓋已輸入內容）
+        if (pr.suggestedReply && String(pr.suggestedReply).trim()) setInboxReplyText(prev => prev.trim() ? prev : String(pr.suggestedReply))
       } catch { /* 客戶資料補不到不影響對話 */ }
     })()
   }
@@ -2069,7 +2073,10 @@ function Unit12CustomerService({
   const ticketPriorityLabel = (p: string) =>
     p === 'urgent' ? t('prUrgent') : p === 'high' ? t('prHigh') : p === 'medium' ? t('prMedium') : t('prLow')
   const platformEmoji = (p: string) =>
-    p === 'line' ? '💬' : p === 'whatsapp' ? '📱' : p === 'telegram' ? '✈️' : p === 'test' ? '🧪' : '💌'
+    p === 'line' ? '💬' : p === 'whatsapp' ? '📱' : p === 'telegram' ? '✈️' : p === 'test' ? '🧪'
+    : p === 'booking_com' ? '🏨' : p === 'agoda' ? '🏩' : p === 'trip_com' ? '🧳' : '💌'
+  const platformName = (p: string) =>
+    p === 'booking_com' ? 'Booking' : p === 'agoda' ? 'Agoda' : p === 'trip_com' ? 'Trip' : p.toUpperCase()
 
   const CS_TAB_LABEL_KEYS: Record<Cs12Tab, string> = {
     platforms: 'tabPlatforms', 'campaign-offers': 'tabCampaignOffers', pricing: 'tabPricingBooking',
@@ -5198,13 +5205,13 @@ function Unit12CustomerService({
                 {t('minutesUnit')}
               </label>
               <div className="flex gap-1.5 ml-auto flex-wrap">
-                {['all', 'line', 'whatsapp', 'telegram', 'test'].map(p => (
+                {['all', 'line', 'whatsapp', 'telegram', 'booking_com', 'agoda', 'trip_com', 'test'].map(p => (
                   <button key={p} onClick={() => { setInboxPlatformFilter(p); }}
                     className={`text-[10px] px-2.5 py-1 rounded-lg border transition-all ${
                       inboxPlatformFilter === p ? 'text-white border-transparent' : 'border-gray-200 text-gray-500 hover:bg-gray-50'
                     }`}
                     style={inboxPlatformFilter === p ? { background: 'var(--primary)' } : {}}>
-                    {p === 'all' ? t('filterAll') : `${platformEmoji(p)} ${p.toUpperCase()}`}
+                    {p === 'all' ? t('filterAll') : `${platformEmoji(p)} ${platformName(p)}`}
                   </button>
                 ))}
                 <button onClick={() => void loadInbox()} disabled={inboxLoading}
@@ -5284,6 +5291,8 @@ function Unit12CustomerService({
                             }`}
                           >
                             <div className="flex items-center gap-1.5">
+                              {convo.unreplied && <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" aria-label="未回覆" />}
+                              <span className="text-[13px] shrink-0" title={platformName(convo.platform)}>{platformEmoji(convo.platform)}</span>
                               <span className="text-[15px] font-semibold text-gray-900 truncate flex-1">
                                 {highlightText(displayName, searchQ)}
                               </span>
@@ -5340,7 +5349,7 @@ function Unit12CustomerService({
                             title={`${t('accountIdLabel')}: ${activeConvo.from_id}`}>
                             <span className="truncate">{formatCustomerName(activeConvo.name, activeConvo.from_id, t)}</span>
                             <span className="text-[10px] font-normal px-1 rounded bg-gray-200/70 text-gray-600 font-mono shrink-0">
-                              {platformEmoji(activeConvo.platform)} {activeConvo.platform.toUpperCase()}
+                              {platformEmoji(activeConvo.platform)} {platformName(activeConvo.platform)}
                             </span>
                           </div>
                         </div>
