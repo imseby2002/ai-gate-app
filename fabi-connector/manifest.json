@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AI-GATE FABI 連接器",
-  "version": "1.6.2",
+  "version": "1.6.3",
   "description": "每天越南時間 23:20，用你已登入的 FABI／IVT 帳號抓取門市營收（A02）、品項報表（B04）與進銷存出入庫明細，送進 AI-GATE 系統。",
   "permissions": [
     "alarms",
