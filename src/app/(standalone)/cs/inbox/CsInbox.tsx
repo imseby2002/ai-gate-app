@@ -25,6 +25,7 @@ const PLATFORM_LABELS: Record<string, { name: string; emoji: string }> = {
   test:               { name: 'Test',    emoji: '🧪' },
 }
 const plat = (p: string) => PLATFORM_LABELS[p] ?? { name: p, emoji: '🔗' }
+const PLATFORM_EMOJI_BY_NAME: Record<string, string> = Object.fromEntries(Object.values(PLATFORM_LABELS).map(v => [v.name, v.emoji]))
 
 // 把搜尋字詞在文字中標黃
 function highlight(text: string, q: string) {
@@ -154,6 +155,16 @@ export function CsInbox({ initialIndustry, initialTarget }: { initialIndustry: s
   // 觸發下面的自動捲動 effect，把正在往上滑看歷史訊息的客服硬拉回最底部，完全沒辦法
   // 慢慢看內容（真實案例：客服反映「往上滑一看就馬上被拉下來」）。
   const nearBottomRef = useRef(true)
+
+  // 平台篩選（LINE／WhatsApp／Booking…）：記在這台裝置，下次打開沿用
+  const [platformFilter, setPlatformFilter] = useState('all')
+  useEffect(() => {
+    try { const v = localStorage.getItem('csInboxPlatform'); if (v) setPlatformFilter(v) } catch { /* 無法存取就用預設 */ }
+  }, [])
+  const changePlatformFilter = (v: string) => {
+    setPlatformFilter(v)
+    try { localStorage.setItem('csInboxPlatform', v) } catch { /* 略過 */ }
+  }
 
   // ── 對話清單 ─────────────────────────────────────────────────────────────
   const loadList = useCallback(async () => {
@@ -465,6 +476,10 @@ export function CsInbox({ initialIndustry, initialTarget }: { initialIndustry: s
     }).catch(() => {})
   }
 
+  // 清單裡實際有的平台（同名合併，例如 line / line-oa 都是 LINE）
+  const platformOptions = Array.from(new Set(convos.map(c => plat(c.platform).name)))
+  const visibleConvos = platformFilter === 'all' ? convos : convos.filter(c => plat(c.platform).name === platformFilter)
+
   return (
     <div className="h-[100dvh] min-h-[100dvh] overscroll-none bg-slate-50/50 dark:bg-background">
       <div className="max-w-6xl mx-auto h-full flex flex-col">
@@ -474,9 +489,16 @@ export function CsInbox({ initialIndustry, initialTarget }: { initialIndustry: s
           <div className="flex items-center gap-3">
             {/* /cs 現在對已設定用戶會直接導回這頁本身，返回鍵改指向總覽頁才有意義 */}
             <Link href="/cs/dashboard" className="text-muted-foreground hover:text-foreground"><ArrowLeft className="h-5 w-5" /></Link>
-            <div className="flex items-center gap-2">
-              <Inbox className="h-6 w-6 text-blue-500" />
-              <h1 className="text-xl font-bold">{t('title')}</h1>
+            <div className="flex items-center gap-2 min-w-0">
+              <Inbox className="h-6 w-6 text-blue-500 shrink-0" />
+              <select value={platformFilter} onChange={e => changePlatformFilter(e.target.value)}
+                aria-label={t('platformFilter')} title={t('platformFilter')}
+                className="min-w-0 max-w-[45vw] rounded-lg border bg-background px-2 py-1.5 text-base font-semibold focus:outline-none focus:ring-2 focus:ring-primary/40">
+                <option value="all">{t('allPlatforms')}</option>
+                {platformOptions.map(name => (
+                  <option key={name} value={name}>{PLATFORM_EMOJI_BY_NAME[name] ?? '🔗'} {name}</option>
+                ))}
+              </select>
             </div>
           </div>
           <div className="flex items-center gap-2">
@@ -523,7 +545,9 @@ export function CsInbox({ initialIndustry, initialTarget }: { initialIndustry: s
                   {t('emptyList1')}<br />
                   <span className="text-xs">{t('emptyList2')}</span>
                 </div>
-              ) : convos.map(c => {
+              ) : visibleConvos.length === 0 ? (
+                <div className="text-center py-16 px-6 text-muted-foreground text-sm">{t('platformEmpty')}</div>
+              ) : visibleConvos.map(c => {
                 const isActive = active?.from_id === c.from_id && active?.platform === c.platform
                 return (
                   <button key={`${c.platform}:${c.from_id}`} onClick={() => openConvo(c)}
