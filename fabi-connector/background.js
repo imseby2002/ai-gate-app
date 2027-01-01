@@ -552,7 +552,10 @@ async function freshIvtHeaders(state, dir, day0) {
     world: 'MAIN',
     injectImmediately: true,
     func: () => {
-      const el = Array.from(document.querySelectorAll('button, .el-button, [role="button"]')).find(x => (x.textContent || '').trim() === 'Lọc')
+      // 越南文可能是組合字（NFD），比對前先正規化
+      const txt = (x) => (x.textContent || '').normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase()
+      const all = Array.from(document.querySelectorAll('button, .el-button, [role="button"], a.btn, .btn'))
+      const el = all.find(x => txt(x) === 'lọc') || all.find(x => /^(lọc|tìm kiếm|filter)\b/.test(txt(x)))
       if (el) el.click()
       return !!el
     },
@@ -565,9 +568,13 @@ async function freshIvtHeaders(state, dir, day0) {
     else if (t.status === 'complete' && t.url && new URL(t.url).pathname === pagePath) {
       await setStatus(`執行中（IVT）：在 ${name} 報表頁重新查詢以取得簽章`, true)
       if (await routeQuery()) {
-        const hit = await waitHit(30)
+        const hit = await waitHit(20)
         if (hit) return hit
       }
+      // 報表頁換路由不一定會自動查詢：改按頁面上的「Lọc」
+      await clickFilter()
+      const hit = await waitHit(25)
+      if (hit) return hit
     }
   }
   // 2. 開啟（或換到）報表頁：報表頁第一次載入要先讀品項、倉庫等清單，可能要 1～2 分鐘
@@ -579,9 +586,12 @@ async function freshIvtHeaders(state, dir, day0) {
   }
   let tries = 0
   const hit = await waitHit(150, async (i, t) => {
-    if (t.status === 'complete' && (i === 60 || i === 100) && tries < 2) {
+    // IVT 報表頁載入後不一定自動查詢：清單載完後每隔一段時間用路由重新查詢，並按「Lọc」
+    if (t.status === 'complete' && (i === 30 || i === 60 || i === 90 || i === 120)) {
       tries++
-      if (!(await routeQuery())) await clickFilter()
+      await routeQuery()
+      await sleep(3000)
+      await clickFilter()
     }
   })
   if (hit) return hit
