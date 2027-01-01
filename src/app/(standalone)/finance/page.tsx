@@ -454,8 +454,9 @@ export default function FinancePage() {
   const [finAreas, setFinAreas] = useState<{ cashier: boolean; pricing: boolean; expenses: boolean; vendors: boolean }>({ cashier: true, pricing: true, expenses: true, vendors: true })
 
   // 年月狀態（Zero.Net 風格）
-  const [year, setYear] = useState<number>(2026)
-  const [month, setMonth] = useState<number>(9)
+  const now = new Date()
+  const [year, setYear] = useState<number>(now.getFullYear())
+  const [month, setMonth] = useState<number>(now.getMonth() + 1)
 
   // 資料狀態
   const [subjects, setSubjects] = useState<SubjectItem[]>([])
