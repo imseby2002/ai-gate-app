@@ -174,7 +174,10 @@ async function run(trigger) {
     try { parts.push(await runFabi(trigger, app, cfg.key)) } catch (e) { errors.push(`FABI：${e?.message || e}`); await reportLoginFailure(app, cfg.key, 'fabi_login', e) }
     try { const r = await runIvt(trigger, app, cfg.key); if (r) parts.push(r) } catch (e) { errors.push(`IVT：${e?.message || e}`); await reportLoginFailure(app, cfg.key, 'ivt_login', e) }
     // TPBank：網銀開著才同步，失敗不影響 FABI／IVT 結果（網銀登入時間短，過期屬正常）
-    try { const r = await tpbSync(trigger); if (r) parts.push(r) } catch (e) { parts.push(`TPBank：略過（${e?.message || e}）`) }
+    const { tpbHdrs: th } = await chrome.storage.session.get('tpbHdrs')
+    if (th?.headers && Date.now() - th.at <= TPB_HDR_FRESH_MS) {
+      try { const r = await tpbSync(trigger); if (r) parts.push(r) } catch (e) { parts.push(`TPBank：略過（${e?.message || e}）`) }
+    } else if (th?.headers) parts.push('TPBank：網銀已閒置超過 40 分鐘（登入可能已過期），下次打開網銀時會自動同步')
     if (errors.length) throw new Error([...parts, ...errors].join('\n'))
     const msg = `${trigger}完成：\n${parts.join('\n')}`
     await setStatus(msg, true)
@@ -322,7 +325,7 @@ async function ensureFabiAuth() {
 function fabiHeaders(auth) {
   return { fabi_type: 'pos-cms', 'x-client-type': 'web', 'accept-language': 'en', ...(auth.hdrs || {}), access_token: auth.token, 'x-client-timezone': String(VN_OFFSET_MS) }
 }
-async function fabiGet(auth, path, params) {
+async function fabiGet(auth, path, params, retry = 1) {
   const url = `${API}${path}?${new URLSearchParams(params).toString()}`
   const [res] = await withTimeout(chrome.scripting.executeScript({
     target: { tabId: auth.tabId },
@@ -345,7 +348,14 @@ async function fabiGet(auth, path, params) {
     },
     args: [url, fabiHeaders(auth)],
   }), 90_000, 'FABI 報表請求')
-  const { status, text, tries = [] } = res?.result || { status: 0, text: '' }
+  if (!res?.result) {
+    // 沒有拿到結果：多半是 FABI 分頁在請求途中換頁（例如被導到登入頁）或被瀏覽器暫停
+    const t = await chrome.tabs.get(auth.tabId).catch(() => null)
+    if (t?.url && /login|dang-nhap|signin/i.test(t.url)) { const e = new Error('FABI 未登入或登入已過期，請在這個瀏覽器開 fabi.ipos.vn 登入一次'); e.authFailed = true; throw e }
+    if (retry > 0) { await sleep(3000); return fabiGet(auth, path, params, retry - 1) }
+    throw new Error(`FABI 沒有回應（${path.split('/').pop()}；分頁 ${t ? String(t.url || '').replace(/^https:\/\/[^/]+/, '').slice(0, 50) + '／' + t.status : '已關閉'}），請確認 FABI 分頁可以正常開啟報表`)
+  }
+  const { status, text, tries = [] } = res.result
   let j = null
   try { j = JSON.parse(text) } catch { /* 非 JSON */ }
   if (status < 200 || status >= 300) {
@@ -829,35 +839,43 @@ async function tpbSetStatus(text, ok) {
 }
 
 // 在網銀分頁內送一個唯讀查詢（每次一個 executeScript，避免單次卡太久）
-// 每次查詢前都取網銀最新送出的標頭（網銀會定期換 Authorization），並用頁面目前的 XSRF-TOKEN cookie 覆蓋 X-XSRF-TOKEN；
-// 401／403 時等 3 秒換最新標頭再試一次，仍失敗才視為登入過期
+// 每次查詢前都取網銀最新送出的標頭（網銀會定期換 Authorization）。
+// 先原樣沿用；401／403 時改用頁面目前的 XSRF-TOKEN cookie 覆蓋 X-XSRF-TOKEN 再試；仍失敗等 3 秒換最新標頭再試一次
 async function tpbCall(tabId, _headers, key, body) {
   const q = TPB_QUERIES[key]
-  const once = async () => {
+  const once = async (useCookieXsrf) => {
     const { tpbHdrs } = await chrome.storage.session.get('tpbHdrs')
     const [res] = await withTimeout(chrome.scripting.executeScript({
       target: { tabId },
       world: 'MAIN',
-      func: async (url, method, h, b) => {
+      func: async (url, method, h, b, useXsrf) => {
         const ctl = new AbortController()
         const t = setTimeout(() => ctl.abort(), 45_000)
         try {
           const headers = { ...h }
-          const xsrf = (document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/) || [])[1]
-          if (xsrf) { for (const k of Object.keys(headers)) if (k.toLowerCase() === 'x-xsrf-token') delete headers[k]; headers['X-XSRF-TOKEN'] = decodeURIComponent(xsrf) }
+          if (useXsrf) {
+            const xsrf = (document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/) || [])[1]
+            if (!xsrf) return { status: -1 }
+            for (const k of Object.keys(headers)) if (k.toLowerCase() === 'x-xsrf-token') delete headers[k]
+            headers['X-XSRF-TOKEN'] = decodeURIComponent(xsrf)
+          }
           if (b && !Object.keys(headers).some(k => k.toLowerCase() === 'content-type')) headers['Content-Type'] = 'application/json'
           const r = await fetch(url, { method, headers, body: b || undefined, credentials: 'include', cache: 'no-store', signal: ctl.signal })
           return { status: r.status, text: await r.text() }
         } catch (e) { return { status: 0, error: String(e).slice(0, 200) } } finally { clearTimeout(t) }
       },
-      args: [TPB_BASE + q.suffix + (q.qs || ''), q.method, tpbHdrs?.headers || _headers, body ? JSON.stringify(body) : null],
+      args: [TPB_BASE + q.suffix + (q.qs || ''), q.method, tpbHdrs?.headers || _headers, body ? JSON.stringify(body) : null, !!useCookieXsrf],
     }), 60_000, `TPBank ${key}`)
-    return res?.result || {}
+    return { ...(res?.result || {}), age: tpbHdrs ? Math.round((Date.now() - tpbHdrs.at) / 1000) : null }
   }
-  let r = await once()
-  if (r.status === 401 || r.status === 403) { await sleep(3000); r = await once() }
+  const denied = (x) => x.status === 401 || x.status === 403
+  const tried = []
+  let r = await once(false)
+  tried.push(r.status)
+  if (denied(r)) { const c = await once(true); if (c.status !== -1) { tried.push(`xsrf:${c.status}`); r = c } }
+  if (denied(r)) { await sleep(3000); r = await once(false); tried.push(r.status) }
   const detail = () => tpbMask(String(r.text || r.error || '').replace(/\s+/g, ' ').slice(0, 120))
-  if (r.status === 401 || r.status === 403) throw new Error(`TPBank 拒絕查詢（${r.status}，${key}）：${detail() || '無內容'}。若網銀畫面仍可使用，請在網銀點一下交易列表後按「立即同步 TPBank」`)
+  if (denied(r)) throw new Error(`TPBank 拒絕查詢（${key}；${tried.join('→')}；標頭取得於 ${r.age ?? '—'} 秒前）：${detail() || '無內容'}。網銀可能已登出或閒置過久：請在網銀點一下交易列表後按「立即同步 TPBank」`)
   if (r.status !== 200) throw new Error(`TPBank ${key} 查詢失敗（${r.status || '無回應'}）：${detail()}`)
   try { return JSON.parse(r.text) } catch { throw new Error(`TPBank ${key} 回應格式錯誤`) }
 }
