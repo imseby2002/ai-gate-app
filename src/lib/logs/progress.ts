@@ -131,8 +131,8 @@ export async function buildProgressReport(admin: Admin, ownerId: string, scope: 
     const { data: profs } = await admin.from('profiles').select('id, full_name, email').in('id', ids)
     for (const pr of profs ?? []) {
       const p = people.get(pr.id)
-      const n = String(pr.full_name || pr.email || '').trim()
-      if (p && n) p.name = n
+      const n = String(pr.full_name || '').trim(), em = String(pr.email || '').trim()
+      if (p && (n || em)) p.name = n && em && n !== em ? `${n}（${em}）` : (n || em)
     }
   }
 

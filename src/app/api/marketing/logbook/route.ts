@@ -2,6 +2,7 @@
 // 以及人工日誌紀錄與 AI 自動分析彙整報告。
 import { NextRequest, NextResponse } from 'next/server'
 import { getSkill } from '@/lib/skills/registry'
+import { attachStaffEmail } from '@/lib/logs/staff-email'
 import { marketingCompany } from '@/lib/marketing/company'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { chainText } from '@/lib/ai/proxy-fallback'
@@ -38,6 +39,7 @@ export interface MarketingLogEntry {
   summary: string
   details?: Record<string, any>
   staff: string
+  staffEmail?: string | null
   userId?: string
   status?: string
   credits?: number
@@ -286,6 +288,7 @@ export async function GET(req: NextRequest) {
 
   // 依照時間倒序排列
   items.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+  await attachStaffEmail(c.admin, items)
 
   // 統計彙整
   let credits = 0

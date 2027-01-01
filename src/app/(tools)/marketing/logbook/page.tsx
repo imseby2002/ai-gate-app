@@ -20,6 +20,7 @@ interface LogItem {
   summary: string
   details?: Record<string, any>
   staff: string
+  staffEmail?: string | null
   userId?: string
   status?: string
   credits?: number
@@ -550,6 +551,7 @@ export default function MarketingLogbookPage() {
                         <span className="inline-flex items-center gap-1 text-xs text-indigo-700 bg-indigo-50/80 px-2 py-0.5 rounded-full font-medium">
                           <User className="h-3 w-3 text-indigo-500" />
                           {item.staff}
+                          {item.staffEmail && item.staffEmail !== item.staff && <span className="font-normal text-indigo-500/80">· {item.staffEmail}</span>}
                         </span>
                         <span className="text-xs text-gray-400">{dateStr}</span>
                         {item.editable && (
