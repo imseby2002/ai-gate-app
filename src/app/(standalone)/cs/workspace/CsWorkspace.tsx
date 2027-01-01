@@ -1669,9 +1669,8 @@ function Unit12CustomerService({
   async function loadInbox(targetKey?: string) {
     setInboxLoading(true)
     try {
-      const url = inboxPlatformFilter !== 'all'
-        ? `/api/marketing/cs-thread?industry=${ind}&platform=${inboxPlatformFilter}&limit=500`
-        : `/api/marketing/cs-thread?industry=${ind}&limit=500`
+      // 一律載入全部平台，平台晶片用用戶端過濾（切換即時、不必重打 API）
+      const url = `/api/marketing/cs-thread?industry=${ind}&limit=500`
       const res = await fetch(url)
       const d = await res.json()
       const convos: InboxConvo[] = d.conversations ?? []
@@ -1764,9 +1763,7 @@ function Unit12CustomerService({
     const refresh = async () => {
       if (document.visibilityState !== 'visible') return
       try {
-        const url = inboxPlatformFilter !== 'all'
-          ? `/api/marketing/cs-thread?industry=${ind}&platform=${inboxPlatformFilter}&limit=500`
-          : `/api/marketing/cs-thread?industry=${ind}&limit=500`
+        const url = `/api/marketing/cs-thread?industry=${ind}&limit=500`
         const res = await fetch(url)
         if (!res.ok || stopped) return
         const d = await res.json()
@@ -1777,7 +1774,7 @@ function Unit12CustomerService({
     const onVisible = () => { if (document.visibilityState === 'visible') void refresh() }
     document.addEventListener('visibilitychange', onVisible)
     return () => { stopped = true; clearInterval(timer); document.removeEventListener('visibilitychange', onVisible) }
-  }, [tab, inboxSearch, inboxPlatformFilter, ind])
+  }, [tab, inboxSearch, ind])
 
   useEffect(() => {
     const q = inboxSearch.trim()
@@ -1785,14 +1782,14 @@ function Unit12CustomerService({
     let cancelled = false
     const id = setTimeout(async () => {
       try {
-        const plat = inboxPlatformFilter !== 'all' ? `&platform=${inboxPlatformFilter}` : ''
-        const res = await fetch(`/api/marketing/cs-thread?industry=${ind}${plat}&q=${encodeURIComponent(q)}`)
+        // 搜尋一律跨全部平台，平台晶片用用戶端過濾（filteredConvos）
+        const res = await fetch(`/api/marketing/cs-thread?industry=${ind}&q=${encodeURIComponent(q)}`)
         const d = await res.json()
         if (!cancelled && res.ok) { setInboxSearchResults(d.conversations ?? []); setInboxSearchQ(q) }
       } catch { /* 保留本機篩選結果 */ }
     }, 400)
     return () => { cancelled = true; clearTimeout(id) }
-  }, [inboxSearch, inboxPlatformFilter, ind])
+  }, [inboxSearch, ind])
 
   // 從搜尋結果開啟對話：捲到最後一則符合的訊息
   async function loadOlderThreadBubbles() {
@@ -5182,8 +5179,10 @@ function Unit12CustomerService({
       {/* ── Tab: Inbox ────────────────────────────────────────────────────────── */}
       {tab === 'inbox' && (csFeatures && !csFeatures.inbox ? renderLockedUpgrade(t('unifiedInbox')) : (() => {
         const searchQ = inboxSearch.trim() && inboxSearchResults ? inboxSearchQ : ''
-        const filteredConvos = searchQ ? inboxSearchResults! : inboxConvos.filter(c => {
-          if (!inboxSearch.trim()) return true
+        const filteredConvos = (searchQ ? inboxSearchResults! : inboxConvos).filter(c => {
+          // 平台晶片改為用戶端即時過濾：切換平台不必重新向伺服器要資料（原本要等 15 秒輪詢才更新）
+          if (inboxPlatformFilter !== 'all' && c.platform !== inboxPlatformFilter) return false
+          if (searchQ || !inboxSearch.trim()) return true
           const q = inboxSearch.toLowerCase().trim()
           const name = (c.name || '').toLowerCase()
           const fromId = (c.from_id || '').toLowerCase()
