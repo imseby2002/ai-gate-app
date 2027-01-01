@@ -1,5 +1,6 @@
-import React, { Component, ErrorInfo, ReactNode } from 'react'
-import { View, Text, TouchableOpacity, StyleSheet, ScrollView } from 'react-native'
+import React, { Component, ErrorInfo, ReactNode, useEffect } from 'react'
+import { View, Text, TouchableOpacity, StyleSheet, ScrollView, AppState } from 'react-native'
+import * as Updates from 'expo-updates'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 import { StatusBar } from 'expo-status-bar'
 import { AuthProvider } from './src/context/AuthContext'
@@ -56,7 +57,35 @@ class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   }
 }
 
+// 開啟 App 與回到前景時檢查線上更新，有新版就下載並立即套用（不必再關掉重開兩次）
+let lastUpdateCheck = 0
+async function applyUpdateIfAvailable() {
+  if (__DEV__ || !Updates.isEnabled) return
+  const now = Date.now()
+  if (now - lastUpdateCheck < 60_000) return
+  lastUpdateCheck = now
+  try {
+    const check = await Updates.checkForUpdateAsync()
+    if (!check.isAvailable) return
+    const fetched = await Updates.fetchUpdateAsync()
+    if (fetched.isNew) await Updates.reloadAsync()
+  } catch (err) {
+    console.log('檢查線上更新失敗:', err)
+  }
+}
+
+function useAutoUpdate() {
+  useEffect(() => {
+    applyUpdateIfAvailable()
+    const sub = AppState.addEventListener('change', state => {
+      if (state === 'active') applyUpdateIfAvailable()
+    })
+    return () => sub.remove()
+  }, [])
+}
+
 export default function App() {
+  useAutoUpdate()
   return (
     <ErrorBoundary>
       <SafeAreaProvider>
