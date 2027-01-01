@@ -547,19 +547,38 @@ async function freshIvtHeaders(state, dir, day0) {
     }), 10_000, '報表頁查詢').catch(() => [{ result: false }])
     return !!r?.result
   }
-  const clickFilter = () => withTimeout(chrome.scripting.executeScript({
-    target: { tabId: state.tabId },
-    world: 'MAIN',
-    injectImmediately: true,
-    func: () => {
-      // 越南文可能是組合字（NFD），比對前先正規化
-      const txt = (x) => (x.textContent || '').normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase()
-      const all = Array.from(document.querySelectorAll('button, .el-button, [role="button"], a.btn, .btn'))
-      const el = all.find(x => txt(x) === 'lọc') || all.find(x => /^(lọc|tìm kiếm|filter)\b/.test(txt(x)))
-      if (el) el.click()
-      return !!el
-    },
-  }), 10_000, '按 Lọc').catch(() => {})
+  // 按頁面上的「Lọc」；回傳診斷（有沒有找到、是否停用、頁面上的按鈕文字），失敗時放進錯誤訊息
+  let lastClick = '未按'
+  const clickFilter = async () => {
+    const [r] = await withTimeout(chrome.scripting.executeScript({
+      target: { tabId: state.tabId },
+      world: 'MAIN',
+      injectImmediately: true,
+      func: () => {
+        // 越南文可能是組合字（NFD），比對前先正規化
+        const txt = (x) => (x.textContent || '').normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase()
+        const visible = (x) => !!(x.offsetWidth || x.offsetHeight || x.getClientRects().length)
+        const all = Array.from(document.querySelectorAll('button, .el-button, [role="button"], a.btn, .btn, input[type="submit"], input[type="button"]')).filter(visible)
+        const val = (x) => txt(x) || String(x.value || '').normalize('NFC').trim().toLowerCase()
+        const el = all.find(x => val(x) === 'lọc') || all.find(x => /^(lọc|tìm kiếm|tìm|filter|search)\b/.test(val(x)))
+        const names = all.map(val).filter(Boolean).slice(0, 12).join('|')
+        const loading = document.querySelectorAll('.el-loading-mask, .loading, .spinner, [class*="loading"]').length
+        if (!el) return { found: false, names, loading }
+        const disabled = !!(el.disabled || el.getAttribute('aria-disabled') === 'true' || el.classList.contains('is-disabled'))
+        if (!disabled) {
+          el.scrollIntoView({ block: 'center' })
+          for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window }))
+          el.click()
+        }
+        return { found: true, disabled, text: val(el), names, loading }
+      },
+    }), 10_000, '按 Lọc').catch((e) => [{ result: { error: String(e?.message || e).slice(0, 80) } }])
+    const d = r?.result || {}
+    lastClick = d.error ? `按 Lọc 失敗：${d.error}` : !d.found ? `找不到 Lọc 按鈕（頁面按鈕：${d.names || '無'}；載入中元素 ${d.loading}）` : d.disabled ? `Lọc 按鈕停用中（載入中元素 ${d.loading}）` : `已按「${d.text}」（載入中元素 ${d.loading}）`
+    return !!d.found && !d.disabled
+  }
+  // IVT 網頁最近 8 秒沒有新請求（清單載完、頁面閒置）
+  const pageIdle = () => { const last = ivtRecent[ivtRecent.length - 1]; return !last || Date.now() - last.at > 8000 }
 
   // 1. 分頁已經停在這張報表：直接用頁面路由重新查詢（最快）
   if (state.tabId) {
@@ -578,27 +597,28 @@ async function freshIvtHeaders(state, dir, day0) {
     }
   }
   // 2. 開啟（或換到）報表頁：報表頁第一次載入要先讀品項、倉庫等清單，可能要 1～2 分鐘
-  await setStatus(`執行中（IVT）：開啟 ${name} 報表頁，等 IVT 網頁查詢以取得簽章（第一次載入最多約 2 分半）`, true)
+  await setStatus(`執行中（IVT）：開啟 ${name} 報表頁，等 IVT 網頁查詢以取得簽章（第一次載入最多約 3 分半）`, true)
   if (state.tabId) await chrome.tabs.update(state.tabId, { url })
   else {
     state.tabId = (await chrome.tabs.create({ url, active: false })).id
     await chrome.tabs.update(state.tabId, { autoDiscardable: false }).catch(() => {})
   }
   let tries = 0
-  const hit = await waitHit(150, async (i, t) => {
-    // IVT 報表頁載入後不一定自動查詢：清單載完後每隔一段時間用路由重新查詢，並按「Lọc」
-    if (t.status === 'complete' && (i === 30 || i === 60 || i === 90 || i === 120)) {
-      tries++
-      await routeQuery()
-      await sleep(3000)
-      await clickFilter()
-    }
+  // IVT 報表頁載入後不一定自動查詢：等頁面清單載完（閒置）後按「Lọc」，沒反應就每 20 秒再試（最多 6 次），中間穿插路由重新查詢
+  let lastTry = 0
+  const hit = await waitHit(210, async (i, t) => {
+    if (t.status !== 'complete' || i < 15 || tries >= 6 || i - lastTry < 20) return
+    if (!pageIdle() && i < 90) return
+    tries++
+    lastTry = i
+    if (tries % 2 === 0) { await routeQuery(); await sleep(3000) }
+    await clickFilter()
   })
   if (hit) return hit
   const t = await chrome.tabs.get(state.tabId).catch(() => null)
   const seen = ivtRecent.filter(x => x.at >= startedAt).map(x => `${x.path}:${x.status}`).slice(-8).join('、') || '無'
   throw new Error(`等不到 IVT 報表請求（${name}），請確認在這個瀏覽器開 ivt.ipos.vn 報表頁可以正常查詢`
-    + `（分頁 ${String(t?.url || '—').replace('https://ivt.ipos.vn', '').slice(0, 60)}／${t?.status || '—'}；重新查詢 ${tries} 次；這段時間的 IVT 請求：${seen}）`)
+    + `（分頁 ${String(t?.url || '—').replace('https://ivt.ipos.vn', '').slice(0, 60)}／${t?.status || '—'}；重新查詢 ${tries} 次；最後一次：${lastClick}；這段時間的 IVT 請求：${seen}）`)
 }
 
 // 在 IVT 報表分頁裡發一個請求（與 IVT 網頁相同來源），單一請求最多 30 秒
