@@ -14,9 +14,10 @@ const RUN_HOUR_VN = 23, RUN_MIN_VN = 20
 const pending = new Map()
 chrome.webRequest.onBeforeSendHeaders.addListener(
   (d) => {
-    if (d.method !== 'GET') return
     const u = new URL(d.url)
     if (/\/auth\//.test(u.pathname)) return
+    fabiLog(u, d.method)
+    if (d.method !== 'GET') return
     const hs = d.requestHeaders || []
     const h = hs.find(x => x.name.toLowerCase() === 'access_token')
     if (!h?.value) return
@@ -55,6 +56,36 @@ chrome.webRequest.onCompleted.addListener(
   { urls: [`${API}/*`] },
 )
 chrome.webRequest.onErrorOccurred.addListener((d) => { pending.delete(d.requestId) }, { urls: [`${API}/*`] })
+
+// FABI 請求紀錄（匯出樣本用）：只記路徑與查詢參數（去掉權杖類參數），不記標頭
+const fabiWebLog = []
+const FABI_SECRET_PARAM = /token|secret|password|signature|session/i
+function fabiLog(u, method) {
+  const params = {}
+  for (const [k, v] of u.searchParams) if (!FABI_SECRET_PARAM.test(k)) params[k] = v
+  fabiWebLog.push({ at: new Date().toISOString(), method, path: u.pathname, params })
+  while (fabiWebLog.length > 100) fabiWebLog.shift()
+  chrome.storage.session.set({ fabiWebLog }).catch(() => {})
+}
+
+// FABI 樣本查詢：在使用者開著的 FABI 分頁裡，把最近看到的報表請求（排除已串接的門市營收、品項）各重送一次，回應遮罩後放進樣本
+const FABI_KNOWN = ['/api/v3/reports/sale-summary/stores', '/api/v3/reports/sale-summary/items']
+async function fabiProbe() {
+  const [tab] = await chrome.tabs.query({ url: 'https://fabi.ipos.vn/*' })
+  if (!tab) return { ok: false, error: '沒有開著的 FABI 分頁：請開 fabi.ipos.vn 要串接的報表頁並查詢一次' }
+  const auth = { ...(await chrome.storage.local.get(['token', 'hdrs', 'tokenAt'])), tabId: tab.id }
+  if (!auth.token) return { ok: false, error: '還沒取得 FABI 登入狀態：請在 FABI 報表頁查詢一次' }
+  const { fabiWebLog: saved } = await chrome.storage.session.get('fabiWebLog')
+  const log = fabiWebLog.length ? fabiWebLog : (saved || [])
+  const seen = new Map()
+  for (const x of log.slice().reverse()) if (x.method === 'GET' && /\/reports?\//.test(x.path) && !FABI_KNOWN.includes(x.path) && !seen.has(x.path)) seen.set(x.path, x)
+  const results = []
+  for (const x of [...seen.values()].slice(0, 6)) {
+    try { results.push({ key: x.path, status: 200, params: x.params, response: tpbClean(await fabiGet(auth, x.path, x.params, 0)) }) } catch (e) { results.push({ key: x.path, params: x.params, error: String(e?.message || e).slice(0, 200) }) }
+  }
+  if (!results.length) return { ok: false, error: '還沒看到新的 FABI 報表請求：請在 FABI 打開要串接的報表頁並查詢一次' }
+  return { ok: true, results }
+}
 
 // ── 排程 ───────────────────────────────────────────────────
 function nextRunAt() {
@@ -145,6 +176,11 @@ function keepAlive(on) {
 }
 chrome.runtime.onMessage.addListener((msg, _s, reply) => {
   if (msg?.type === 'run') { run('手動').then(r => reply(r)); return true }
+  if (msg?.type === 'fabi_probe') { fabiProbe().then(r => reply(r)).catch(e => reply({ ok: false, error: String(e?.message || e) })); return true }
+  if (msg?.type === 'fabi_weblog') {
+    chrome.storage.session.get('fabiWebLog').then(({ fabiWebLog: saved }) => reply({ ok: true, items: fabiWebLog.length ? fabiWebLog.slice() : (saved || []) })).catch(() => reply({ ok: true, items: fabiWebLog.slice() }))
+    return true
+  }
   if (msg?.type === 'tpb_probe') { tpbProbe().then(r => reply(r)).catch(e => reply({ ok: false, error: String(e?.message || e) })); return true }
   if (msg?.type === 'tpb_weblog') {
     chrome.storage.session.get('tpbWebLog').then(({ tpbWebLog: saved }) => reply({ ok: true, items: tpbWebLog.length ? tpbWebLog.slice() : (saved || []) })).catch(() => reply({ ok: true, items: tpbWebLog.slice() }))
