@@ -110,5 +110,23 @@ function domSnapshot() {
     id: String(el.id || '').slice(0, 80),
     textSample: mask((el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 200)),
   }))
-  return { title: document.title, matched: items.length, items }
+
+  // 校準「模擬打字＋按送出」用：抓輸入框（textarea / contenteditable）與看起來像送出鍵的按鈕
+  const inputCandidates = Array.from(document.querySelectorAll('textarea, [contenteditable="true"]')).slice(0, 10).map(el => ({
+    tag: el.tagName.toLowerCase(),
+    class: String(el.className || '').slice(0, 160),
+    id: String(el.id || '').slice(0, 80),
+    placeholder: String(el.getAttribute('placeholder') || '').slice(0, 80),
+    ariaLabel: String(el.getAttribute('aria-label') || '').slice(0, 80),
+  }))
+  const buttonCandidates = Array.from(document.querySelectorAll('button'))
+    .filter(el => /送出|傳送|send/i.test(el.textContent || '') || /send/i.test(el.className || ''))
+    .slice(0, 10).map(el => ({
+      tag: el.tagName.toLowerCase(),
+      class: String(el.className || '').slice(0, 160),
+      text: String(el.textContent || '').trim().slice(0, 40),
+      disabled: !!el.disabled,
+    }))
+
+  return { title: document.title, matched: items.length, items, inputCandidates, buttonCandidates }
 }
