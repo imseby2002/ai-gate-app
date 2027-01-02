@@ -13982,7 +13982,13 @@
       "read_repo_file": "Read a code file",
       "propose_code_change": "Proposed a code change",
       "list_recent_uploads": "Listed recent uploads",
-      "analyze_compliance_image": "Checked image compliance"
+      "analyze_compliance_image": "Checked image compliance",
+      "collect_prospect_leads": "Collected prospect leads",
+      "check_prospect_leads": "Checked lead collection",
+      "list_prospect_leads": "Listed contactable leads",
+      "send_prospect_emails": "Sent outreach emails",
+      "complete_task": "Completed a plan item",
+      "skip_task": "Skipped a plan item"
     },
     "phase": {
       "plan": "Planned next step",

@@ -13981,7 +13981,13 @@
       "read_repo_file": "讀取程式檔案",
       "propose_code_change": "提出程式修改",
       "list_recent_uploads": "查看最近上傳",
-      "analyze_compliance_image": "檢查圖片合規"
+      "analyze_compliance_image": "檢查圖片合規",
+      "collect_prospect_leads": "蒐集潛在客戶名單",
+      "check_prospect_leads": "查詢名單蒐集進度",
+      "list_prospect_leads": "列出可聯絡名單",
+      "send_prospect_emails": "寄開發信",
+      "complete_task": "完成工作項目",
+      "skip_task": "略過工作項目"
     },
     "phase": {
       "plan": "規劃下一步",

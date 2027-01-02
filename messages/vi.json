@@ -13982,7 +13982,13 @@
       "read_repo_file": "Đọc tệp mã",
       "propose_code_change": "Đề xuất sửa mã",
       "list_recent_uploads": "Xem tệp tải lên gần đây",
-      "analyze_compliance_image": "Kiểm tra tuân thủ hình ảnh"
+      "analyze_compliance_image": "Kiểm tra tuân thủ hình ảnh",
+      "collect_prospect_leads": "Thu thập danh sách khách tiềm năng",
+      "check_prospect_leads": "Kiểm tra tiến độ thu thập",
+      "list_prospect_leads": "Liệt kê danh sách có thể liên hệ",
+      "send_prospect_emails": "Gửi email tiếp cận",
+      "complete_task": "Hoàn thành hạng mục",
+      "skip_task": "Bỏ qua hạng mục"
     },
     "phase": {
       "plan": "Lên kế hoạch bước tiếp",
