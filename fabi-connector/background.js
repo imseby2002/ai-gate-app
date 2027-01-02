@@ -386,13 +386,29 @@ async function fabiGet(auth, path, params, retry = 2) {
     [res] = await fabiExec(auth, url)
   } catch (e) {
     if (retry > 0 && /逾時/.test(String(e?.message))) {
-      await setStatus(`執行中（FABI）：${name} 回應太慢，${retry === 2 ? 5 : 15} 秒後重試`, true)
-      await sleep(retry === 2 ? 5000 : 15000)
+      // 背景分頁可能被瀏覽器凍結（Edge 休眠索引標籤／記憶體節省），腳本一直不執行：重新載入 FABI 分頁喚醒後再試
+      await setStatus(`執行中（FABI）：${name} 沒有回應，重新載入 FABI 分頁後重試（剩 ${retry} 次）`, true)
+      await wakeFabiTab(auth)
       return fabiGet(auth, path, params, retry - 1)
     }
-    throw new Error(`FABI ${name} 請求逾時（已重試 2 次），FABI 伺服器可能暫時很慢；每小時會自動補跑`)
+    throw new Error(`FABI ${name} 請求逾時（已重新載入分頁重試 2 次）。可能是瀏覽器把背景分頁休眠了：Edge 請到 設定 → 系統與效能 → 休眠索引標籤，把 fabi.ipos.vn 加入「永不讓這些網站休眠」；每小時也會自動補跑`)
   }
   return fabiParse(auth, path, params, retry, res)
+}
+async function wakeFabiTab(auth) {
+  await chrome.tabs.update(auth.tabId, { autoDiscardable: false }).catch(() => {})
+  await chrome.tabs.reload(auth.tabId).catch(() => {})
+  for (let i = 0; i < 45; i++) {
+    await sleep(1000)
+    const t = await chrome.tabs.get(auth.tabId).catch(() => null)
+    if (!t) throw new Error('FABI 分頁被關閉了')
+    if (t.url && /\/login/.test(t.url) && i > 5) { const e = new Error('FABI 未登入或登入已過期，請在這個瀏覽器開 fabi.ipos.vn 登入一次'); e.authFailed = true; throw e }
+    if (t.status === 'complete' && i >= 3) break
+  }
+  // 重新載入後 FABI 網頁會送出新請求，沿用最新登入碼
+  const n = await chrome.storage.local.get(['token', 'hdrs', 'tokenAt'])
+  if (n.token) Object.assign(auth, n)
+  await sleep(2000)
 }
 function fabiExec(auth, url) {
   return withTimeout(chrome.scripting.executeScript({
