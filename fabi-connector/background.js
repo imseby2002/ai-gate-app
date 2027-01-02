@@ -377,9 +377,25 @@ async function ensureFabiAuth() {
 function fabiHeaders(auth) {
   return { fabi_type: 'pos-cms', 'x-client-type': 'web', 'accept-language': 'en', ...(auth.hdrs || {}), access_token: auth.token, 'x-client-timezone': String(VN_OFFSET_MS) }
 }
-async function fabiGet(auth, path, params, retry = 1) {
+// FABI 單一請求：頁面內 fetch 最多 40 秒；逾時或沒有回應自動重試（最多 2 次，間隔 5、15 秒）
+async function fabiGet(auth, path, params, retry = 2) {
   const url = `${/^https:/.test(path) ? path : API + path}?${new URLSearchParams(params).toString()}`
-  const [res] = await withTimeout(chrome.scripting.executeScript({
+  const name = path.split('/').pop()
+  let res
+  try {
+    [res] = await fabiExec(auth, url)
+  } catch (e) {
+    if (retry > 0 && /逾時/.test(String(e?.message))) {
+      await setStatus(`執行中（FABI）：${name} 回應太慢，${retry === 2 ? 5 : 15} 秒後重試`, true)
+      await sleep(retry === 2 ? 5000 : 15000)
+      return fabiGet(auth, path, params, retry - 1)
+    }
+    throw new Error(`FABI ${name} 請求逾時（已重試 2 次），FABI 伺服器可能暫時很慢；每小時會自動補跑`)
+  }
+  return fabiParse(auth, path, params, retry, res)
+}
+function fabiExec(auth, url) {
+  return withTimeout(chrome.scripting.executeScript({
     target: { tabId: auth.tabId },
     world: 'MAIN',
     // 與 FABI 網頁相同：不帶 Cookie（axios 預設）；若被拒再試一次帶 Cookie
@@ -387,8 +403,10 @@ async function fabiGet(auth, path, params, retry = 1) {
       const tries = []
       for (const credentials of ['omit', 'include']) {
         try {
-          const r = await fetch(u, { headers: h, credentials, cache: 'no-store' })
-          const text = await r.text()
+          const ctl = new AbortController()
+          const timer = setTimeout(() => ctl.abort(), 40_000)
+          let r, text
+          try { r = await fetch(u, { headers: h, credentials, cache: 'no-store', signal: ctl.signal }); text = await r.text() } finally { clearTimeout(timer) }
           if (r.ok) return { status: r.status, text, tries }
           tries.push(`${credentials}:${r.status}`)
           if (credentials === 'include') return { status: r.status, text, tries }
@@ -400,6 +418,8 @@ async function fabiGet(auth, path, params, retry = 1) {
     },
     args: [url, fabiHeaders(auth)],
   }), 90_000, 'FABI 報表請求')
+}
+async function fabiParse(auth, path, params, retry, res) {
   if (!res?.result) {
     // 沒有拿到結果：多半是 FABI 分頁在請求途中換頁（例如被導到登入頁）或被瀏覽器暫停
     const t = await chrome.tabs.get(auth.tabId).catch(() => null)
@@ -408,6 +428,12 @@ async function fabiGet(auth, path, params, retry = 1) {
     throw new Error(`FABI 沒有回應（${path.split('/').pop()}；分頁 ${t ? String(t.url || '').replace(/^https:\/\/[^/]+/, '').slice(0, 50) + '／' + t.status : '已關閉'}），請確認 FABI 分頁可以正常開啟報表`)
   }
   const { status, text, tries = [] } = res.result
+  // 連線中斷、逾時（status 0）或 FABI 伺服器錯誤（5xx）：等一下自動重試
+  if ((status === 0 || status >= 500) && retry > 0) {
+    await setStatus(`執行中（FABI）：${path.split('/').pop()} 回應 ${status || '中斷'}，${retry === 2 ? 5 : 15} 秒後重試`, true)
+    await sleep(retry === 2 ? 5000 : 15000)
+    return fabiGet(auth, path, params, retry - 1)
+  }
   let j = null
   try { j = JSON.parse(text) } catch { /* 非 JSON */ }
   if (status < 200 || status >= 300) {
