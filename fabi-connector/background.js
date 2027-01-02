@@ -258,7 +258,7 @@ async function runFabi(trigger, app, key, only) {
     for (const date of dates) {
       const r = await fetchDay(auth, date)
       const res = await appFetch(app, key, '/api/connector/pos/ingest', { method: 'POST', body: JSON.stringify(r) })
-      done.push(`${date}：${res.stores} 店 / Net ${Math.round(res.net).toLocaleString('vi-VN')}${res.unmapped?.length ? `（${res.unmapped.length} 店未對應）` : ''}`)
+      done.push(`${date}：${res.stores} 店 / Net ${Math.round(res.net).toLocaleString('vi-VN')}${r.payments ? ` / 付款方式 ${res.payments ?? 0} 筆${r.payments.check?.perStoreKept ? '' : '（逐店加總不符，只存全品牌）'}` : ' / 付款方式未取得'}${res.unmapped?.length ? `（${res.unmapped.length} 店未對應）` : ''}`)
       await setStatus(`${trigger}執行中（FABI）：已完成 ${done.length}/${dates.length} 天（最新 ${date}），請勿關閉 FABI 分頁`, true)
     }
   } finally {
@@ -453,7 +453,34 @@ async function fetchDay(auth, date) {
       partner_marketing_amount: it.partner_marketing_amount, commission_amount: it.commission_amount, deduct_tax_amount: it.deduct_tax_amount,
     }))
   }
-  return { date, stores: storeRows, items }
+  // 付款方式（B07）：先抓全品牌合計，再逐店抓；失敗不影響營收與品項
+  let payments = null
+  try {
+    const payParams = (extra) => ({ company_uid: auth.company_uid, start_date: start, end_date: end, by_days: 1, list_brand_uid: auth.brand_uid, store_open_at: 0, ...extra })
+    const slim = (list) => (list || []).map(p => ({
+      payment_method_id: p.payment_method_id, payment_method_name: p.payment_method_name, total_bill: p.total_bill, total_count: p.total_count,
+      total_amount: p.total_amount, total_payment_fee_amount: p.total_payment_fee_amount ?? p.payment_fee_amount,
+    }))
+    const brand = slim(await fabiGet(auth, '/api/v3/reports/sale-summary/payment-methods', payParams({})))
+    const perStore = {}
+    si = 0
+    for (const s of storeRows) {
+      si++
+      if (si === 1 || si % 5 === 0) await setStatus(`執行中（FABI）：${date} 付款方式 ${si}/${storeRows.length} 店`, true)
+      await sleep(300)
+      perStore[s.store_uid] = slim(await fabiGet(auth, '/api/v3/reports/sale-summary/payment-methods', payParams({ list_store_uid: s.store_uid })))
+    }
+    // 檢查：各店加總應等於全品牌；若每店都回全品牌數字（參數無效）就不存逐店
+    const sum = (list) => list.reduce((a, p) => a + (Number(p.total_amount) || 0), 0)
+    const brandTotal = sum(brand)
+    const storeTotal = Object.values(perStore).reduce((a, l) => a + sum(l), 0)
+    const ok = Object.keys(perStore).length <= 1 || Math.abs(storeTotal - brandTotal) <= Math.max(1000, brandTotal * 0.01)
+    payments = { brand, stores: ok ? perStore : null, check: { brandTotal, storeTotal, perStoreKept: ok } }
+  } catch (e) {
+    payments = null
+    console.warn('付款方式抓取失敗', e)
+  }
+  return { date, stores: storeRows, items, payments }
 }
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms))

@@ -64,7 +64,11 @@ export interface FabiStoreRow { store_uid: string; store_name: string; [k: strin
 export interface FabiItemRow { item_id: string; item_name: string; [k: string]: unknown }
 
 /** 寫入某一天的資料（覆蓋同一天），回傳摘要 */
-export async function ingestDay(admin: Admin, ownerId: string, date: string, stores: FabiStoreRow[], items: Record<string, FabiItemRow[]>) {
+export interface FabiPaymentRow { payment_method_id: string; payment_method_name?: string; [k: string]: unknown }
+/** payments：{ brand: 全品牌合計, stores: { [store_uid]: 各門市 } }；沒送（null）就不動既有付款方式資料 */
+export interface FabiPayments { brand: FabiPaymentRow[]; stores?: Record<string, FabiPaymentRow[]> | null }
+
+export async function ingestDay(admin: Admin, ownerId: string, date: string, stores: FabiStoreRow[], items: Record<string, FabiItemRow[]>, payments?: FabiPayments | null) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('日期格式錯誤')
   const validStores = stores.filter(s => s && t(s.store_uid, 64))
 
@@ -113,7 +117,32 @@ export async function ingestDay(admin: Admin, ownerId: string, date: string, sto
     }
   }
 
+  const payRows: Record<string, unknown>[] = []
+  if (payments && Array.isArray(payments.brand)) {
+    const push = (uid: string, list: FabiPaymentRow[]) => {
+      for (const p of list) {
+        const id = t(p?.payment_method_id, 80)
+        if (!id) continue
+        payRows.push({
+          owner_id: ownerId, source: 'fabi', sales_date: date, store_uid: uid, store_code: uid ? codeOf.get(uid) ?? null : null,
+          payment_method_id: id, payment_method_name: t(p.payment_method_name, 120) || id,
+          total_bill: Math.round(n(p.total_bill)), total_count: Math.round(n(p.total_count)), total_amount: n(p.total_amount),
+          payment_fee_amount: n(p.total_payment_fee_amount ?? p.payment_fee_amount), imported_at: new Date().toISOString(),
+        })
+      }
+    }
+    push('', payments.brand)
+    for (const [uid, list] of Object.entries(payments.stores ?? {})) if (Array.isArray(list)) push(t(uid, 64), list)
+  }
+
   // 覆蓋這一天
+  if (payments && Array.isArray(payments.brand)) {
+    await admin.from('pos_daily_payments').delete().eq('owner_id', ownerId).eq('source', 'fabi').eq('sales_date', date)
+    for (let i = 0; i < payRows.length; i += 1000) {
+      const { error } = await admin.from('pos_daily_payments').insert(payRows.slice(i, i + 1000))
+      if (error) throw new Error(`付款方式寫入失敗：${error.message}`)
+    }
+  }
   await admin.from('pos_daily_stores').delete().eq('owner_id', ownerId).eq('source', 'fabi').eq('sales_date', date)
   await admin.from('pos_daily_items').delete().eq('owner_id', ownerId).eq('source', 'fabi').eq('sales_date', date)
   if (storeRows.length) {
@@ -132,6 +161,7 @@ export async function ingestDay(admin: Admin, ownerId: string, date: string, sto
     date,
     stores: storeRows.length,
     items: itemRows.length,
+    payments: payRows.length,
     unmapped: storeRows.filter(r => !r.store_code).map(r => r.store_name),
     net: storeRows.reduce((a, r) => a + r.revenue_net, 0),
   }

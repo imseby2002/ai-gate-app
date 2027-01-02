@@ -29,6 +29,22 @@ export async function GET(req: NextRequest) {
     }
     return NextResponse.json({ from, to, rows: all })
   }
+  if (sp.get('view') === 'payments') {
+    const re = /^\d{4}-\d{2}-\d{2}$/
+    const to = re.test(sp.get('to') ?? '') ? String(sp.get('to')) : vnDate()
+    const from = re.test(sp.get('from') ?? '') ? String(sp.get('from')) : to
+    const rows: unknown[] = []
+    for (let off = 0; off < 50000; off += 1000) {
+      const r = await c.admin.from('pos_daily_payments')
+        .select('sales_date, store_uid, store_code, payment_method_id, payment_method_name, total_bill, total_count, total_amount, payment_fee_amount')
+        .eq('owner_id', c.ownerId).eq('source', 'fabi').gte('sales_date', from).lte('sales_date', to)
+        .order('sales_date').order('store_uid').order('payment_method_id').range(off, off + 999)
+      if (r.error) return NextResponse.json({ error: r.error.message }, { status: 500 })
+      rows.push(...(r.data ?? []))
+      if (!r.data || r.data.length < 1000) break
+    }
+    return NextResponse.json({ from, to, rows })
+  }
   if (sp.get('view') === 'items') {
     const re = /^\d{4}-\d{2}-\d{2}$/
     const to = re.test(sp.get('to') ?? '') ? String(sp.get('to')) : vnDate()
