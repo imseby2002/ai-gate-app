@@ -258,7 +258,7 @@ async function runFabi(trigger, app, key, only) {
     for (const date of dates) {
       const r = await fetchDay(auth, date)
       const res = await appFetch(app, key, '/api/connector/pos/ingest', { method: 'POST', body: JSON.stringify(r) })
-      done.push(`${date}：${res.stores} 店 / Net ${Math.round(res.net).toLocaleString('vi-VN')}${r.payments ? ` / 付款方式 ${res.payments ?? 0} 筆${r.payments.check?.perStoreKept ? '' : '（逐店加總不符，只存全品牌）'}` : ' / 付款方式未取得'}${res.unmapped?.length ? `（${res.unmapped.length} 店未對應）` : ''}`)
+      done.push(`${date}：${res.stores} 店 / Net ${Math.round(res.net).toLocaleString('vi-VN')}${r.payments ? ` / 付款方式 ${res.payments ?? 0} 筆${r.payments.check?.perStoreKept ? '' : '（逐店加總不符，只存全品牌）'}` : ` / 付款方式未取得（${r.payError || '原因不明'}）`}${res.unmapped?.length ? `（${res.unmapped.length} 店未對應）` : ''}`)
       await setStatus(`${trigger}執行中（FABI）：已完成 ${done.length}/${dates.length} 天（最新 ${date}），請勿關閉 FABI 分頁`, true)
     }
   } finally {
@@ -505,7 +505,7 @@ async function fetchDay(auth, date) {
     }))
   }
   // 付款方式（B07）：先抓全品牌合計，再逐店抓；失敗不影響營收與品項
-  let payments = null
+  let payments = null, payError = ''
   try {
     const payParams = (extra) => ({ company_uid: auth.company_uid, start_date: start, end_date: end, by_days: 1, list_brand_uid: auth.brand_uid, store_open_at: 0, ...extra })
     const slim = (list) => (list || []).map(p => ({
@@ -529,9 +529,9 @@ async function fetchDay(auth, date) {
     payments = { brand, stores: ok ? perStore : null, check: { brandTotal, storeTotal, perStoreKept: ok } }
   } catch (e) {
     payments = null
-    console.warn('付款方式抓取失敗', e)
+    payError = String(e?.message || e).slice(0, 160)
   }
-  return { date, stores: storeRows, items, payments }
+  return { date, stores: storeRows, items, payments, payError }
 }
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms))
