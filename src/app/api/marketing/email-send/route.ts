@@ -29,6 +29,8 @@ export async function POST(req: NextRequest) {
     groups = {},
     defaultSubject = '行銷訊息',
     defaultBody = '',
+    skipSent = false,
+    skipGroup = '',
   } = body
 
   // 寄件人統一由系統環境變數決定，忽略前端傳入的值
@@ -52,13 +54,30 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: '目前方案未開放 Email 行銷，請升級至 PRO 以上', plan }, { status: 403 })
     }
     // 依實際寄送量扣點：Resend 每封成本 × 方案倍率
-    const insufficient = await precheckUsage(user.id, EMAIL_SEND_COST * recipients.length)
+    const insufficient = await precheckUsage(user.id, EMAIL_SEND_COST * (recipients as unknown[]).length)
     if (insufficient) return NextResponse.json(insufficient, { status: 402 })
   }
 
   const results: { email: string; group: string; ok: boolean; id?: string; error?: string }[] = []
   type Recipient = { email: string; group?: string; name?: string }
-  const rows = (recipients as Recipient[]).map(r => {
+  // 同一批去重；skipSent 時略過 30 天內已寄成功（未失敗／退信）的地址
+  const seen = new Set<string>()
+  let list = (recipients as Recipient[]).filter(r => {
+    const k = String(r.email ?? '').trim().toLowerCase()
+    if (!k || seen.has(k)) return false
+    seen.add(k); return true
+  })
+  let skipped = (recipients as Recipient[]).length - list.length
+  // skipSent：略過任何已寄成功的；skipGroup：只略過已寄過「這一組」（例如追蹤信）的
+  if ((skipSent || skipGroup) && !user.isCron) {
+    const sent = await sentEmailSet(user.id, list.map(r => r.email), skipSent ? undefined : String(skipGroup))
+    const before = list.length
+    list = list.filter(r => !sent.has(r.email.trim().toLowerCase()))
+    skipped += before - list.length
+  }
+  if (list.length === 0) return NextResponse.json({ total: 0, success: 0, skipped, results: [] })
+
+  const rows = list.map(r => {
     const group = r.group ?? 'default'
     const tpl = groups[group] ?? groups['default']
     return { r, group, subject: (tpl?.subject || defaultSubject) as string, body: (tpl?.body || defaultBody) as string }
@@ -113,5 +132,23 @@ export async function POST(req: NextRequest) {
   if (success > 0 && !user.isCron) {
     await chargeUsage(user.id, EMAIL_SEND_COST * success, `[marketing] 行銷 Email 寄送 ${success} 封`)
   }
-  return NextResponse.json({ total: results.length, success, results })
+  return NextResponse.json({ total: results.length, success, skipped, results })
+}
+
+/** 30 天內已寄成功（未失敗／退信／檢舉／封鎖）的地址（小寫） */
+async function sentEmailSet(userId: string, emails: string[], grp?: string): Promise<Set<string>> {
+  const out = new Set<string>()
+  if (emails.length === 0) return out
+  const since = new Date(Date.now() - 30 * 86400_000).toISOString()
+  const admin = createAdminClient()
+  for (let i = 0; i < emails.length; i += 200) {
+    let q = admin.from('email_sends').select('email')
+      .eq('user_id', userId).gte('created_at', since)
+      .not('status', 'in', '(failed,bounced,complained,suppressed)')
+      .in('email', emails.slice(i, i + 200))
+    if (grp) q = q.eq('grp', grp)
+    const { data } = await q
+    for (const r of data ?? []) out.add(String(r.email).trim().toLowerCase())
+  }
+  return out
 }

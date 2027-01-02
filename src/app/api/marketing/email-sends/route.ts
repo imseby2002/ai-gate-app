@@ -13,7 +13,7 @@ export async function GET(req: NextRequest) {
   const days = Math.min(Math.max(Number(req.nextUrl.searchParams.get('days')) || 30, 1), 365)
   const since = new Date(Date.now() - days * 86400_000).toISOString()
   const { data, error } = await supabase.from('email_sends')
-    .select('id, email, name, subject, status, error, open_count, click_count, last_link, delivered_at, opened_at, clicked_at, bounced_at, created_at')
+    .select('id, email, name, grp, subject, status, error, open_count, click_count, last_link, delivered_at, opened_at, clicked_at, bounced_at, created_at')
     .eq('user_id', user.id).gte('created_at', since)
     .order('created_at', { ascending: false }).limit(1000)
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })

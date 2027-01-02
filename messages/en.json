@@ -3322,7 +3322,17 @@
       "hasEmail": "{count} with email",
       "sending": "Sending…",
       "sendN": "Send {count}",
-      "subjectPrefix": "Subject: "
+      "subjectPrefix": "Subject: ",
+      "skippedSent": "{count} already sent, skipped",
+      "followupTag": "follow-up",
+      "followupTemplate": "Follow-up template (to already-sent, not bounced; once each)",
+      "followupNone": "No follow-up",
+      "followupLabel": "Follow-up: {name}",
+      "followupSendN": "Send follow-up ({count})",
+      "list_all": "All",
+      "list_unsent": "Not sent",
+      "list_sent": "Sent",
+      "notSent": "Not sent"
     },
     "res": {
       "success": "✓ {n} succeeded",

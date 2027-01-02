@@ -3322,7 +3322,17 @@
       "hasEmail": "{count} có Email",
       "sending": "Đang gửi…",
       "sendN": "Gửi {count}",
-      "subjectPrefix": "Tiêu đề: "
+      "subjectPrefix": "Tiêu đề: ",
+      "skippedSent": "Bỏ qua {count} địa chỉ đã gửi",
+      "followupTag": "theo dõi",
+      "followupTemplate": "Mẫu thư theo dõi (gửi cho người đã nhận, mỗi người một lần)",
+      "followupNone": "Không gửi thư theo dõi",
+      "followupLabel": "Thư theo dõi: {name}",
+      "followupSendN": "Gửi thư theo dõi ({count})",
+      "list_all": "Tất cả",
+      "list_unsent": "Chưa gửi",
+      "list_sent": "Đã gửi",
+      "notSent": "Chưa gửi"
     },
     "res": {
       "success": "✓ {n} thành công",

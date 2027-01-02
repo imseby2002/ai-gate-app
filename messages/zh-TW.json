@@ -3322,7 +3322,17 @@
       "hasEmail": "{count} 個有 Email",
       "sending": "寄送中…",
       "sendN": "寄送 {count} 封",
-      "subjectPrefix": "主旨："
+      "subjectPrefix": "主旨：",
+      "skippedSent": "已略過 {count} 個已寄成功",
+      "followupTag": "追蹤",
+      "followupTemplate": "追蹤信模板（寄給已寄過、未退信的，每人一次）",
+      "followupNone": "不寄追蹤信",
+      "followupLabel": "追蹤信：{name}",
+      "followupSendN": "寄追蹤信 {count} 封",
+      "list_all": "全部",
+      "list_unsent": "未寄過",
+      "list_sent": "已寄過",
+      "notSent": "未寄"
     },
     "res": {
       "success": "✓ 成功 {n}",
