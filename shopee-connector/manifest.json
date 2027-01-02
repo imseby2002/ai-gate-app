@@ -1,0 +1,75 @@
+{
+  "manifest_version": 3,
+  "name": "AI-GATE 蝦皮連接器",
+  "version": "0.4.2",
+  "description": "沿用你已登入的蝦皮賣家中心，讀取聊天室對話清單（每個對話的最後一則）送到 AI-GATE 收件匣，純讀取、尚未自動回覆。",
+  "permissions": [
+    "storage",
+    "webRequest",
+    "tabs",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://*.im-tourist.com/*",
+    "https://*.vercel.app/*",
+    "https://seller.shopee.tw/*",
+    "https://banhang.shopee.vn/*",
+    "https://seller.shopee.vn/*",
+    "https://seller.shopee.co.id/*",
+    "https://seller.shopee.ph/*",
+    "https://seller.shopee.com.my/*",
+    "https://seller.shopee.co.th/*",
+    "https://seller.shopee.sg/*",
+    "https://seller.shopee.com.br/*",
+    "https://seller.shopee.com.mx/*",
+    "https://seller.shopee.com.co/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "AI-GATE 蝦皮連接器",
+    "default_popup": "options.html"
+  },
+  "options_page": "options.html",
+  "icons": {
+    "128": "icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://seller.shopee.tw/*",
+        "https://banhang.shopee.vn/*",
+        "https://seller.shopee.vn/*",
+        "https://seller.shopee.co.id/*",
+        "https://seller.shopee.ph/*",
+        "https://seller.shopee.com.my/*",
+        "https://seller.shopee.co.th/*",
+        "https://seller.shopee.sg/*",
+        "https://seller.shopee.com.br/*",
+        "https://seller.shopee.com.mx/*",
+        "https://seller.shopee.com.co/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_start"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["inject.js"],
+      "matches": [
+        "https://seller.shopee.tw/*",
+        "https://banhang.shopee.vn/*",
+        "https://seller.shopee.vn/*",
+        "https://seller.shopee.co.id/*",
+        "https://seller.shopee.ph/*",
+        "https://seller.shopee.com.my/*",
+        "https://seller.shopee.co.th/*",
+        "https://seller.shopee.sg/*",
+        "https://seller.shopee.com.br/*",
+        "https://seller.shopee.com.mx/*",
+        "https://seller.shopee.com.co/*"
+      ]
+    }
+  ]
+}
