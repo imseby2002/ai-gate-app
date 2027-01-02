@@ -9,6 +9,7 @@ import { listCalendarEventsTool, createCalendarEventTool, summarizeInboxTool } f
 import { readRepoFileTool, proposeCodeChangeTool } from '../tools/code_agent'
 import { listRecentUploadsTool, analyzeComplianceImageTool } from '../tools/compliance'
 import { MARKETING_EXECUTION_TOOLS } from '../tools/mission'
+import { LEAD_TOOLS } from '../tools/leads'
 import type { AgentToolDef } from '../types'
 
 const collectTool = createInternalApiTool(
@@ -111,6 +112,7 @@ export const ROLE_TOOL_SETS: Record<string, Record<string, AgentToolDef>> = {
   'lead-gen': {
     [collectTool.id]: collectTool,
     [copyTool.id]: copyTool,
+    ...LEAD_TOOLS,
   },
   'marketing-officer': {
     [collectTool.id]: collectTool,
@@ -145,6 +147,7 @@ export const ROLE_TOOL_SETS: Record<string, Record<string, AgentToolDef>> = {
   'sales-intake': {
     [copyTool.id]: copyTool,
     [sendCustomerMessageTool.id]: sendCustomerMessageTool,
+    ...LEAD_TOOLS,
   },
   'product-visual': {
     [imageScriptTool.id]: imageScriptTool,
