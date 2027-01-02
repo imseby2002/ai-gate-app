@@ -145,25 +145,28 @@ function domSnapshot() {
     }
   }
 
-  // 校準「自動切換對話」用：找左側對話清單的重複列結構（同一個父層底下一堆 class 相同的子元素）
+  // 校準「自動切換對話」用：找左側對話清單的重複列結構（同一個父層底下一堆同標籤的子元素，
+  // 不要求 class 完全相同——虛擬捲動清單常常每列多一個狀態 class）
   const listRows = []
-  const seenParents = new Set()
-  for (const el of document.querySelectorAll('div')) {
-    const cls = el.className
-    if (!cls || typeof cls !== 'string' || !cls.trim()) continue
-    const parent = el.parentElement
-    if (!parent || seenParents.has(parent)) continue
-    const siblings = Array.from(parent.children).filter(c => c.className === cls)
-    if (siblings.length >= 5) {
-      seenParents.add(parent)
-      listRows.push({
-        parentClass: String(parent.className || '').slice(0, 140),
-        rowClass: String(cls).slice(0, 140),
-        count: siblings.length,
-        sampleText: mask((siblings[0].textContent || '').replace(/\s+/g, ' ').trim().slice(0, 150)),
-      })
-    }
+  for (const parent of document.querySelectorAll('*')) {
+    const children = Array.from(parent.children)
+    if (children.length < 6) continue
+    const tag = children[0].tagName
+    if (!children.every(c => c.tagName === tag)) continue
+    const totalText = children.reduce((s, c) => s + (c.textContent || '').trim().length, 0)
+    if (totalText < 30) continue
+    listRows.push({
+      parentTag: parent.tagName.toLowerCase(),
+      parentClass: String(parent.className || '').slice(0, 120),
+      childTag: tag.toLowerCase(),
+      childClass0: String(children[0].className || '').slice(0, 140),
+      childClass1: String(children[1].className || '').slice(0, 140),
+      count: children.length,
+      sample0: mask((children[0].textContent || '').replace(/\s+/g, ' ').trim().slice(0, 150)),
+      sample1: mask((children[1].textContent || '').replace(/\s+/g, ' ').trim().slice(0, 150)),
+    })
   }
+  listRows.sort((a, b) => b.count - a.count)
 
   return { title: document.title, matched: items.length, items, inputCandidates, buttonCandidates, nearInput, listRows: listRows.slice(0, 15) }
 }
