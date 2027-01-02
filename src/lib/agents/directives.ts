@@ -5,7 +5,7 @@
 //   2. 依 AI Agent 方案的同時執行上限啟動子任務（startMissionExecution）
 //   3. 子任務失敗或暫停時通知真人（不自動加碼或改派）
 //   4. 定期彙整報告、全部子任務結束時結案
-// 計畫書階段不建立新角色：現有角色不適合的工作列在 new_role_suggestions；第二階段的成效檢討（directive-review.ts）才會建立自訂角色。
+// 計畫書可用 new_role 定義新的自訂角色（只能挑既有工具），董事長核准計畫書時才建立；成效檢討（directive-review.ts）也可再建。
 import { chainText } from '@/lib/ai/proxy-fallback'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getCompanyContextMd } from '@/lib/company/profile'
@@ -13,6 +13,8 @@ import { deductCredits, getBalance } from '@/lib/skills/billing'
 import { getModuleEntitlements } from '@/lib/module-plans/entitlements'
 import { notifyHuman } from './notify'
 import { buildMarketingInventory, extractJson, generateMissionPlan, startMissionExecution, type MissionKpi, type MissionRow } from './missions'
+import { CUSTOM_ROLE_TOOL_REGISTRY } from './roles'
+import { createCustomRole } from './directive-review'
 
 type Admin = ReturnType<typeof createAdminClient>
 
@@ -28,6 +30,8 @@ const TERMINAL_MISSION_STATUSES = ['completed', 'cancelled', 'failed']
 export interface DirectiveObjective {
   key: string
   role_id: string
+  /** 現有角色都不適合時，總經理定義的新自訂角色；核准計畫書時建立並寫回 role_id */
+  new_role?: { name: string; description: string; tool_ids: string[] }
   objective: string
   why: string
   budget_amount: number
@@ -101,6 +105,19 @@ export async function assertDirectiveEntitled(userId: string): Promise<void> {
   if (!features.enabled || features.roleLimit !== Infinity) throw new Error('總經理 Agent 需 AI Agent PRO 以上方案')
 }
 
+function customToolList(): string {
+  return Object.values(CUSTOM_ROLE_TOOL_REGISTRY).map(t => `- ${t.id}：${t.description.slice(0, 100)}`).join('\n')
+}
+
+function parseNewRole(raw: unknown): DirectiveObjective['new_role'] | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  const name = String(r.name ?? '').trim().slice(0, 40)
+  const toolIds = (Array.isArray(r.tool_ids) ? r.tool_ids : []).map(String).filter(id => CUSTOM_ROLE_TOOL_REGISTRY[id])
+  if (!name || !toolIds.length) return null
+  return { name, description: String(r.description ?? '').trim().slice(0, 1500), tool_ids: [...new Set(toolIds)] }
+}
+
 /** 產出（或依回饋重新產出）董事會計畫書，設為 plan_ready */
 export async function generateDirectivePlan(directiveId: string): Promise<DirectiveRow> {
   const admin = createAdminClient()
@@ -125,7 +142,7 @@ export async function generateDirectivePlan(directiveId: string): Promise<Direct
       '4. 子目標預算總和加上預備金不可超過總預算；總預算為 0 時只能用內部資源與免費管道，各子目標預算都填 0。子目標期限不可晚於總期限。\n' +
       '5. 只能依公司資料與資源盤點規劃，不可編造數字、客戶、合作對象或不存在的資源；KPI 要可量測並寫出資料來源，估算要寫依據。\n' +
       '6. 一定要真人親自做的事（開帳號、簽約、付款、拍攝、提供未串接的數據）列在 human_actions。\n' +
-      '7. 現有角色都做不了的工作，不要硬塞給不適合的角色，列在 new_role_suggestions（計畫書階段不建立新角色；執行後的成效檢討才會視需要用既有工具組成新角色）。\n' +
+      '7. 現有角色都做不了的工作，不要硬塞給不適合的角色：該子目標不填 role_id，改填 new_role（name、description、tool_ids），用下方「可用工具」組成新的自訂角色，董事長核准後自動建立。tool_ids 只能從清單挑，至少一個。真的沒有工具能做的才列在 new_role_suggestions。\n' +
       '8. 只輸出 JSON，不要 markdown 圍欄或其他文字；字串內不可出現未跳脫的雙引號（改用「」）。文字精簡。'
 
     const shape = `{
@@ -134,12 +151,12 @@ export async function generateDirectivePlan(directiveId: string): Promise<Direct
   "summary": "三到五句的計畫摘要",
   "feasibility": { "verdict": "realistic|stretch|unrealistic", "reason": "判斷依據", "adjusted_target": "不切實際時的修正目標，否則空字串" },
   "objectives": [
-    { "key": "O1", "role_id": "清單中的角色 id", "objective": "交給該角色的完整任務說明", "why": "為什麼派給這個角色",
+    { "key": "O1", "role_id": "清單中的角色 id（用 new_role 時填空字串）", "new_role": null, "objective": "交給該角色的完整任務說明", "why": "為什麼派給這個角色",
       "budget_amount": 0, "deadline": "YYYY-MM-DD", "kpis": [ { "name": "KPI 名稱", "target": 0, "unit": "單位" } ] }
   ],
   "budget": { "currency": "${directive.budget_currency}", "total": ${Number(directive.budget_amount) || 0}, "reserve": 0 },
   "human_actions": ["需要老闆或員工親自完成的事項"],
-  "new_role_suggestions": [ { "name": "建議的新角色", "why": "現有角色為何做不到" } ],
+  "new_role_suggestions": [ { "name": "建議的新角色", "why": "現有工具為何都做不到" } ],
   "risks": [ { "risk": "風險", "mitigation": "因應" } ],
   "report_cadence_days": ${DEFAULT_REPORT_DAYS}
 }`
@@ -151,6 +168,7 @@ export async function generateDirectivePlan(directiveId: string): Promise<Direct
       `總期限：${directive.deadline ?? '（未指定，請依指示自行建議並寫在各子目標）'}\n` +
       (directive.plan_feedback ? `\n董事長對上一版計畫的修改意見（務必採納）：${directive.plan_feedback}\n` : '') +
       `\n可指派的 AI 專員角色：\n${roles.map(r => `- ${r.id}｜${r.label}｜${r.description}`).join('\n')}\n` +
+      `\n可用工具（new_role.tool_ids 只能從這裡挑；new_role 格式：{ "name": "角色名稱", "description": "職責", "tool_ids": ["工具 id"] }）：\n${customToolList()}\n` +
       `\n公司知識庫：\n${companyMd.slice(0, 6000) || '（尚未建立）'}\n` +
       `\n行銷資源盤點：\n${JSON.stringify(inventory).slice(0, 6000)}\n` +
       `\n請依下列 JSON 結構輸出董事會計畫書：\n${shape}`
@@ -165,11 +183,13 @@ export async function generateDirectivePlan(directiveId: string): Promise<Direct
     const plan = extractJson(res.text)
     const roleIds = new Set(roles.map(r => r.id))
     const objectives: DirectiveObjective[] = (Array.isArray(plan.objectives) ? plan.objectives as Record<string, unknown>[] : [])
-      .filter(o => roleIds.has(String(o.role_id ?? '')) && String(o.objective ?? '').trim())
+      .map(o => ({ ...o, new_role: roleIds.has(String(o.role_id ?? '')) ? null : parseNewRole(o.new_role) }) as Record<string, unknown> & { new_role: DirectiveObjective['new_role'] | null })
+      .filter(o => (roleIds.has(String(o.role_id ?? '')) || o.new_role) && String(o.objective ?? '').trim())
       .slice(0, DIRECTIVE_MAX_OBJECTIVES)
       .map((o, i) => ({
         key: String(o.key ?? `O${i + 1}`),
-        role_id: String(o.role_id),
+        role_id: o.new_role ? '' : String(o.role_id),
+        ...(o.new_role ? { new_role: o.new_role } : {}),
         objective: String(o.objective).trim(),
         why: String(o.why ?? ''),
         budget_amount: Math.max(0, Number(o.budget_amount) || 0),
@@ -209,6 +229,13 @@ export async function approveDirective(directive: DirectiveRow): Promise<number>
   await assertDirectiveEntitled(directive.user_id)
 
   const admin = createAdminClient()
+  // 計畫書定義的新自訂角色：核准時建立，寫回 role_id
+  for (const o of objectives) {
+    if (o.new_role && !o.role_id) o.role_id = await createCustomRole(admin, directive, o.new_role)
+  }
+  if (objectives.some(o => o.new_role)) {
+    await admin.from('agent_directives').update({ plan: { ...directive.plan, objectives } }).eq('id', directive.id)
+  }
   const roleIds = [...new Set(objectives.map(o => o.role_id))]
   const { error: roleErr } = await admin.from('user_agent_roles').upsert(
     roleIds.map(role_id => ({ user_id: directive.user_id, role_id, enabled: true, enabled_by: directive.user_id })),

@@ -15,6 +15,7 @@ const CURRENCIES = ['TWD', 'USD', 'VND']
 interface Objective {
   key: string
   role_id: string
+  new_role?: { name: string; description: string; tool_ids: string[] }
   objective: string
   why: string
   budget_amount: number
@@ -215,7 +216,7 @@ export default function DirectivesPanel() {
                     <div key={o.key} className="rounded-md border p-3 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <Badge variant="secondary">{o.key}</Badge>
-                        <span className="font-medium">{roleLabel(o.role_id)}</span>
+                        <span className="font-medium">{o.new_role && !o.role_id ? t('newRole', { name: o.new_role.name }) : roleLabel(o.role_id)}</span>
                         <span className="text-muted-foreground">{t('objBudget', { amount: o.budget_amount, currency: d.budget_currency })}{o.deadline ? ` · ${o.deadline}` : ''}</span>
                       </div>
                       <p className="whitespace-pre-wrap">{o.objective}</p>

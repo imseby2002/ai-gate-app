@@ -14498,7 +14498,8 @@
     "action_reallocate": "Phân bổ lại ngân sách",
     "action_replan": "Lập lại kế hoạch",
     "action_cancel": "Hủy nhiệm vụ con",
-    "action_new_objective": "Thêm mục tiêu con"
+    "action_new_objective": "Thêm mục tiêu con",
+    "newRole": "Agent mới: {name}"
   },
   "LogProgress": {
     "button": "Phân tích tiến độ nhân viên",

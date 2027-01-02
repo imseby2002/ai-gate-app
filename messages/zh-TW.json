@@ -14497,7 +14497,8 @@
     "action_reallocate": "預算重分配",
     "action_replan": "重新規劃",
     "action_cancel": "取消子任務",
-    "action_new_objective": "新增子目標"
+    "action_new_objective": "新增子目標",
+    "newRole": "新建角色：{name}"
   },
   "LogProgress": {
     "button": "員工進度分析",

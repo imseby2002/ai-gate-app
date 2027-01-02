@@ -14498,7 +14498,8 @@
     "action_reallocate": "Budget reallocation",
     "action_replan": "Replan",
     "action_cancel": "Cancel sub-task",
-    "action_new_objective": "New sub-goal"
+    "action_new_objective": "New sub-goal",
+    "newRole": "New agent: {name}"
   },
   "LogProgress": {
     "button": "Staff progress",
