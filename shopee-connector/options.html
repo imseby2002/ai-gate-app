@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-TW">
+<head>
+<meta charset="utf-8" />
+<title>AI-GATE 蝦皮連接器</title>
+<style>
+  body { font-family: system-ui, "Microsoft JhengHei", sans-serif; width: 380px; padding: 14px; margin: 0; color: #111; }
+  h1 { font-size: 15px; margin: 0 0 8px; }
+  label { display: block; font-size: 12px; color: #555; margin-top: 10px; }
+  input { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid #ccc; border-radius: 6px; font-size: 13px; }
+  .row { display: flex; gap: 8px; margin-top: 12px; }
+  button { flex: 1; padding: 7px; border: 0; border-radius: 6px; background: #ee4d2d; color: #fff; font-size: 13px; cursor: pointer; }
+  button.alt { background: #e5e7eb; color: #111; }
+  .status { margin-top: 12px; font-size: 12px; white-space: pre-wrap; background: #f9fafb; border: 1px solid #eee; border-radius: 6px; padding: 8px; min-height: 40px; }
+  .ok { color: #047857; } .bad { color: #b91c1c; }
+  .hint { font-size: 11px; color: #777; margin-top: 8px; line-height: 1.5; }
+</style>
+</head>
+<body>
+  <h1>AI-GATE 蝦皮連接器（擷取階段）</h1>
+  <label>系統網址</label>
+  <input id="appUrl" placeholder="https://your-ai-gate-domain" />
+  <label>配對碼（在系統「蝦皮連接器」頁產生）</label>
+  <input id="pairCode" placeholder="XXXX-XXXX" />
+  <div class="row"><button id="pair">配對</button></div>
+  <h1 style="margin-top:16px">擷取樣本</h1>
+  <div class="hint">在這個瀏覽器打開蝦皮賣家中心，進到聊天室頁面點開一兩個對話，再按下面按鈕。會把看到的網路請求（已遮罩帳號/權杖）與目前畫面上疑似聊天室的文字片段送到 AI-GATE，用來校準之後的聊天室擷取，這一版本身不會讀取完整訊息或自動回覆。</div>
+  <div class="row"><button id="export" class="alt">匯出樣本</button></div>
+  <div class="row"><button id="clear" class="alt">清空已記錄的請求</button></div>
+  <div id="status" class="status">—</div>
+  <script src="options.js"></script>
+</body>
+</html>

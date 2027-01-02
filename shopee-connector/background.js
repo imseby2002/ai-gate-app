@@ -1,0 +1,98 @@
+// AI-GATE 蝦皮連接器（瀏覽器擴充套件）— 第一版：只做「擷取樣本」
+// 不登入、不存帳密：沿用你在這個瀏覽器自己登入蝦皮賣家中心的狀態。
+// 目的：先看清楚賣家中心聊天室實際怎麼發請求／怎麼排版，校準好之後才寫真正的聊天室擷取。
+// 這一版不會讀取或送出任何聊天訊息內容，只記「往哪個網址、用什麼方法、帶哪些參數」（參數中長數字與權杖類一律遮罩）。
+
+const SELLER_HOSTS = [
+  'seller.shopee.tw', 'banhang.shopee.vn', 'seller.shopee.vn', 'seller.shopee.co.id',
+  'seller.shopee.ph', 'seller.shopee.com.my', 'seller.shopee.co.th', 'seller.shopee.sg',
+  'seller.shopee.com.br', 'seller.shopee.com.mx', 'seller.shopee.com.co',
+]
+const SELLER_URL_PATTERNS = SELLER_HOSTS.map(h => `https://${h}/*`)
+
+async function cfg() {
+  const s = await chrome.storage.local.get(['appUrl', 'token'])
+  return { appUrl: s.appUrl || '', token: s.token || '' }
+}
+
+// ── 被動記錄賣家中心自己發出的 XHR／fetch 請求（不含 Cookie、不含任何回應內容）──
+const SECRET_PARAM = /token|secret|password|signature|session|auth/i
+const mask = (v) => String(v).replace(/eyJ[A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)+/g, '[token]').replace(/\d{8,}/g, (m) => m.slice(0, 2) + '***' + m.slice(-2))
+const weblog = []
+function logReq(d) {
+  try {
+    const u = new URL(d.url)
+    if (d.method === 'OPTIONS') return
+    const params = {}
+    for (const [k, v] of u.searchParams) params[k] = SECRET_PARAM.test(k) ? '[masked]' : mask(v)
+    let bodyPreview = ''
+    try {
+      const raw = d.requestBody?.raw?.[0]?.bytes
+      if (raw) bodyPreview = mask(new TextDecoder().decode(raw).slice(0, 500))
+      else if (d.requestBody?.formData) bodyPreview = mask(JSON.stringify(d.requestBody.formData).slice(0, 500))
+    } catch (e) {}
+    weblog.push({ at: new Date().toISOString(), method: d.method, host: u.host, path: u.pathname, params, body: bodyPreview, type: d.type })
+    while (weblog.length > 250) weblog.shift()
+    chrome.storage.session.set({ shopeeWeblog: weblog }).catch(() => {})
+  } catch (e) {}
+}
+chrome.webRequest.onBeforeRequest.addListener(logReq, { urls: SELLER_URL_PATTERNS }, ['requestBody'])
+
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (msg?.type === 'get_weblog') {
+    chrome.storage.session.get('shopeeWeblog').then(({ shopeeWeblog }) => reply({ ok: true, items: weblog.length ? weblog.slice() : (shopeeWeblog || []) }))
+    return true
+  }
+  if (msg?.type === 'clear_weblog') {
+    weblog.length = 0
+    chrome.storage.session.set({ shopeeWeblog: [] }).then(() => reply({ ok: true }))
+    return true
+  }
+  if (msg?.type === 'export_sample') {
+    exportSample().then(reply).catch(e => reply({ ok: false, error: String(e?.message || e) }))
+    return true
+  }
+})
+
+// 擷取目前分頁的聊天室畫面文字（最佳努力：選不到就回傳空白，不影響網路樣本）＋網路樣本，一起送到 AI-GATE
+async function exportSample() {
+  const { appUrl, token } = await cfg()
+  if (!appUrl || !token) return { ok: false, error: '尚未設定系統網址與配對（點擴充套件圖示設定）' }
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true, url: SELLER_URL_PATTERNS })
+  let dom = null
+  if (tab?.id != null) {
+    try { [{ result: dom }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: domSnapshot }) } catch (e) { dom = { error: String(e) } }
+  }
+  const { shopeeWeblog } = await chrome.storage.session.get('shopeeWeblog')
+  const requests = weblog.length ? weblog.slice() : (shopeeWeblog || [])
+  const sample = { capturedAt: new Date().toISOString(), pageUrl: tab?.url || null, dom, requests }
+  const base = appUrl.replace(/\/+$/, '')
+  try {
+    const res = await fetch(`${base}/api/connector/shopee/sample`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(sample),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) return { ok: false, error: data.error || `HTTP ${res.status}`, sample }
+    return { ok: true, sample, uploaded: true }
+  } catch (e) {
+    return { ok: false, error: String(e), sample }
+  }
+}
+
+// 在頁面本身執行（不是背景程式）：抓目前畫面上看起來像聊天室的文字，遮罩長數字，只抓結構與片段文字供校準版面
+function domSnapshot() {
+  const mask = (s) => String(s).replace(/\d{8,}/g, (m) => m.slice(0, 2) + '***' + m.slice(-2))
+  const KEY = /chat|message|msg|conversation|im-/i
+  const nodes = Array.from(document.querySelectorAll('[class*="chat" i], [class*="message" i], [class*="conversation" i], [id*="chat" i]'))
+    .filter(el => KEY.test(el.className || el.id || ''))
+    .slice(0, 40)
+  const items = nodes.map(el => ({
+    tag: el.tagName.toLowerCase(),
+    class: String(el.className || '').slice(0, 160),
+    id: String(el.id || '').slice(0, 80),
+    textSample: mask((el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 200)),
+  }))
+  return { title: document.title, matched: items.length, items }
+}

@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "AI-GATE 蝦皮連接器",
+  "version": "0.1.0",
+  "description": "沿用你已登入的蝦皮賣家中心，擷取賣家中心的網路請求樣本，送到 AI-GATE 供校準聊天室串接用。第一版只做擷取與匯出，尚未讀取或送出任何聊天訊息。",
+  "permissions": [
+    "storage",
+    "webRequest",
+    "tabs",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://seller.shopee.tw/*",
+    "https://banhang.shopee.vn/*",
+    "https://seller.shopee.vn/*",
+    "https://seller.shopee.co.id/*",
+    "https://seller.shopee.ph/*",
+    "https://seller.shopee.com.my/*",
+    "https://seller.shopee.co.th/*",
+    "https://seller.shopee.sg/*",
+    "https://seller.shopee.com.br/*",
+    "https://seller.shopee.com.mx/*",
+    "https://seller.shopee.com.co/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "AI-GATE 蝦皮連接器",
+    "default_popup": "options.html"
+  },
+  "options_page": "options.html",
+  "icons": {
+    "128": "icon128.png"
+  }
+}
