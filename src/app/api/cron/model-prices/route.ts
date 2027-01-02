@@ -17,6 +17,7 @@ import {
   DIRECT_PRICES, OPENROUTER_FEE, OPENROUTER_OK_QUANTIZATIONS, PAIR_NAMES, pairInfo,
 } from '@/lib/ai/proxy-fallback'
 import type { OpenRouterPrice, RoutePrefs } from '@/lib/ai/route-prefs'
+import { normalizeFreeLlmBaseUrl } from '@/lib/ai/providers/free-llm'
 
 const OR_BASE = 'https://openrouter.ai/api/v1'
 /** 只走 OpenRouter 的開源模型（沒有直連可比，但仍抓價格供計費） */
@@ -56,6 +57,22 @@ export async function GET(req: Request) {
       else notes.push('CLIProxy 回傳空清單，沿用前一天')
     } catch (e) {
       notes.push(`CLIProxy 清單抓取失敗，沿用前一天：${e instanceof Error ? e.message : e}`)
+    }
+  }
+
+  // 1b. FreeLLM 模型清單（模型鏈依此挑 FreeLLM 上實際有的大模型）
+  let freeLlmModels: string[] | null = prev?.freeLlmModels ?? null
+  const flUrl = process.env.FREE_LLM_URL ?? process.env.NEXT_PUBLIC_FREE_LLM_URL
+  if (flUrl && process.env.FREE_LLM_API_KEY) {
+    try {
+      const j = await getJson(`${normalizeFreeLlmBaseUrl(flUrl)}/models`, {
+        Authorization: `Bearer ${process.env.FREE_LLM_API_KEY}`,
+      }) as { data?: { id: string }[] }
+      const ids = (j.data ?? []).map(m => m.id).filter(Boolean)
+      if (ids.length) freeLlmModels = ids
+      else notes.push('FreeLLM 回傳空清單，沿用前一天')
+    } catch (e) {
+      notes.push(`FreeLLM 清單抓取失敗，沿用前一天：${e instanceof Error ? e.message : e}`)
     }
   }
 
@@ -126,6 +143,7 @@ export async function GET(req: Request) {
   const prefs: RoutePrefs = {
     updatedAt: new Date().toISOString(),
     cliProxyModels,
+    freeLlmModels,
     openRouterFree,
     openRouterPrices,
     pairOrder,
@@ -136,6 +154,7 @@ export async function GET(req: Request) {
   return NextResponse.json({
     ok: true,
     cliProxyModels: cliProxyModels?.length ?? null,
+    freeLlmModels: freeLlmModels ?? null,
     openRouterFree: openRouterFree?.length ?? null,
     comparison,
     notes,

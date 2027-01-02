@@ -1,7 +1,12 @@
 /**
  * Proxy Fallback Router
  *
- * 順序原則：免費（CLIProxy / Groq / FreeLLM / OpenRouter 免費模型）→ 便宜付費 → 高價付費，不犧牲品質。
+ * 順序原則（效能為主、免費優先）：
+ *   依工作難度分三級，每級先用「效能足夠」的免費模型（CLIProxy → FreeLLM／Groq），免費都不可用才付費。
+ *   - 輕量工作（對話、擷取、翻譯）：CLIProxy 輕量 → FreeLLM／Groq → CLIProxy 中階備援 → 便宜付費
+ *   - 一般工作（Agent 每輪、內容、分析、工具呼叫、看圖）：CLIProxy 中階 → FreeLLM 大模型 → CLIProxy 旗艦備援 → 付費
+ *   - 高難度（程式、推理／財務、法務、計畫書、高風險客服）才先用 CLIProxy 旗艦
+ *   同一級內先用原生帳號、再用 Devin 帳號，平均消耗免費額度。
  * 同一個付費模型同時有原廠直連與 OpenRouter 時，依每日比價（ai_route_prefs）決定哪個先用。
  * CLIProxy / OpenRouter 免費模型清單也由每日排程更新：下架的自動跳過，CLIProxy 有新版 Claude 就自動改用。
  */
@@ -24,7 +29,10 @@ export type DirectProvider = 'deepseek' | 'google' | 'anthropic' | 'groq'
 export type Attempt =
   /** prefer：CLIProxy 若有提供這些較新的型號就改用（依每日抓到的 /models 清單） */
   | { via: 'cli-proxy'; model: string; prefer?: readonly string[] }
-  | { via: 'free-llm';  model: string }
+  /** FreeLLM：清單有 prefer 就改用；沒有這個型號就跳過 */
+  | { via: 'free-llm';  model: string; prefer?: readonly string[] }
+  /** FreeLLM：依每日 /models 清單找出 id 包含所有 match 字詞的模型；清單沒有就跳過 */
+  | { via: 'free-llm-match'; match: readonly string[] }
   /** pair：與同名的 OpenRouter attempt 成對，依每日比價決定先後 */
   | { via: 'direct';    provider: DirectProvider; model: string; pair?: string }
   /** openWeight：開源模型在 OpenRouter 有多家供應商，依價格路由並排除低精度量化 */
@@ -119,7 +127,7 @@ const CLI_GEM_FLASH_DEVIN = cli('devin/gemini-3-8-flash')
 const CLI_KIMI_K3      = cli('kimi-k3')
 const CLI_KIMI2        = cli('kimi-k2.8')
 const CLI_GROK2        = cli('grok-4.6')
-const CLI_MUSE_SPARK   = cli('muse-spark-1.3', ['muse-spark-1.2'])
+const CLI_MUSE_SPARK   = cli('muse-spark-1.2', ['muse-spark-1.3'])
 const CLI_GLM          = cli('devin/glm-5-3')
 // 輕量（擷取／分類／翻譯／量大對話；快又省額度）
 const CLI_HAIKU        = cli('claude-haiku-5-5')
@@ -133,122 +141,117 @@ const CLI_GLM_FLASH    = cli('devin/glm-5-3-flash')
 const CLI_NEMO_LIGHT   = cli('devin/nemotron-3-5-lightning')
 const CLI_GROK_MINI    = cli('grok-3-mini-fast')
 
-// ── 13 類模型鏈（CLIProxy 多帳號優先，耗盡免費再進付費） ───────────────────────
+// ── FreeLLM（依每日 /models 清單；沒有的型號自動跳過）───────────────────────
+const flMatch = (...match: string[]): Attempt => ({ via: 'free-llm-match', match })
+// 大模型（一般工作可用）
+const FL_STRONG: Attempt[] = [
+  flMatch('qwen3', '235b'), flMatch('gpt-oss', '-120b'), flMatch('deepseek'), flMatch('kimi'),
+  flMatch('glm-5'), freeLlm('llama-3.3-70b'), flMatch('qwen3', 'coder'),
+]
+// 輕量（量大、簡單）
+const FL_LIGHT: Attempt[] = [
+  freeLlm('qwen3-32b'), flMatch('gpt-oss', '-20b'), freeLlm('glm-4.7-flash'), flMatch('gemma'), flMatch('mistral'),
+]
+const GROQ_STRONG: Attempt[] = [groq('groq-gpt-oss-120b'), groq('groq-qwen3-32b')]
+const GROQ_LIGHT: Attempt[] = [groq('groq-qwen3-32b'), groq('groq-gpt-oss-20b')]
 
-/** 1. 工具呼叫（行銷 Agent）：小模型多輪工具呼叫成功率低，走旗艦級 */
-const TOOLS: Attempt[] = [
-  CLI_OPUS, CLI_GPT6, CLI_SONNET, CLI_GEM4, CLI_FABLE,
-  CLI_OPUS_DEVIN, CLI_GPT6_DEVIN, CLI_SONNET_DEVIN, CLI_GEM4_DEVIN, CLI_FABLE_DEVIN,
-  CLI_KIMI3, CLI_KIMI3_DEVIN, CLI_MUSE_WONDER, CLI_GEM_HELIUM, CLI_GROK, CLI_DS_PRO,
+// ── CLIProxy 依效能分級 ───────────────────────────────────────────────────────
+/** 旗艦：只給高難度工作，或一般工作的中階都不可用時備援 */
+const CLI_FLAGSHIP: Attempt[] = [
+  CLI_OPUS, CLI_GPT6, CLI_GEM4, CLI_FABLE, CLI_KIMI3, CLI_MUSE_WONDER,
+  CLI_OPUS_DEVIN, CLI_GPT6_DEVIN, CLI_GEM4_DEVIN, CLI_FABLE_DEVIN, CLI_KIMI3_DEVIN,
+  CLI_GPT6_THINK, CLI_GEM_HELIUM, CLI_GROK, CLI_NEMO_ULTRA,
+]
+/** 中階：效能已足夠大部分工作（含工具呼叫） */
+const CLI_MID: Attempt[] = [
+  CLI_SONNET, CLI_GPT56, CLI_GEM_FLASH, CLI_KIMI_K3, CLI_MUSE_SPARK, CLI_DS_PRO, CLI_GLM,
+  CLI_SONNET_DEVIN, CLI_GPT56_DEVIN, CLI_GEM_FLASH_DEVIN, CLI_KIMI2, CLI_GROK2,
+]
+/** 輕量：快、省額度 */
+const CLI_LIGHT: Attempt[] = [
+  CLI_GEM_FLASH, CLI_HAIKU, CLI_GEM_LITE3, CLI_MUSE_EMBER, CLI_GPT_MINI, CLI_GEM_LITE,
+  CLI_HAIKU_DEVIN, CLI_GEM_FLASH_DEVIN, CLI_GLM_FLASH, CLI_DS_FLASH, CLI_NEMO_LIGHT, CLI_GROK_MINI,
+]
+
+const isPaidAttempt = (a: Attempt) => a.via === 'openrouter' || (a.via === 'direct' && a.provider !== 'groq')
+
+// ── 三級通用鏈 ────────────────────────────────────────────────────────────────
+/** 輕量工作 */
+const LIGHT_CHAIN: Attempt[] = [
+  ...CLI_LIGHT, ...FL_LIGHT, ...GROQ_LIGHT, ...FL_STRONG, orFree('nemotron', 'lightning'), ...CLI_MID,
+  ...paid('claude-haiku-5-5'), ...paid('gemini-2.5-flash'),
+]
+/** 一般工作 */
+const STANDARD_CHAIN: Attempt[] = [
+  ...CLI_MID, ...FL_STRONG, ...GROQ_STRONG, ...CLI_FLAGSHIP,
+  ...paid('claude-haiku-5-5'), ...paid('gemini-2.5-flash'), orKimi, ...paid('claude-sonnet-5-5'),
+]
+/** 高難度工作 */
+const HARD_CHAIN: Attempt[] = [
+  ...CLI_FLAGSHIP, ...CLI_MID, ...FL_STRONG, ...GROQ_STRONG,
   orKimi, ...paid('gemini-2.5-pro'), ...paid('claude-sonnet-5-5'),
 ]
 
-/** 1b. Agent 每一輪（工具呼叫）：免費優先、便宜在後——
- *  CLIProxy 中階（含 Muse、Kimi、GLM 等，省旗艦額度）→ CLIProxy 旗艦 → Groq／FreeLLM（免費，小模型多步工具呼叫較不穩，只當備援）
- *  → 便宜付費（Haiku 5.5、Gemini 2.5 Flash），付費由 engine 依每日上限決定可否使用 */
-const AGENT_TICK: Attempt[] = [
-  CLI_SONNET, CLI_GPT56, CLI_MUSE_SPARK, CLI_GEM_FLASH, CLI_KIMI_K3,
-  CLI_SONNET_DEVIN, CLI_GPT56_DEVIN, CLI_GEM_FLASH_DEVIN, CLI_KIMI2, CLI_GLM, CLI_GROK2, CLI_DS_PRO,
-  CLI_MUSE_WONDER, CLI_OPUS, CLI_OPUS_DEVIN, CLI_FABLE, CLI_FABLE_DEVIN, CLI_GPT6, CLI_GPT6_DEVIN,
-  CLI_GEM4, CLI_GEM4_DEVIN, CLI_KIMI3, CLI_KIMI3_DEVIN, CLI_GROK,
-  groq('groq-gpt-oss-20b'), groq('groq-qwen3-32b'), freeLlm('qwen3-32b'), freeLlm('llama-3.3-70b'),
-  ...paid('claude-haiku-5-5'), ...paid('gemini-2.5-flash'),
-]
-
-/** 2. 程式碼修改（autofix）：旗艦級為主 */
+/** 程式碼修改：高難度，另加程式專用模型 */
 const CODING: Attempt[] = [
-  CLI_OPUS, CLI_GPT6, CLI_SONNET, CLI_GEM4, CLI_FABLE,
-  CLI_OPUS_DEVIN, CLI_GPT6_DEVIN, CLI_SONNET_DEVIN, CLI_FABLE_DEVIN,
-  CLI_KIMI3, CLI_KIMI3_DEVIN, CLI_GROK, CLI_DS_PRO, CLI_GLM,
-  ...paid('deepseek-flash'), orKimi, ...paid('claude-sonnet-5-5'),
+  ...CLI_FLAGSHIP.slice(0, 5), cli('kimi-k2.8-code'), cli('devin/swe-2-1'), ...HARD_CHAIN.slice(5),
+  ...paid('deepseek-flash'),
 ]
 
-/** 3. 擷取／分類／摘要（輸出需通過 JSON 等驗證）：輕量優先 */
-const EXTRACTION: Attempt[] = [
-  CLI_GEM_FLASH, CLI_HAIKU, CLI_GEM_LITE3, CLI_GEM_LITE, CLI_GPT_MINI, CLI_MUSE_EMBER,
-  CLI_HAIKU_DEVIN, CLI_GEM_FLASH_DEVIN, CLI_DS_FLASH, CLI_GLM_FLASH, CLI_NEMO_LIGHT, CLI_GROK_MINI,
-  groq('groq-qwen3-32b'), freeLlm('qwen3-32b'), freeLlm('glm-4.7-flash'), orFree('nemotron', 'lightning'),
-  ...paid('claude-haiku-5-5'), ...paid('deepseek-flash'),
-]
+/** 擷取／分類（輸出需通過 JSON 驗證）：輕量，再用便宜付費 */
+const EXTRACTION: Attempt[] = [...LIGHT_CHAIN.filter(a => !isPaidAttempt(a)), ...paid('claude-haiku-5-5'), ...paid('deepseek-flash')]
 
-/** 4. 推理（排班、財務） */
-const REASONING: Attempt[] = [
-  CLI_OPUS, CLI_GPT6, CLI_GPT6_THINK, CLI_KIMI3, CLI_GEM4, CLI_FABLE,
-  CLI_OPUS_DEVIN, CLI_GPT6_DEVIN, CLI_FABLE_DEVIN, CLI_SONNET, CLI_MUSE_WONDER, CLI_GEM_HELIUM,
-  CLI_GPT56, CLI_KIMI_K3, CLI_KIMI2, CLI_DS_PRO, CLI_NEMO_ULTRA, CLI_GROK, CLI_GROK2,
-  groq('groq-gpt-oss-120b'), groq('groq-qwq-32b'),
-  ...paid('claude-haiku-5-5'), ...paid('deepseek-flash'), orKimi, ...paid('claude-sonnet-5-5'),
-]
+/** 翻譯：輕量 */
+const TRANSLATE: Attempt[] = [...LIGHT_CHAIN.filter(a => !isPaidAttempt(a)), ...paid('claude-haiku-5-5'), gemini3FlashDirect]
 
-/** 5. 翻譯 */
-const TRANSLATE: Attempt[] = [
-  CLI_GEM_FLASH, CLI_HAIKU, CLI_GEM_LITE3, CLI_GEM_LITE, CLI_MUSE_EMBER,
-  CLI_HAIKU_DEVIN, CLI_GEM_FLASH_DEVIN, CLI_GLM_FLASH,
-  freeLlm('qwen3-32b'),
-  ...paid('claude-haiku-5-5'), gemini3FlashDirect,
-]
-
-/** 6. 圖片／文件辨識（只放支援圖片輸入的模型：Gemini / Claude 5.x） */
+/** 圖片／文件辨識：只放支援圖片輸入的模型（Gemini / Claude 5.x / GPT） */
 const VISION: Attempt[] = [
-  CLI_GEM4, CLI_GEM_FLASH, CLI_OPUS, CLI_SONNET,
-  CLI_GEM4_DEVIN, CLI_SONNET_DEVIN,
+  CLI_GEM_FLASH, CLI_SONNET, CLI_GPT56, CLI_GEM4, CLI_OPUS,
+  CLI_GEM_FLASH_DEVIN, CLI_SONNET_DEVIN, CLI_GEM4_DEVIN,
   orFree('nemotron', 'vl'),
   ...paid('gemini-2.5-flash'), ...paid('claude-sonnet-5-5'),
 ]
 
-/** 7. 長文內容 */
-const CONTENT: Attempt[] = [
-  CLI_OPUS, CLI_GPT6, CLI_SONNET, CLI_GEM4, CLI_FABLE, CLI_MUSE_WONDER, CLI_MUSE_SPARK,
-  CLI_OPUS_DEVIN, CLI_SONNET_DEVIN, CLI_FABLE_DEVIN, CLI_GPT6_DEVIN, CLI_GPT56_DEVIN,
-  CLI_KIMI3, CLI_KIMI_K3, CLI_GEM_HELIUM, CLI_GLM,
-  ...paid('claude-haiku-5-5'), orKimi, ...paid('claude-sonnet-5-5'),
-]
-
-/** 8. 一般對話（量大）：CLIProxy 輕量優先，再用 Groq/FreeLLM，最後便宜付費 */
-const DAILY: Attempt[] = [
-  CLI_GEM_FLASH, CLI_HAIKU, CLI_MUSE_EMBER, CLI_GPT_MINI, CLI_GEM_LITE3, CLI_GEM_LITE,
-  CLI_HAIKU_DEVIN, CLI_GEM_FLASH_DEVIN, CLI_GLM_FLASH, CLI_DS_FLASH, CLI_NEMO_LIGHT, CLI_GROK_MINI,
-  groq('groq-qwen3-32b'), groq('groq-gpt-oss-20b'), freeLlm('qwen3-32b'), freeLlm('llama-3.3-70b'),
-  orFree('nemotron', 'lightning'),
-  ...paid('claude-haiku-5-5'), ...paid('gemini-2.5-flash'),
-]
-
-/** 11. 只用 Claude（客服高風險、任務計畫書）：原生 + Devin 兩帳號 */
+/** 只用 Claude（計畫書、高風險客服）：品質要求最高 */
 const PREMIUM: Attempt[] = [
   CLI_OPUS, CLI_FABLE, CLI_SONNET, CLI_OPUS_DEVIN, CLI_FABLE_DEVIN, CLI_SONNET_DEVIN,
   ...paid('claude-sonnet-5-5'),
 ]
 
 export const FALLBACK_CHAINS = {
-  tools: TOOLS,
-  agent: AGENT_TICK,
+  // 一般工作
+  tools: STANDARD_CHAIN,
+  agent: STANDARD_CHAIN,
+  content: STANDARD_CHAIN,
+  creative: STANDARD_CHAIN,
+  analysis: STANDARD_CHAIN,
+  // 高難度
   coding: CODING,
-  extraction: EXTRACTION,
-  reasoning: REASONING,
-  finance: REASONING,
-  translate: TRANSLATE,
-  vision: VISION,
-  content: CONTENT,
-  creative: CONTENT,
-  analysis: CONTENT,
-  legal: CONTENT,
-  daily: DAILY,
-  cs: DAILY,
+  reasoning: HARD_CHAIN,
+  finance: HARD_CHAIN,
+  legal: HARD_CHAIN,
   premium: PREMIUM,
   cs_highrisk: PREMIUM,
+  // 輕量
+  extraction: EXTRACTION,
+  translate: TRANSLATE,
+  daily: LIGHT_CHAIN,
+  cs: LIGHT_CHAIN,
+  vision: VISION,
 } as const satisfies Record<string, readonly Attempt[]>
 
 export type ChainName = keyof typeof FALLBACK_CHAINS
 
 // ── 依每日資料把鏈解析成實際要試的順序 ────────────────────────────────────────
 
-type ConcreteAttempt = Exclude<Attempt, { via: 'openrouter-free' }>
+type ConcreteAttempt = Exclude<Attempt, { via: 'openrouter-free' } | { via: 'free-llm-match' }>
 
 function norm(id: string) { return id.toLowerCase().replace(/\./g, '-') }
 
 export function resolveChain(chain: readonly Attempt[], prefs: RoutePrefs | null): ConcreteAttempt[] {
   const out: ConcreteAttempt[] = []
   const cliList = prefs?.cliProxyModels ? new Map(prefs.cliProxyModels.map(id => [norm(id), id])) : null
+  const flList = prefs?.freeLlmModels?.length ? prefs.freeLlmModels : null
   for (const a of chain) {
     if (a.via === 'cli-proxy') {
       if (!cliList) { out.push(a); continue }
@@ -257,6 +260,18 @@ export function resolveChain(chain: readonly Attempt[], prefs: RoutePrefs | null
       const own = cliList.get(norm(a.model))
       if (own) out.push({ via: 'cli-proxy', model: own })
       // 清單裡沒有這個模型（已下架）→ 跳過
+      continue
+    }
+    if (a.via === 'free-llm' || a.via === 'free-llm-match') {
+      if (!flList) { if (a.via === 'free-llm') out.push(a); continue }
+      if (a.via === 'free-llm-match') {
+        const hit = flList.find(id => a.match.every(w => id.toLowerCase().includes(w)))
+        if (hit) out.push({ via: 'free-llm', model: hit })
+        continue
+      }
+      const preferred = (a.prefer ?? []).map(p => flList.find(id => norm(id) === norm(p))).find(Boolean)
+      const own = preferred ?? flList.find(id => norm(id) === norm(a.model))
+      if (own) out.push({ via: 'free-llm', model: own })
       continue
     }
     if (a.via === 'openrouter-free') {
@@ -307,7 +322,8 @@ function openRouterFetch(openWeight: boolean): typeof fetch {
 export function buildModel(attempt: Attempt) {
   switch (attempt.via) {
     case 'openrouter-free':
-      throw new Error('openrouter-free must be resolved first')
+    case 'free-llm-match':
+      throw new Error(`${attempt.via} must be resolved first`)
     case 'openrouter': {
       const apiKey = process.env.OPENROUTER_API_KEY
       if (!apiKey) throw new Error('OPENROUTER_API_KEY not set')
@@ -390,7 +406,7 @@ export function isRetryable(err: unknown): boolean {
 // ── 模型 id、計費、通道 ───────────────────────────────────────────────────────
 
 export function attemptModelId(attempt: Attempt): string {
-  if (attempt.via === 'openrouter-free') return `openrouter-free:${attempt.match.join('+')}`
+  if (attempt.via === 'openrouter-free' || attempt.via === 'free-llm-match') return `${attempt.via}:${attempt.match.join('+')}`
   return attempt.via === 'direct' ? attempt.model : `${attempt.via}:${attempt.model}`
 }
 
@@ -406,7 +422,7 @@ type Channel = 'cliproxy' | 'freellm' | 'groq' | 'anthropic' | 'google' | 'deeps
 
 function sourceChannelOf(attempt: Attempt): Channel {
   if (attempt.via === 'cli-proxy') return 'cliproxy'
-  if (attempt.via === 'free-llm') return 'freellm'
+  if (attempt.via === 'free-llm' || attempt.via === 'free-llm-match') return 'freellm'
   if (attempt.via === 'openrouter' || attempt.via === 'openrouter-free') return 'openrouter'
   return attempt.provider
 }
@@ -618,7 +634,7 @@ export class FreeChannelUnavailableError extends Error {
 }
 
 function isFreeAttempt(a: Attempt): boolean {
-  return a.via === 'cli-proxy' || a.via === 'free-llm' || a.via === 'openrouter-free'
+  return a.via === 'cli-proxy' || a.via === 'free-llm' || a.via === 'free-llm-match' || a.via === 'openrouter-free'
     || (a.via === 'openrouter' && !!a.free) || (a.via === 'direct' && a.provider === 'groq')
 }
 

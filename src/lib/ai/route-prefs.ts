@@ -18,6 +18,8 @@ export interface RoutePrefs {
   updatedAt: string
   /** CLIProxy /models 回傳的模型 id；null = 當天沒抓到 */
   cliProxyModels: string[] | null
+  /** FreeLLM /models 回傳的模型 id；沒有 = 未抓到（FreeLLM 型號照預設嘗試） */
+  freeLlmModels?: string[] | null
   /** OpenRouter 免費模型（id 結尾 :free） */
   openRouterFree: { id: string; name: string }[] | null
   /** OpenRouter 模型價格（key 為 OpenRouter model id） */
