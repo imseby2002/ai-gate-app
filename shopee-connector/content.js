@@ -79,4 +79,24 @@ window.addEventListener('message', (ev) => {
 
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   if (msg?.type === 'get_net_capture') { reply({ ok: true, items: buffer.slice() }); return true }
+  if (msg?.type === 'send_text') { sendText(msg.text).then(reply); return true }
 })
+
+// 模擬打字＋按 Enter 送出：只對「目前畫面上已開啟」的那個對話生效（不自己切換對話）。
+// 用原生 setter 改 textarea 的值讓 React 能偵測到變化，再送出真正的 Enter 按鍵事件讓頁面自己處理送出。
+async function sendText(text) {
+  const ta = document.querySelector('textarea.E2MWg3w8y6') || document.querySelector('textarea')
+  if (!ta) return { ok: false, error: '找不到輸入框（要先在畫面上開啟一個對話）' }
+  const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set
+  ta.focus()
+  setter.call(ta, text)
+  ta.dispatchEvent(new Event('input', { bubbles: true }))
+  await new Promise(r => setTimeout(r, 150))
+  const opts = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }
+  ta.dispatchEvent(new KeyboardEvent('keydown', opts))
+  ta.dispatchEvent(new KeyboardEvent('keypress', opts))
+  ta.dispatchEvent(new KeyboardEvent('keyup', opts))
+  await new Promise(r => setTimeout(r, 300))
+  const cleared = ta.value === ''
+  return { ok: cleared, error: cleared ? undefined : '送出後輸入框沒有清空，可能沒送成功' }
+}

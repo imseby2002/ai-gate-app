@@ -42,6 +42,20 @@ $('export').onclick = async () => {
   else setStatus(`送到 AI-GATE 失敗：${r.error || '未知錯誤'}（已下載本機備份，請自行回報）`, 'bad')
 }
 
+$('testSend').onclick = async () => {
+  const text = $('testText').value.trim()
+  if (!text) return setStatus('請輸入要送出的文字', 'bad')
+  setStatus('送出中…')
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
+    const r = await chrome.tabs.sendMessage(tab.id, { type: 'send_text', text })
+    if (r?.ok) setStatus('已送出 ✓', 'ok')
+    else setStatus('送出失敗：' + (r?.error || '未知錯誤'), 'bad')
+  } catch (e) {
+    setStatus('送出失敗：' + e, 'bad')
+  }
+}
+
 $('clear').onclick = async () => {
   await chrome.runtime.sendMessage({ type: 'clear_weblog' })
   setStatus('已清空', 'ok')

@@ -27,6 +27,10 @@
   <div class="hint">在這個瀏覽器打開蝦皮賣家中心，進到聊天室頁面點開一兩個對話，再按下面按鈕。會把看到的網路請求（已遮罩帳號/權杖）與目前畫面上疑似聊天室的文字片段送到 AI-GATE，用來校準之後的聊天室擷取，這一版本身不會讀取完整訊息或自動回覆。</div>
   <div class="row"><button id="export" class="alt">匯出樣本</button></div>
   <div class="row"><button id="clear" class="alt">清空已記錄的請求</button></div>
+  <h1 style="margin-top:16px">測試送出（校準用）</h1>
+  <div class="hint">對目前瀏覽器分頁上「已經開啟」的那個對話打字送出（模擬打字+按 Enter），不會自己切換對話。</div>
+  <input id="testText" placeholder="要送出的文字" />
+  <div class="row"><button id="testSend" class="alt">送出到目前對話</button></div>
   <div id="status" class="status">—</div>
   <script src="options.js"></script>
 </body>
