@@ -17,6 +17,7 @@ import { Resend } from 'resend'
 import { getCronOrUserAuth } from '@/lib/cron-auth'
 import { EMAIL_SEND_COST, chargeUsage, precheckUsage } from '@/lib/marketing/billing'
 import { getMarketingEntitlements } from '@/lib/marketing/entitlements'
+import { createAdminClient } from '@/lib/supabase/admin'
 
 export async function POST(req: NextRequest) {
   const user = await getCronOrUserAuth(req)
@@ -56,31 +57,56 @@ export async function POST(req: NextRequest) {
   }
 
   const results: { email: string; group: string; ok: boolean; id?: string; error?: string }[] = []
+  type Recipient = { email: string; group?: string; name?: string }
+  const rows = (recipients as Recipient[]).map(r => {
+    const group = r.group ?? 'default'
+    const tpl = groups[group] ?? groups['default']
+    return { r, group, subject: (tpl?.subject || defaultSubject) as string, body: (tpl?.body || defaultBody) as string }
+  })
 
-  // Send in batches of 10 to avoid rate limits
-  const BATCH = 10
-  for (let i = 0; i < recipients.length; i += BATCH) {
-    const batch = recipients.slice(i, i + BATCH)
-    await Promise.all(batch.map(async (r: { email: string; group?: string; name?: string }) => {
-      const group = r.group ?? 'default'
-      const tpl = groups[group] ?? groups['default']
-      const subject = tpl?.subject || defaultSubject
-      const body   = tpl?.body    || defaultBody
+  // 用 Resend 批次 API（每次最多 100 封、一次請求），避免逐封並發超過每秒 10 次的速率限制（429）
+  const BATCH = 100
+  for (let i = 0; i < rows.length; i += BATCH) {
+    const chunk = rows.slice(i, i + BATCH)
+    try {
+      const { data, error } = await resend.batch.send(chunk.map(x => ({
+        from: `${fromName} <${fromEmail}>`,
+        to: [x.r.email],
+        subject: x.subject,
+        html: x.body.replace(/\n/g, '<br>'),
+        text: x.body,
+        tags: [{ name: 'source', value: 'prospect_marketing' }],
+      })), { batchValidation: 'permissive' as const })
+      if (error) throw new Error(error.message)
+      const failed = new Map((data?.errors ?? []).map(e => [e.index, e.message]))
+      let okIdx = 0
+      chunk.forEach((x, j) => {
+        const msg = failed.get(j)
+        if (msg) results.push({ email: x.r.email, group: x.group, ok: false, error: msg })
+        else results.push({ email: x.r.email, group: x.group, ok: true, id: data?.data?.[okIdx++]?.id })
+      })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      chunk.forEach(x => results.push({ email: x.r.email, group: x.group, ok: false, error: msg }))
+    }
+    if (i + BATCH < rows.length) await new Promise(res => setTimeout(res, 600))
+  }
 
-      try {
-        const { data, error } = await resend.emails.send({
-          from: `${fromName} <${fromEmail}>`,
-          to: [r.email],
-          subject,
-          html: body.replace(/\n/g, '<br>'),
-          text: body,
-        })
-        if (error) throw new Error(error.message)
-        results.push({ email: r.email, group, ok: true, id: data?.id })
-      } catch (e) {
-        results.push({ email: r.email, group, ok: false, error: String(e) })
-      }
-    }))
+  // 寫入寄送紀錄，供「寄送追蹤」與 Resend webhook 回寫狀態
+  if (!user.isCron) {
+    try {
+      const byEmail = new Map(rows.map(x => [x.r.email, x]))
+      await createAdminClient().from('email_sends').insert(results.map(r => ({
+        user_id: user.id,
+        resend_id: r.id ?? null,
+        email: r.email,
+        name: byEmail.get(r.email)?.r.name ?? null,
+        grp: r.group,
+        subject: byEmail.get(r.email)?.subject ?? null,
+        status: r.ok ? 'sent' : 'failed',
+        error: r.ok ? null : (r.error ?? '').slice(0, 500),
+      })))
+    } catch { /* 紀錄失敗不影響寄送結果 */ }
   }
 
   const success = results.filter(r => r.ok).length

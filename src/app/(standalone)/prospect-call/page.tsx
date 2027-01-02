@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react'
 import { useTranslations, useLocale } from 'next-intl'
+import EmailTracking from '@/components/marketing/EmailTracking'
 import { usePlatformOwner } from '@/lib/auth/usePlatformOwner'
 import {
   Search, Building2, MapPin, Phone, Play, Loader2,
@@ -507,7 +508,8 @@ export default function ProspectCallPage() {
   // Email-specific state
   const [orgEmails, setOrgEmails] = useState<Record<string, string>>({})  // orgId → email
   const [sendingEmail, setSendingEmail] = useState<string | null>(null)  // templateId being sent
-  const [emailResults, setEmailResults] = useState<Record<string, { ok: number; fail: number }>>({})
+  const [emailTrackKey, setEmailTrackKey] = useState(0)
+  const [emailResults, setEmailResults] = useState<Record<string, { ok: number; fail: number; errors?: string[] }>>({})
   // SMS-specific state
   const [sendingSms, setSendingSms] = useState<string | null>(null)  // ruleId being sent
   const [smsResults, setSmsResults] = useState<Record<string, { ok: number; fail: number }>>({})
@@ -930,7 +932,9 @@ export default function ProspectCallPage() {
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error)
-      setEmailResults(prev => ({ ...prev, [rule.id]: { ok: data.success, fail: data.total - data.success } }))
+      const errs = Array.from(new Set(((data.results ?? []) as { ok: boolean; error?: string }[]).filter(r => !r.ok && r.error).map(r => r.error as string))).slice(0, 3)
+      setEmailResults(prev => ({ ...prev, [rule.id]: { ok: data.success, fail: data.total - data.success, errors: errs } }))
+      setEmailTrackKey(k => k + 1)
     } catch (e) {
       setError(String(e))
     } finally {
@@ -2271,11 +2275,14 @@ export default function ProspectCallPage() {
                           {result.fail > 0 && <span className="text-red-500">{t('res.fail', { n: result.fail })}</span>}
                         </div>
                       )}
+                      {result?.errors?.map(m => <div key={m} className="text-[10px] text-red-500 break-all">{m}</div>)}
                     </div>
                   )
                 })}
               </div>
             )}
+
+            {activeTab === 'email' && <EmailTracking refreshKey={emailTrackKey} />}
 
             {/* ── SMS right panel ── */}
             {activeTab === 'sms' && selectedOrgs.length > 0 && (

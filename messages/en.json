@@ -14563,5 +14563,27 @@
     "receivedOn": "Received {d}",
     "missing": "Missing",
     "qtyDiff": "Sent→recv"
+  },
+  "EmailTrack": {
+    "title": "Delivery tracking (last 30 days)",
+    "hint": "Delivered, opens and clicks come from Resend; opens are approximate because many clients block images",
+    "refresh": "Refresh",
+    "sent": "Sent",
+    "delivered": "Delivered",
+    "opened": "Opened",
+    "clicked": "Clicked",
+    "bad": "Failed / bounced",
+    "lastLink": "Clicked link: ",
+    "st": {
+      "sent": "Sent",
+      "delayed": "Delayed",
+      "delivered": "Delivered",
+      "opened": "Opened",
+      "clicked": "Clicked",
+      "bounced": "Bounced",
+      "complained": "Marked spam",
+      "failed": "Failed",
+      "suppressed": "Suppressed"
+    }
   }
 }
