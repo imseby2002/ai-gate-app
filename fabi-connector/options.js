@@ -88,6 +88,7 @@ $('sampleExport').onclick = async () => {
     if (!tabs.length) notes.push(`${src.name}：沒有開啟的分頁`)
     else if (!items.length && !web.length) notes.push(`${src.name}：還沒記錄到資料請求（請把要串接的頁面點開一次）`)
     else notes.push(`${src.name}：頁面記錄 ${items.length} 筆、網路記錄 ${web.length} 筆`)
+    if (src.probe && !probe) notes.push(`${src.name} 查詢：背景程式沒有回應（請到 edge://extensions 重新載入連接器後再試）`)
     if (probe) notes.push(probe.ok ? `${src.name} 查詢：${probe.results.map(r => `${r.key} ${r.skip ? '略過' : r.status || r.error}`).join('、')}` : `${src.name} 查詢失敗：${probe.error}`)
     if (items.length || web.length || frames.length || probe) out.push({ source: src.name, count: items.length, items, probe, webRequests: web, frames: diag })
   }

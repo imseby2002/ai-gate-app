@@ -16,7 +16,6 @@ chrome.webRequest.onBeforeSendHeaders.addListener(
   (d) => {
     const u = new URL(d.url)
     if (/\/auth\//.test(u.pathname)) return
-    fabiLog(u, d.method)
     if (d.method !== 'GET') return
     const hs = d.requestHeaders || []
     const h = hs.find(x => x.name.toLowerCase() === 'access_token')
@@ -63,10 +62,21 @@ const FABI_SECRET_PARAM = /token|secret|password|signature|session/i
 function fabiLog(u, method) {
   const params = {}
   for (const [k, v] of u.searchParams) if (!FABI_SECRET_PARAM.test(k)) params[k] = v
-  fabiWebLog.push({ at: new Date().toISOString(), method, path: u.pathname, params })
+  fabiWebLog.push({ at: new Date().toISOString(), method, host: u.host, path: u.pathname, params })
   while (fabiWebLog.length > 100) fabiWebLog.shift()
   chrome.storage.session.set({ fabiWebLog }).catch(() => {})
 }
+
+// FABI 網頁送往任何 *.ipos.vn API 的請求都記下（報表可能不在 posapi 主機）
+chrome.webRequest.onBeforeRequest.addListener(
+  (d) => {
+    if (d.type !== 'xmlhttprequest' || !/^https:\/\/fabi\.ipos\.vn/.test(d.initiator || '')) return
+    const u = new URL(d.url)
+    if (/\/auth\//.test(u.pathname) || /^(ivt|apiivt)\./.test(u.host) || d.method === 'OPTIONS') return
+    fabiLog(u, d.method)
+  },
+  { urls: ['https://*.ipos.vn/*'] },
+)
 
 // FABI 樣本查詢：在使用者開著的 FABI 分頁裡，把最近看到的報表請求（排除已串接的門市營收、品項）各重送一次，回應遮罩後放進樣本
 const FABI_KNOWN = ['/api/v3/reports/sale-summary/stores', '/api/v3/reports/sale-summary/items']
@@ -78,10 +88,16 @@ async function fabiProbe() {
   const { fabiWebLog: saved } = await chrome.storage.session.get('fabiWebLog')
   const log = fabiWebLog.length ? fabiWebLog : (saved || [])
   const seen = new Map()
-  for (const x of log.slice().reverse()) if (x.method === 'GET' && /\/reports?\//.test(x.path) && !FABI_KNOWN.includes(x.path) && !seen.has(x.path)) seen.set(x.path, x)
+  // 報表類（路徑含 report／summary／payment）優先，最多 8 個
+  const score = (p) => (/report|summary|payment|sale/i.test(p) ? 0 : 1)
+  for (const x of log.slice().reverse()) {
+    const k = `${x.host || ''}${x.path}`
+    if (x.method === 'GET' && !FABI_KNOWN.includes(x.path) && !seen.has(k)) seen.set(k, x)
+  }
   const results = []
-  for (const x of [...seen.values()].slice(0, 6)) {
-    try { results.push({ key: x.path, status: 200, params: x.params, response: tpbClean(await fabiGet(auth, x.path, x.params, 0)) }) } catch (e) { results.push({ key: x.path, params: x.params, error: String(e?.message || e).slice(0, 200) }) }
+  for (const x of [...seen.values()].sort((a, b) => score(a.path) - score(b.path)).slice(0, 8)) {
+    const target = x.host && x.host !== 'posapi.ipos.vn' ? `https://${x.host}${x.path}` : x.path
+    try { results.push({ key: `${x.host || ''}${x.path}`, status: 200, params: x.params, response: tpbClean(await fabiGet(auth, target, x.params, 0)) }) } catch (e) { results.push({ key: `${x.host || ''}${x.path}`, params: x.params, error: String(e?.message || e).slice(0, 200) }) }
   }
   if (!results.length) return { ok: false, error: '還沒看到新的 FABI 報表請求：請在 FABI 打開要串接的報表頁並查詢一次' }
   return { ok: true, results }
@@ -362,7 +378,7 @@ function fabiHeaders(auth) {
   return { fabi_type: 'pos-cms', 'x-client-type': 'web', 'accept-language': 'en', ...(auth.hdrs || {}), access_token: auth.token, 'x-client-timezone': String(VN_OFFSET_MS) }
 }
 async function fabiGet(auth, path, params, retry = 1) {
-  const url = `${API}${path}?${new URLSearchParams(params).toString()}`
+  const url = `${/^https:/.test(path) ? path : API + path}?${new URLSearchParams(params).toString()}`
   const [res] = await withTimeout(chrome.scripting.executeScript({
     target: { tabId: auth.tabId },
     world: 'MAIN',
