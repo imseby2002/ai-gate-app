@@ -52,7 +52,22 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     exportSample().then(reply).catch(e => reply({ ok: false, error: String(e?.message || e) }))
     return true
   }
+  if (msg?.type === 'shopee_conversations') {
+    ingestConversations(msg.platform, msg.conversations).catch(() => {})
+  }
 })
+
+// 被動收到對話清單（頁面自己輪詢 /webchat/api/v1.2/conversations 時才會有），轉送到 AI-GATE 收件匣
+async function ingestConversations(platform, conversations) {
+  const { appUrl, token } = await cfg()
+  if (!appUrl || !token || !Array.isArray(conversations) || !conversations.length) return
+  const base = appUrl.replace(/\/+$/, '')
+  await fetch(`${base}/api/connector/shopee/ingest`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ platform, conversations }),
+  }).catch(() => {})
+}
 
 // 擷取目前分頁的聊天室畫面文字（最佳努力：選不到就回傳空白，不影響網路樣本）＋網路樣本，一起送到 AI-GATE
 async function exportSample() {

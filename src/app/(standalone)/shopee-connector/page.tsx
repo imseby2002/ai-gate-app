@@ -2,6 +2,11 @@
 import { useEffect, useState } from 'react'
 import { Copy, Check } from 'lucide-react'
 
+interface ShopeeConv {
+  id: string; fromId: string; name: string | null; platform: string
+  lastMessageAt: string | null; messageCount: number; lastText: string
+}
+
 export default function ShopeeConnectorPage() {
   const [code, setCode] = useState<string | null>(null)
   const [expiresAt, setExpiresAt] = useState<number | null>(null)
@@ -9,6 +14,11 @@ export default function ShopeeConnectorPage() {
   const [gen, setGen] = useState(false)
   const [copied, setCopied] = useState(false)
   const [err, setErr] = useState('')
+  const [convs, setConvs] = useState<ShopeeConv[] | null>(null)
+
+  useEffect(() => {
+    fetch('/api/connector/shopee/conversations').then(r => r.json()).then(d => setConvs(d.conversations || [])).catch(() => setConvs([]))
+  }, [])
 
   useEffect(() => {
     if (!expiresAt) return
@@ -43,8 +53,7 @@ export default function ShopeeConnectorPage() {
       <div>
         <h1 className="text-lg font-semibold">蝦皮連接器（擷取階段）</h1>
         <p className="text-sm text-muted-foreground mt-1">
-          目前是第一版：只擷取賣家中心的網路請求樣本（已遮罩帳號/權杖）與畫面上疑似聊天室的文字片段，
-          送回來校準真正的聊天室擷取，還不會讀取完整訊息或自動回覆。
+          會讀取聊天室對話清單（每個對話的最後一則），顯示在下方。目前還不會自動回覆。
         </p>
       </div>
 
@@ -77,6 +86,27 @@ export default function ShopeeConnectorPage() {
         <p className="text-sm text-muted-foreground">
           在這個瀏覽器打開蝦皮賣家中心的聊天室頁面，點開一兩個對話，再按擴充套件圖示裡的「匯出樣本」。
         </p>
+      </div>
+
+      <div className="rounded-lg border p-4 space-y-3">
+        <div className="text-sm font-medium">已抓到的對話</div>
+        {convs === null ? (
+          <p className="text-sm text-muted-foreground">載入中…</p>
+        ) : convs.length === 0 ? (
+          <p className="text-sm text-muted-foreground">還沒有資料。打開聊天室頁面停留一下（連接器會自動抓），或按「匯出樣本」。</p>
+        ) : (
+          <div className="divide-y">
+            {convs.map(c => (
+              <div key={c.id} className="py-2 text-sm">
+                <div className="flex justify-between">
+                  <span className="font-medium">{c.name || c.fromId}</span>
+                  <span className="text-xs text-muted-foreground">{c.lastMessageAt ? new Date(c.lastMessageAt).toLocaleString() : ''}</span>
+                </div>
+                <div className="text-muted-foreground truncate">{c.lastText || '（無文字內容）'}</div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   )
