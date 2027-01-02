@@ -54,6 +54,7 @@ let parseTimer = null;
 let csParseTimer = null;
 let csOutboxTimer = null;   // 同理：startCsOutboxDriver() 在 init 就呼叫，須先宣告避免 TDZ
 let agodaProbeTimer = null; // Agoda 訊息 API 探針（只在 agoda 平台用，回報攔到的 API 結構供定位）
+let availProbeTimer = null;  // 房量寫入探針（Booking/Agoda/Trip 日曆頁，回報改房量的寫入請求結構供定位）
 const CS_PLATFORMS = ['booking_com', 'agoda', 'trip_com'];  // 走客服管線的平台（須早宣告：init 的 startCsOutboxDriver 會用到，避免 TDZ）
 
 window.addEventListener('message', ev => {
@@ -65,6 +66,7 @@ window.addEventListener('message', ev => {
     scheduleParse();
     scheduleCsParse();
     scheduleAgodaProbe();
+    scheduleAvailProbe();
   } else if (d.__aigate_req === 'aigate-capture') {
     reqBuffer.push({ url: d.url, method: d.method, body: d.body, headers: d.headers });
     while (reqBuffer.length > MAX_REQ) reqBuffer.shift();
@@ -188,6 +190,43 @@ function scheduleAgodaProbe() {
   if (PLATFORM !== 'agoda' && PLATFORM !== 'trip_com') return;
   clearTimeout(agodaProbeTimer);
   agodaProbeTimer = setTimeout(runAgodaProbe, 2500);
+}
+
+// ───────── 房量寫入探針：回報各平台「改房量/房況」的寫入請求（端點＋body 結構，不含值）供定位寫入端點 ─────────
+// 跨 OTA 房量同步（channel manager，給沒接 PMS 的業者）第一步：先抓到各平台存檔房量的 API。
+const AVAIL_URL_RE = /avail|inventory|calendar|roomstatus|room_status|allotment|\/ari\b|bulk|saverate|saveroom|updateroom|setroom|roomrate|hotelroom|rateplan|occupanc|closeout|stopsell|房量|房態/i;
+const AVAIL_KEY_RE = /avail|inventory|allotment|roomstatus|roomnum|roomcount|quota|closeout|stopsell|bookable|openclose|status/i;
+function availLooksWrite(url, body) {
+  if (AVAIL_URL_RE.test(String(url || ''))) return true;
+  if (body && typeof body === 'object') {
+    const keys = Object.keys(body).join(' ');
+    if (AVAIL_KEY_RE.test(keys)) return true;
+  }
+  return false;
+}
+function availReqSample() {
+  const out = [];
+  for (const r of reqBuffer) {
+    if (!/post|put|patch/i.test(String(r?.method || ''))) continue;
+    let body = r.body; if (typeof body === 'string') { try { body = JSON.parse(body); } catch (e) {} }
+    if (!availLooksWrite(r.url, body)) continue;
+    out.push({ url: String(r.url || '').split('?')[0], method: r.method, bodyShape: agodaShape(body, 5), headerKeys: r.headers ? Object.keys(r.headers) : [] });
+  }
+  return out.slice(-15);
+}
+function runAvailProbe() {
+  try {
+    if (!CS_PLATFORMS.includes(PLATFORM) || !alive()) return;
+    const sample = availReqSample();
+    if (!sample.length) return;                 // 沒抓到房量寫入請求就不回報，避免蓋掉舊樣本
+    let ver = ''; try { ver = chrome.runtime.getManifest().version; } catch (e) {}
+    chrome.runtime.sendMessage({ type: 'cs_debug', status: { source: PLATFORM + '_avail', ver, url: location.href, availReqSample: sample, at: Date.now() } }).catch(() => {});
+  } catch (e) {}
+}
+function scheduleAvailProbe() {
+  if (!CS_PLATFORMS.includes(PLATFORM)) return;
+  clearTimeout(availProbeTimer);
+  availProbeTimer = setTimeout(runAvailProbe, 2800);
 }
 
 // ───────── 解析規則：內建預設，啟動時向 AI-GATE 抓最新（平台改版免重載外掛）─────────

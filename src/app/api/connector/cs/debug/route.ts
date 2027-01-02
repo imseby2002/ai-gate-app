@@ -42,6 +42,10 @@ export async function POST(req: NextRequest) {
   const inTripReq = (Array.isArray(status.tripReqSample) && status.tripReqSample.length) ? status.tripReqSample : null
   const prevTripReq = (cur?.config as { last_tripReqSample?: unknown } | null)?.last_tripReqSample ?? null
   config.last_tripReqSample = inTripReq || prevTripReq || null
+  // 房量寫入請求樣本（跨 OTA 房量同步探針）同理保留最後一次有資料的
+  const inAvailReq = (Array.isArray(status.availReqSample) && status.availReqSample.length) ? status.availReqSample : null
+  const prevAvailReq = (cur?.config as { last_availReqSample?: unknown } | null)?.last_availReqSample ?? null
+  config.last_availReqSample = inAvailReq || prevAvailReq || null
   if (cur?.id) {
     const { error } = await admin.from('cs_data_sources').update({ config }).eq('id', cur.id)
     if (error) return NextResponse.json({ error: error.message }, { status: 500 })
