@@ -10,6 +10,8 @@
     "scripting"
   ],
   "host_permissions": [
+    "https://*.im-tourist.com/*",
+    "https://*.vercel.app/*",
     "https://seller.shopee.tw/*",
     "https://banhang.shopee.vn/*",
     "https://seller.shopee.vn/*",
