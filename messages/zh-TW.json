@@ -13979,7 +13979,10 @@
       "complete_task": "完成工作項目",
       "skip_task": "略過工作項目",
       "find_platform_features": "查詢平台功能",
-      "call_platform_api": "呼叫平台功能"
+      "call_platform_api": "呼叫平台功能",
+      "list_custom_tools": "列出自建工具",
+      "create_custom_tool": "建立自建工具",
+      "run_custom_tool": "執行自建工具"
     },
     "phase": {
       "plan": "規劃下一步",

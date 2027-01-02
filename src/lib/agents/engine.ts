@@ -32,7 +32,7 @@ const TASK_META_TOOL_IDS = new Set(['complete_task', 'skip_task', 'report_missio
 // 只讀資料、不產生實際進展的工具：一輪只呼叫這些就視為空轉
 const READ_ONLY_TOOL_IDS = new Set([
   'get_company_context', 'read_role_memory', 'list_marketing_resources', 'get_marketing_snapshot',
-  'get_ga4_metrics', 'get_member_counts', 'meta_ads_insights', 'find_platform_features',
+  'get_ga4_metrics', 'get_member_counts', 'meta_ads_insights', 'find_platform_features', 'list_custom_tools',
 ])
 // 省錢：唯讀工具短時間內不重讀、工具結果過長時截斷後再給模型
 const CACHEABLE_READ_TOOLS = new Set(['get_company_context', 'read_role_memory', 'list_marketing_resources'])

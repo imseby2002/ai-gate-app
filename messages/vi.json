@@ -13980,7 +13980,10 @@
       "complete_task": "Hoàn thành hạng mục",
       "skip_task": "Bỏ qua hạng mục",
       "find_platform_features": "Tìm chức năng nền tảng",
-      "call_platform_api": "Gọi chức năng nền tảng"
+      "call_platform_api": "Gọi chức năng nền tảng",
+      "list_custom_tools": "Liệt kê công cụ tự tạo",
+      "create_custom_tool": "Tạo công cụ tự tạo",
+      "run_custom_tool": "Chạy công cụ tự tạo"
     },
     "phase": {
       "plan": "Lên kế hoạch bước tiếp",
