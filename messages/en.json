@@ -13978,7 +13978,12 @@
       "list_prospect_leads": "Listed contactable leads",
       "send_prospect_emails": "Sent outreach emails",
       "complete_task": "Completed a plan item",
-      "skip_task": "Skipped a plan item"
+      "skip_task": "Skipped a plan item",
+      "find_platform_features": "Find platform features",
+      "call_platform_api": "Call platform feature",
+      "list_custom_tools": "List custom tools",
+      "create_custom_tool": "Create custom tool",
+      "run_custom_tool": "Run custom tool"
     },
     "phase": {
       "plan": "Planned next step",
@@ -14498,7 +14503,8 @@
     "action_reallocate": "Budget reallocation",
     "action_replan": "Replan",
     "action_cancel": "Cancel sub-task",
-    "action_new_objective": "New sub-goal"
+    "action_new_objective": "New sub-goal",
+    "newRole": "New agent: {name}"
   },
   "LogProgress": {
     "button": "Staff progress",

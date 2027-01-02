@@ -8,6 +8,7 @@ import { buildMktSnapshot } from '@/lib/mkt/analytics'
 import { publishToPlatforms, SUPPORTED_PLATFORMS, type CredentialRow } from '@/lib/marketing/publish'
 import { getMarketingEntitlements } from '@/lib/marketing/entitlements'
 import { fal } from '@fal-ai/client'
+import { generateImageViaCliProxy } from '@/lib/ai/cli-proxy-image'
 import { IMAGE_PROVIDER_COSTS, getCostMultiplier, priceFromCost, videoCost } from '@/lib/marketing/billing'
 import { createAwarenessCampaign, getAdAccount, getInsights, metaAdsCredsFrom, setStatus, type MetaAdsCreds } from '@/lib/marketing/meta-ads'
 import { ga4CredsFrom, getGa4Report } from '@/lib/marketing/ga4'
@@ -24,7 +25,7 @@ async function missionForRun(ctx: AgentRunContext): Promise<MissionRow> {
 }
 
 // 行銷工具的資料歸屬帳號：目標任務的 owner → 一般任務建立時切換的公司 → 使用者本人
-async function ownerForRun(ctx: AgentRunContext): Promise<string> {
+export async function ownerForRun(ctx: AgentRunContext): Promise<string> {
   const admin = createAdminClient()
   const { data: run } = await admin.from('agent_runs').select('mission_id, input').eq('id', ctx.runId).maybeSingle()
   if (run?.mission_id) {
@@ -337,6 +338,8 @@ export const scheduleNextCheckTool: AgentToolDef = {
 
 // 省錢：圖片與影片一定付費（不經 CLIProxy），每個任務 24 小時內的產出數量設上限
 const DAILY_IMAGE_LIMIT = 4
+/** 含 CLIProxy 免費生圖的每日總張數上限（免費也要避免洗版） */
+const DAILY_IMAGE_TOTAL_LIMIT = 12
 const DAILY_VIDEO_LIMIT = 1
 
 const DAY_MS = 24 * 3600_000
@@ -375,7 +378,7 @@ interface GenerateImageInput { prompt: string; aspect_ratio?: string }
 
 export const generateMarketingImageTool: AgentToolDef = {
   id: 'generate_marketing_image',
-  description: `用 AI 生成行銷配圖（英文提示詞效果最好，可直接用 create_content_set 回傳的 image_prompt），回傳圖片網址，供發文或廣告素材使用。圖片一定付費：每個任務每天最多 ${DAILY_IMAGE_LIMIT} 張，一篇貼文配一張即可，同一張圖可重複用於多個平台。`,
+  description: `用 AI 生成行銷配圖（英文提示詞效果最好，可直接用 create_content_set 回傳的 image_prompt），回傳圖片網址，供發文或廣告素材使用。先用 CLIProxy 免費生圖，失敗才付費：付費每個任務每天最多 ${DAILY_IMAGE_LIMIT} 張、含免費共 ${DAILY_IMAGE_TOTAL_LIMIT} 張；一篇貼文配一張即可，同一張圖可重複用於多個平台。`,
   inputSchema: {
     type: 'object',
     properties: {
@@ -386,22 +389,38 @@ export const generateMarketingImageTool: AgentToolDef = {
   },
   async execute(rawInput, ctx) {
     const input = rawInput as unknown as GenerateImageInput
-    const quota = await reserveQuota(`${ctx.runId}:image`, DAILY_IMAGE_LIMIT,
+    const total = await reserveQuota(`${ctx.runId}:image-total`, DAILY_IMAGE_TOTAL_LIMIT,
       () => recentToolSuccesses(ctx.runId, 'generate_marketing_image', o => !!o.imageUrl))
+    if (!total.ok) {
+      return { ok: false, error: `本任務 24 小時內已產生 ${total.used} 張圖，已達每日上限 ${DAILY_IMAGE_TOTAL_LIMIT} 張。請重複使用已產生的圖片網址，或排到明天再產。` }
+    }
+    const free = await generateImageViaCliProxy(input.prompt, input.aspect_ratio ?? '1:1')
+    if (free) {
+      try {
+        const ext = free.contentType.includes('jpeg') ? 'jpg' : free.contentType.includes('webp') ? 'webp' : 'png'
+        const imageUrl = await ctx.storeFile(free.bytes, `agent-images/${ctx.runId}-${Date.now()}.${ext}`, free.contentType)
+        return { imageUrl, free: true, model: free.model }
+      } catch (e) {
+        console.warn('[generate_marketing_image] 免費圖存檔失敗，改走付費：', e)
+      }
+    }
+    const quota = await reserveQuota(`${ctx.runId}:image`, DAILY_IMAGE_LIMIT,
+      () => recentToolSuccesses(ctx.runId, 'generate_marketing_image', o => !!o.imageUrl && !o.free))
     if (!quota.ok) {
+      total.release()
       return {
         ok: false,
-        error: `本任務 24 小時內已產生 ${quota.used} 張圖，已達每日上限 ${DAILY_IMAGE_LIMIT} 張（圖片一定付費）。請重複使用已產生的圖片網址，或排到明天再產；真的需要更多請用 request_human_approval 說明理由。`,
+        error: `CLIProxy 免費生圖目前不可用，且本任務 24 小時內付費圖已達上限 ${DAILY_IMAGE_LIMIT} 張。請重複使用已產生的圖片網址，或排到明天再產；真的需要更多請用 request_human_approval 說明理由。`,
       }
     }
     let url: Awaited<ReturnType<typeof ctx.generateImage>>
     try {
       url = await ctx.generateImage(input.prompt, input.aspect_ratio ?? '1:1')
     } catch (e) {
-      quota.release()
+      quota.release(); total.release()
       throw e
     }
-    if (!url) { quota.release(); throw new Error('圖片生成失敗') }
+    if (!url) { quota.release(); total.release(); throw new Error('圖片生成失敗') }
     // Nano Banana Pro 成本 × 方案倍率
     await ctx.deductCredits(priceFromCost(IMAGE_PROVIDER_COSTS.flux, await getCostMultiplier(ctx.userId)), `agent-image:${ctx.runId}`)
     return { imageUrl: url }

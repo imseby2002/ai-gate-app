@@ -13978,7 +13978,12 @@
       "list_prospect_leads": "Liệt kê danh sách có thể liên hệ",
       "send_prospect_emails": "Gửi email tiếp cận",
       "complete_task": "Hoàn thành hạng mục",
-      "skip_task": "Bỏ qua hạng mục"
+      "skip_task": "Bỏ qua hạng mục",
+      "find_platform_features": "Tìm chức năng nền tảng",
+      "call_platform_api": "Gọi chức năng nền tảng",
+      "list_custom_tools": "Liệt kê công cụ tự tạo",
+      "create_custom_tool": "Tạo công cụ tự tạo",
+      "run_custom_tool": "Chạy công cụ tự tạo"
     },
     "phase": {
       "plan": "Lên kế hoạch bước tiếp",
@@ -14498,7 +14503,8 @@
     "action_reallocate": "Phân bổ lại ngân sách",
     "action_replan": "Lập lại kế hoạch",
     "action_cancel": "Hủy nhiệm vụ con",
-    "action_new_objective": "Thêm mục tiêu con"
+    "action_new_objective": "Thêm mục tiêu con",
+    "newRole": "Agent mới: {name}"
   },
   "LogProgress": {
     "button": "Phân tích tiến độ nhân viên",

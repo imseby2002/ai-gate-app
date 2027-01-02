@@ -56,7 +56,7 @@ async function cancelMission(admin: Admin, m: ChildMission) {
   if (m.run_id) await admin.from('agent_runs').update({ status: 'cancelled' }).eq('id', m.run_id)
 }
 
-async function createCustomRole(
+export async function createCustomRole(
   admin: Admin, directive: DirectiveRow, spec: { name: string; description: string; tool_ids: string[] },
 ): Promise<string> {
   const toolIds = [...new Set(spec.tool_ids ?? [])].filter(id => CUSTOM_ROLE_TOOL_REGISTRY[id]).slice(0, MAX_CUSTOM_ROLE_TOOLS)
