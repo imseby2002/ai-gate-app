@@ -45,3 +45,5 @@ cd fabi-connector && zip -qr ../public/connector/fabi-connector.zip . -x 'README
 ```
 
 v1.6.0 起，TPBank 自動同步：網銀分頁開著且最近有網銀請求時（打開網銀即觸發，之後每小時一次；每晚排程也會順便同步），沿用網銀自己送出時的標頭，在該分頁內唯讀查詢 `history/summary`（取筆數與 maxEntryNo）、`history/paging`（每頁 100 筆，不接受時改 25 筆）、`customer-trans/searchs`（繳費紀錄），以 31 天為一段，送到 `/api/connector/bank/tpbank/ingest`。日期範圍由 `/api/connector/bank/tpbank/plan` 決定：第一次往回 90 天，之後從上次同步到的日期往前重疊 3 天。主 app「銀行收支」頁（/finance/bank）顯示每日收支、交易明細與繳費紀錄。網銀登入過期或分頁關閉就略過，不影響 FABI／IVT。
+
+v1.7.0 起，FABI 每天另抓付款方式（B07）：`/api/v3/reports/sale-summary/payment-methods`（by_days=1）先抓全品牌合計，再以 `list_store_uid` 逐店抓；各店加總與全品牌相差超過 1% 時只存全品牌。隨 `/api/connector/pos/ingest` 的 `payments` 送入 `pos_daily_payments`（store_uid 空字串＝全品牌），顯示在「POS 每日營收」頁的「付款方式」。付款方式抓取失敗不影響營收與品項。

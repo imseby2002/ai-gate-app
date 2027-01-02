@@ -354,6 +354,87 @@ function ItemRanking({ stores, latest }: { stores: { code: string; name: string 
 const fmt = (n: number) => Math.round(Number(n) || 0).toLocaleString('vi-VN')
 const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleString('zh-TW', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—')
 
+// 付款方式（FABI B07）：全品牌各付款方式合計，及各門市 × 付款方式金額
+interface PayRow { sales_date: string; store_uid: string; store_code: string | null; payment_method_id: string; payment_method_name: string | null; total_bill: number; total_count: number; total_amount: number; payment_fee_amount: number }
+function PaymentMethods({ stores, latest }: { stores: { code: string; name: string }[]; latest: string }) {
+  const [to, setTo] = useState(latest)
+  const [from, setFrom] = useState(addDays(latest, -6))
+  const [res, setRes] = useState<{ key: string; rows: PayRow[]; err: string } | null>(null)
+  const key = `${from}|${to}`
+  useEffect(() => {
+    let alive = true
+    fetch(`/api/sales-daily?view=payments&from=${from}&to=${to}`).then(r => r.json().then(j => ({ ok: r.ok, j })))
+      .then(({ ok, j }) => { if (alive) setRes({ key, rows: ok ? j.rows ?? [] : [], err: ok ? '' : j.error || '讀取失敗' }) })
+      .catch(e => { if (alive) setRes({ key, rows: [], err: String(e) }) })
+    return () => { alive = false }
+  }, [from, to, key])
+  const loading = res?.key !== key
+  const rows = loading ? [] : res?.rows ?? []
+  const nameOf = new Map(stores.map(s => [s.code, s.name]))
+  const brand = new Map<string, { name: string; amount: number; bills: number; fee: number }>()
+  const byStore = new Map<string, Map<string, number>>()
+  for (const r of rows) {
+    if (!r.store_uid) {
+      const v = brand.get(r.payment_method_id) ?? { name: r.payment_method_name || r.payment_method_id, amount: 0, bills: 0, fee: 0 }
+      v.amount += Number(r.total_amount); v.bills += Number(r.total_bill); v.fee += Number(r.payment_fee_amount)
+      brand.set(r.payment_method_id, v)
+    } else {
+      const k = r.store_code ? nameOf.get(r.store_code) ?? r.store_code : r.store_uid.slice(0, 8)
+      const m = byStore.get(k) ?? new Map<string, number>()
+      m.set(r.payment_method_id, (m.get(r.payment_method_id) ?? 0) + Number(r.total_amount))
+      byStore.set(k, m)
+    }
+  }
+  const methods = [...brand.entries()].sort((a, b) => b[1].amount - a[1].amount)
+  const total = methods.reduce((a, [, v]) => a + v.amount, 0)
+  const storeList = [...byStore.entries()].sort((a, b) => a[0].localeCompare(b[0]))
+  return (
+    <div className="rounded-xl border border-gray-200 bg-white p-4 space-y-3">
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span className="font-medium text-gray-800">付款方式</span>
+        <input type="date" value={from} onChange={e => setFrom(e.target.value)} className="h-8 rounded border border-gray-200 px-2" />
+        <span>～</span>
+        <input type="date" value={to} onChange={e => setTo(e.target.value)} className="h-8 rounded border border-gray-200 px-2" />
+        {loading && <Loader2 className="h-4 w-4 animate-spin text-gray-400" />}
+      </div>
+      {res?.err && <p className="text-sm text-red-600">{res.err}</p>}
+      {!loading && !methods.length && <p className="text-sm text-gray-400">這段期間沒有付款方式資料（連接器 v1.7.0 起每天一併匯入；舊日期可用補抓日期範圍重抓）。</p>}
+      {methods.length > 0 && (
+        <table className="w-full text-sm">
+          <thead><tr className="text-left text-gray-500 border-b"><th className="py-2">付款方式</th><th className="text-right">金額</th><th className="text-right">占比</th><th className="text-right">單數</th><th className="text-right">手續費</th></tr></thead>
+          <tbody>
+            {methods.map(([id, v]) => (
+              <tr key={id} className="border-b last:border-0">
+                <td className="py-1.5">{v.name}</td><td className="text-right">{fmt(v.amount)}</td>
+                <td className="text-right text-gray-500">{total ? `${((v.amount / total) * 100).toFixed(1)}%` : '—'}</td>
+                <td className="text-right">{fmt(v.bills)}</td><td className="text-right text-gray-500">{v.fee ? fmt(v.fee) : ''}</td>
+              </tr>
+            ))}
+            <tr className="font-medium"><td className="py-1.5">合計</td><td className="text-right">{fmt(total)}</td><td /><td className="text-right">{fmt(methods.reduce((a, [, v]) => a + v.bills, 0))}</td><td /></tr>
+          </tbody>
+        </table>
+      )}
+      {storeList.length > 0 && (
+        <div className="overflow-x-auto">
+          <div className="text-xs text-gray-500 mb-1">各門市金額</div>
+          <table className="w-full text-xs">
+            <thead><tr className="text-left text-gray-500 border-b"><th className="py-1.5 pr-2">門市</th>{methods.map(([id, v]) => <th key={id} className="text-right px-1 whitespace-nowrap">{v.name}</th>)}<th className="text-right pl-2">合計</th></tr></thead>
+            <tbody>
+              {storeList.map(([name, m]) => (
+                <tr key={name} className="border-b last:border-0">
+                  <td className="py-1 pr-2 whitespace-nowrap">{name}</td>
+                  {methods.map(([id]) => <td key={id} className="text-right px-1">{m.get(id) ? fmt(m.get(id)!) : ''}</td>)}
+                  <td className="text-right pl-2 font-medium">{fmt([...m.values()].reduce((a, b) => a + b, 0))}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function SalesDailyPage() {
   const [data, setData] = useState<Data | null>(null)
   const [loading, setLoading] = useState(true)
@@ -494,6 +575,8 @@ export default function SalesDailyPage() {
       )}
 
       {byDate.length > 0 && <ItemRanking stores={data.stores} latest={byDate[0][0]} />}
+
+      {byDate.length > 0 && <PaymentMethods stores={data.stores} latest={byDate[0][0]} />}
 
       <div className="rounded-xl border border-gray-200 bg-white">
         {byDate.length === 0 ? <p className="p-8 text-center text-sm text-gray-400">尚無資料。安裝並設定連接器後，會在越南時間 23:20 自動匯入。</p> : (
