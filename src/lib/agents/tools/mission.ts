@@ -25,7 +25,7 @@ async function missionForRun(ctx: AgentRunContext): Promise<MissionRow> {
 }
 
 // 行銷工具的資料歸屬帳號：目標任務的 owner → 一般任務建立時切換的公司 → 使用者本人
-async function ownerForRun(ctx: AgentRunContext): Promise<string> {
+export async function ownerForRun(ctx: AgentRunContext): Promise<string> {
   const admin = createAdminClient()
   const { data: run } = await admin.from('agent_runs').select('mission_id, input').eq('id', ctx.runId).maybeSingle()
   if (run?.mission_id) {

@@ -13978,7 +13978,9 @@
       "list_prospect_leads": "Liệt kê danh sách có thể liên hệ",
       "send_prospect_emails": "Gửi email tiếp cận",
       "complete_task": "Hoàn thành hạng mục",
-      "skip_task": "Bỏ qua hạng mục"
+      "skip_task": "Bỏ qua hạng mục",
+      "find_platform_features": "Tìm chức năng nền tảng",
+      "call_platform_api": "Gọi chức năng nền tảng"
     },
     "phase": {
       "plan": "Lên kế hoạch bước tiếp",

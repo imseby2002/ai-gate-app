@@ -13978,7 +13978,9 @@
       "list_prospect_leads": "Listed contactable leads",
       "send_prospect_emails": "Sent outreach emails",
       "complete_task": "Completed a plan item",
-      "skip_task": "Skipped a plan item"
+      "skip_task": "Skipped a plan item",
+      "find_platform_features": "Find platform features",
+      "call_platform_api": "Call platform feature"
     },
     "phase": {
       "plan": "Planned next step",

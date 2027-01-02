@@ -13977,7 +13977,9 @@
       "list_prospect_leads": "列出可聯絡名單",
       "send_prospect_emails": "寄開發信",
       "complete_task": "完成工作項目",
-      "skip_task": "略過工作項目"
+      "skip_task": "略過工作項目",
+      "find_platform_features": "查詢平台功能",
+      "call_platform_api": "呼叫平台功能"
     },
     "phase": {
       "plan": "規劃下一步",
