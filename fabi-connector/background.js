@@ -480,15 +480,24 @@ async function fetchDay(auth, date) {
     ship_fee_amount: s.ship_fee_amount, commission_amount: s.commission_amount,
   }))
   const items = {}
+  const itemSecs = []
   let si = 0
   for (const s of storeRows) {
     si++
     if (si === 1 || si % 5 === 0) await setStatus(`執行中（FABI）：${date} 品項 ${si}/${storeRows.length} 店`, true)
     await sleep(400)
-    const data = await fabiGet(auth, '/api/v3/reports/sale-summary/items', {
-      company_uid: auth.company_uid, limit: 1000, start_date: start, end_date: end, store_open_at: 0, by_days: 1,
-      list_store_uid: s.store_uid, list_source_id: '',
-    })
+    const t0 = Date.now()
+    let data
+    try {
+      data = await fabiGet(auth, '/api/v3/reports/sale-summary/items', {
+        company_uid: auth.company_uid, limit: 1000, start_date: start, end_date: end, store_open_at: 0, by_days: 1,
+        list_store_uid: s.store_uid, list_source_id: '',
+      })
+    } catch (e) {
+      // 診斷：卡在第幾家店、前面各店花了多久
+      throw new Error(`${date} 品項卡在第 ${si}/${storeRows.length} 店（${s.store_name}，${Math.round((Date.now() - t0) / 1000)} 秒；前面各店 ${itemSecs.join('/') || '—'} 秒）：${e?.message || e}`)
+    }
+    itemSecs.push(Math.round((Date.now() - t0) / 1000))
     items[s.store_uid] = (data?.list_data_item_return || []).map(it => ({
       item_id: it.item_id, item_name: it.item_name, unit_name: it.unit_name, item_type_name: it.item_type_name, item_class_name: it.item_class_name,
       quantity_sold: it.quantity_sold, revenue_gross: it.revenue_gross, revenue_net: it.revenue_net, discount_amount: it.discount_amount,
