@@ -12,14 +12,16 @@ export async function POST(req: NextRequest) {
 
   const body = await req.json().catch(() => ({}))
   const requests = Array.isArray(body?.requests) ? body.requests.slice(0, 300) : []
+  const netCapture = Array.isArray(body?.netCapture) ? body.netCapture.slice(0, 50) : []
   const dom = body?.dom && typeof body.dom === 'object' ? body.dom : null
-  if (!requests.length && !dom) return NextResponse.json({ error: '沒有樣本' }, { status: 400 })
+  if (!requests.length && !dom && !netCapture.length) return NextResponse.json({ error: '沒有樣本' }, { status: 400 })
 
   const admin = createAdminClient()
   const config = {
     captured_at: typeof body?.capturedAt === 'string' ? body.capturedAt : new Date().toISOString(),
     page_url: typeof body?.pageUrl === 'string' ? body.pageUrl.slice(0, 300) : null,
     requests,
+    net_capture: netCapture,
     dom,
     received_at: new Date().toISOString(),
   }
@@ -28,5 +30,5 @@ export async function POST(req: NextRequest) {
   if (cur?.id) await admin.from('cs_data_sources').update({ config }).eq('id', cur.id)
   else await admin.from('cs_data_sources').insert({ user_id: userId, type: 'shopee_sample', name: '蝦皮連接器樣本', config })
 
-  return NextResponse.json({ ok: true, stored: requests.length, dom: !!dom })
+  return NextResponse.json({ ok: true, stored: requests.length, netCapture: netCapture.length, dom: !!dom })
 }

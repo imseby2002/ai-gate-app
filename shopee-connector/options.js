@@ -38,7 +38,7 @@ $('export').onclick = async () => {
   const a = document.createElement('a')
   a.href = url; a.download = `shopee-sample-${Date.now()}.json`
   a.click(); URL.revokeObjectURL(url)
-  if (r.ok) setStatus(`已匯出並送到 AI-GATE（請求 ${r.sample?.requests?.length ?? 0} 筆，聊天室元素 ${r.sample?.dom?.matched ?? 0} 個），也下載了一份本機備份`, 'ok')
+  if (r.ok) setStatus(`已匯出並送到 AI-GATE（請求 ${r.sample?.requests?.length ?? 0} 筆、回應樣本 ${r.sample?.netCapture?.length ?? 0} 筆，聊天室元素 ${r.sample?.dom?.matched ?? 0} 個），也下載了一份本機備份`, 'ok')
   else setStatus(`送到 AI-GATE 失敗：${r.error || '未知錯誤'}（已下載本機備份，請自行回報）`, 'bad')
 }
 

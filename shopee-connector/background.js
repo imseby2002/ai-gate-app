@@ -59,13 +59,14 @@ async function exportSample() {
   const { appUrl, token } = await cfg()
   if (!appUrl || !token) return { ok: false, error: '尚未設定系統網址與配對（點擴充套件圖示設定）' }
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true, url: SELLER_URL_PATTERNS })
-  let dom = null
+  let dom = null, netCapture = []
   if (tab?.id != null) {
     try { [{ result: dom }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: domSnapshot }) } catch (e) { dom = { error: String(e) } }
+    try { const r = await chrome.tabs.sendMessage(tab.id, { type: 'get_net_capture' }); netCapture = r?.items || [] } catch (e) {}
   }
   const { shopeeWeblog } = await chrome.storage.session.get('shopeeWeblog')
   const requests = weblog.length ? weblog.slice() : (shopeeWeblog || [])
-  const sample = { capturedAt: new Date().toISOString(), pageUrl: tab?.url || null, dom, requests }
+  const sample = { capturedAt: new Date().toISOString(), pageUrl: tab?.url || null, dom, requests, netCapture }
   const base = appUrl.replace(/\/+$/, '')
   try {
     const res = await fetch(`${base}/api/connector/shopee/sample`, {
