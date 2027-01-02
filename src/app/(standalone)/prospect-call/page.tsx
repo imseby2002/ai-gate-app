@@ -1922,7 +1922,7 @@ export default function ProspectCallPage() {
                     </div>
                     <div>
                       <label className="text-[10px] text-gray-500 block mb-0.5">{t('s5e.applyTemplate')}</label>
-                      <select value={rule.templateId} onChange={e => updateEmailRule(rule.id, { templateId: e.target.value })}
+                      <select value={config.emailTemplates.some(x => x.id === rule.templateId) ? rule.templateId : (config.emailTemplates[0]?.id ?? '')} onChange={e => updateEmailRule(rule.id, { templateId: e.target.value })}
                         className="w-full h-7 px-2 rounded-lg border text-xs outline-none focus:ring-2 bg-white">
                         {config.emailTemplates.map((tpl, ti) => (
                           <option key={tpl.id} value={tpl.id}>{tpl.name || t('def.templateN', { n: ti + 1 })}</option>
@@ -2061,7 +2061,7 @@ export default function ProspectCallPage() {
                     </div>
                     <div>
                       <label className="text-[10px] text-gray-500 block mb-0.5">{t('s5e.applyTemplate')}</label>
-                      <select value={rule.templateId} onChange={e => updateSmsRule(rule.id, { templateId: e.target.value })}
+                      <select value={(config.smsTemplates ?? []).some(x => x.id === rule.templateId) ? rule.templateId : (config.smsTemplates?.[0]?.id ?? '')} onChange={e => updateSmsRule(rule.id, { templateId: e.target.value })}
                         className="w-full h-7 px-2 rounded-lg border text-xs outline-none focus:ring-2 bg-white">
                         {(config.smsTemplates ?? []).map((tpl, ti) => (
                           <option key={tpl.id} value={tpl.id}>{tpl.name || t('def.templateN', { n: ti + 1 })}</option>
@@ -2234,7 +2234,8 @@ export default function ProspectCallPage() {
 
                 {/* Rule-based send panels */}
                 {(config.emailRules ?? []).map(rule => {
-                  const tpl = config.emailTemplates.find(t => t.id === rule.templateId)
+                  // 規則指向的模板已刪除時，與下拉選單顯示一致，改用第一個模板
+                  const tpl = config.emailTemplates.find(t => t.id === rule.templateId) ?? config.emailTemplates[0]
                   const targets = selectedOrgs.filter(o => {
                     const addr = orgEmails[o.id] || o.email
                     if (!addr) return false
@@ -2290,7 +2291,7 @@ export default function ProspectCallPage() {
 
                 {/* Rule-based send panels */}
                 {(config.smsRules ?? []).map(rule => {
-                  const tpl = (config.smsTemplates ?? []).find(s => s.id === rule.templateId)
+                  const tpl = (config.smsTemplates ?? []).find(s => s.id === rule.templateId) ?? config.smsTemplates?.[0]
                   const targets = selectedOrgs.filter(o => o.phoneNormalized && matchSmsRule(o, rule))
                   const result = smsResults[rule.id]
                   const isSending = sendingSms === rule.id
