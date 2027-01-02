@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AI-GATE 蝦皮連接器",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "沿用你已登入的蝦皮賣家中心，讀取聊天室對話清單（每個對話的最後一則）送到 AI-GATE 收件匣，純讀取、尚未自動回覆。",
   "permissions": [
     "storage",

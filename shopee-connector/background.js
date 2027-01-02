@@ -128,5 +128,22 @@ function domSnapshot() {
       disabled: !!el.disabled,
     }))
 
-  return { title: document.title, matched: items.length, items, inputCandidates, buttonCandidates }
+  // 找不到明顯的送出鍵文字時：抓輸入框往上兩層容器內，所有看起來可點擊的元素（button/role=button/svg/i），當作候選
+  let nearInput = []
+  const firstInput = document.querySelector('textarea, [contenteditable="true"]')
+  if (firstInput) {
+    let container = firstInput.parentElement
+    for (let i = 0; i < 2 && container?.parentElement; i++) container = container.parentElement
+    if (container) {
+      nearInput = Array.from(container.querySelectorAll('button, [role="button"], svg, i[class]'))
+        .slice(0, 20).map(el => ({
+          tag: el.tagName.toLowerCase(),
+          class: String(el.className?.baseVal ?? el.className ?? '').slice(0, 160),
+          ariaLabel: String(el.getAttribute('aria-label') || '').slice(0, 80),
+          text: String(el.textContent || '').trim().slice(0, 40),
+        }))
+    }
+  }
+
+  return { title: document.title, matched: items.length, items, inputCandidates, buttonCandidates, nearInput }
 }
