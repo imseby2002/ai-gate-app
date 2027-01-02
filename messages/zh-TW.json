@@ -14562,5 +14562,27 @@
     "receivedOn": "收貨日 {d}",
     "missing": "未收",
     "qtyDiff": "出→收"
+  },
+  "EmailTrack": {
+    "title": "寄送追蹤（近 30 天）",
+    "hint": "送達、開信、點擊由 Resend 回傳；開信數受收件端圖片封鎖影響，僅供參考",
+    "refresh": "重新整理",
+    "sent": "已寄出",
+    "delivered": "送達",
+    "opened": "開信",
+    "clicked": "點擊",
+    "bad": "失敗／退信",
+    "lastLink": "點擊連結：",
+    "st": {
+      "sent": "已寄出",
+      "delayed": "延遲",
+      "delivered": "已送達",
+      "opened": "已開信",
+      "clicked": "已點擊",
+      "bounced": "退信",
+      "complained": "檢舉垃圾信",
+      "failed": "失敗",
+      "suppressed": "已封鎖"
+    }
   }
 }

@@ -14563,5 +14563,27 @@
     "receivedOn": "Ngày nhận {d}",
     "missing": "Chưa nhận",
     "qtyDiff": "Xuất→nhận"
+  },
+  "EmailTrack": {
+    "title": "Theo dõi gửi (30 ngày)",
+    "hint": "Đã nhận, mở, nhấp do Resend gửi về; số lượt mở chỉ mang tính tham khảo vì nhiều ứng dụng chặn hình ảnh",
+    "refresh": "Làm mới",
+    "sent": "Đã gửi",
+    "delivered": "Đã nhận",
+    "opened": "Đã mở",
+    "clicked": "Đã nhấp",
+    "bad": "Lỗi / bị trả",
+    "lastLink": "Liên kết đã nhấp: ",
+    "st": {
+      "sent": "Đã gửi",
+      "delayed": "Chậm",
+      "delivered": "Đã nhận",
+      "opened": "Đã mở",
+      "clicked": "Đã nhấp",
+      "bounced": "Bị trả lại",
+      "complained": "Bị báo spam",
+      "failed": "Lỗi",
+      "suppressed": "Bị chặn"
+    }
   }
 }
