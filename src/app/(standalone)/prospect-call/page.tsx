@@ -113,6 +113,7 @@ interface EmailRule {
   name: string         // 自訂分類名稱
   desc: string         // AI 分類依據描述
   templateId: string   // 套用哪個模板
+  followupTemplateId?: string  // 追蹤信模板：寄給已寄過（未退信）的地址，每人只寄一次
   customTag: string    // 關鍵字篩選（名稱或原始分類含此字）
   minEmployees: number
   maxEmployees: number
@@ -488,6 +489,7 @@ function RoutingRuleEditor({
 
 export default function ProspectCallPage() {
   const t = useTranslations('Prospect')
+  const te = useTranslations('EmailTrack')
   const locale = useLocale()
   const [activeTab, setActiveTab] = useState<'phone' | 'email' | 'sms' | 'zalo' | 'schedule'>('phone')
   const [config, setConfig] = useState<Config>(() => makeDefaultConfig(t))
@@ -509,7 +511,31 @@ export default function ProspectCallPage() {
   const [orgEmails, setOrgEmails] = useState<Record<string, string>>({})  // orgId → email
   const [sendingEmail, setSendingEmail] = useState<string | null>(null)  // templateId being sent
   const [emailTrackKey, setEmailTrackKey] = useState(0)
-  const [emailResults, setEmailResults] = useState<Record<string, { ok: number; fail: number; errors?: string[] }>>({})
+  // 30 天內已寄成功的地址（小寫）→ 最佳狀態與寄過的組別；首次寄送自動略過、追蹤信只寄給這些人
+  const [sentEmails, setSentEmails] = useState<globalThis.Map<string, { status: string; groups: Set<string> }>>(new globalThis.Map())
+  const [emailListFilter, setEmailListFilter] = useState<'all' | 'sent' | 'unsent'>('all')
+  useEffect(() => {
+    if (activeTab !== 'email') return
+    fetch('/api/marketing/email-sends?days=30').then(r => r.ok ? r.json() : null).then(d => {
+      if (!d?.items) return
+      const bad = new Set(['failed', 'bounced', 'complained', 'suppressed'])
+      const rank: Record<string, number> = { sent: 0, delayed: 0, delivered: 1, opened: 2, clicked: 3 }
+      const m = new globalThis.Map<string, { status: string; groups: Set<string> }>()
+      for (const x of d.items as { email: string; status: string; grp: string | null }[]) {
+        if (bad.has(x.status)) continue
+        const k = x.email.trim().toLowerCase()
+        const cur = m.get(k) ?? { status: x.status, groups: new Set<string>() }
+        if ((rank[x.status] ?? 0) > (rank[cur.status] ?? 0)) cur.status = x.status
+        if (x.grp) cur.groups.add(x.grp)
+        m.set(k, cur)
+      }
+      setSentEmails(m)
+    }).catch(() => {})
+  }, [activeTab, emailTrackKey])
+  const sentInfo = (addr: string) => sentEmails.get(addr.trim().toLowerCase())
+  const isSentEmail = (addr: string) => sentEmails.has(addr.trim().toLowerCase())
+  const followupGroup = (rule: EmailRule) => `${rule.name}·${t('email.followupTag')}`
+  const [emailResults, setEmailResults] = useState<Record<string, { ok: number; fail: number; skipped?: number; errors?: string[] }>>({})
   // SMS-specific state
   const [sendingSms, setSendingSms] = useState<string | null>(null)  // ruleId being sent
   const [smsResults, setSmsResults] = useState<Record<string, { ok: number; fail: number }>>({})
@@ -904,18 +930,22 @@ export default function ProspectCallPage() {
     return undefined
   }
 
-  const batchEmail = async (rule: EmailRule, template: EmailTemplate) => {
+  const batchEmail = async (rule: EmailRule, template: EmailTemplate, mode: 'new' | 'followup' = 'new') => {
+    const fuGroup = followupGroup(rule)
     const targetOrgs = selectedOrgs.filter(o => {
       const emailAddr = orgEmails[o.id] || o.email
       if (!emailAddr) return false
+      const info = sentInfo(emailAddr)
+      if (mode === 'new' ? !!info : (!info || info.groups.has(fuGroup))) return false
       return matchEmailRule(o, rule)
     })
     if (targetOrgs.length === 0) { setError(t('err.noEmailOrgs')); return }
-    setSendingEmail(rule.id)
+    const key = mode === 'new' ? rule.id : `${rule.id}:fu`
+    setSendingEmail(key)
     try {
       const recipients = targetOrgs.map(o => ({
         email: orgEmails[o.id] || o.email!,
-        group: rule.name,
+        group: mode === 'new' ? rule.name : fuGroup,
         name: o.name,
       }))
       const res = await fetch('/api/marketing/email-send', {
@@ -926,6 +956,7 @@ export default function ProspectCallPage() {
           groups: {},
           defaultSubject: template.subject,
           defaultBody: template.body,
+          ...(mode === 'new' ? { skipSent: true } : { skipGroup: fuGroup }),
           fromName: config.fromName,
           fromEmail: config.fromEmail,
         }),
@@ -933,7 +964,7 @@ export default function ProspectCallPage() {
       const data = await res.json()
       if (!res.ok) throw new Error(data.error)
       const errs = Array.from(new Set(((data.results ?? []) as { ok: boolean; error?: string }[]).filter(r => !r.ok && r.error).map(r => r.error as string))).slice(0, 3)
-      setEmailResults(prev => ({ ...prev, [rule.id]: { ok: data.success, fail: data.total - data.success, errors: errs } }))
+      setEmailResults(prev => ({ ...prev, [key]: { ok: data.success, fail: data.total - data.success, skipped: data.skipped ?? 0, errors: errs } }))
       setEmailTrackKey(k => k + 1)
     } catch (e) {
       setError(String(e))
@@ -1933,6 +1964,16 @@ export default function ProspectCallPage() {
                         ))}
                       </select>
                     </div>
+                    <div>
+                      <label className="text-[10px] text-gray-500 block mb-0.5">{t('email.followupTemplate')}</label>
+                      <select value={config.emailTemplates.some(x => x.id === rule.followupTemplateId) ? rule.followupTemplateId : ''} onChange={e => updateEmailRule(rule.id, { followupTemplateId: e.target.value })}
+                        className="w-full h-7 px-2 rounded-lg border text-xs outline-none focus:ring-2 bg-white">
+                        <option value="">{t('email.followupNone')}</option>
+                        {config.emailTemplates.map((tpl, ti) => (
+                          <option key={tpl.id} value={tpl.id}>{tpl.name || t('def.templateN', { n: ti + 1 })}</option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
                 ))}
                 <button type="button" onClick={addEmailRule}
@@ -2211,16 +2252,37 @@ export default function ProspectCallPage() {
                 )}
                 <div className="border rounded-xl overflow-hidden">
                   <div className="px-3 py-2 bg-gray-50 border-b text-xs text-gray-500 font-medium flex items-center justify-between">
-                    <span>{t('email.perOrgEmail')}</span>
+                    <span className="flex items-center gap-1.5">{t('email.perOrgEmail')}
+                      {(['all', 'unsent', 'sent'] as const).map(k => (
+                        <button key={k} type="button" onClick={() => setEmailListFilter(k)}
+                          className={`px-1.5 py-0.5 rounded-full text-[10px] border ${emailListFilter === k ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-500'}`}>
+                          {t(`email.list_${k}`)}
+                        </button>
+                      ))}
+                    </span>
                     <span className="text-gray-400">
                       {t('email.filledCount', { filled: selectedOrgs.filter(o => o.email || orgEmails[o.id]).length, total: selectedOrgs.length })}
                     </span>
                   </div>
                   <div className="max-h-56 overflow-y-auto">
-                    {selectedOrgs.map(o => (
+                    {selectedOrgs.filter(o => {
+                      if (emailListFilter === 'all') return true
+                      const a = orgEmails[o.id] || o.email
+                      const sent = !!a && isSentEmail(a)
+                      return emailListFilter === 'sent' ? sent : (!!a && !sent)
+                    }).map(o => {
+                      const info = sentInfo(orgEmails[o.id] || o.email || '')
+                      return (
                       <div key={o.id} className="flex items-center gap-2 px-3 py-1.5 border-b last:border-0">
                         <div className="flex-1 min-w-0">
-                          <div className="text-xs font-medium truncate">{o.name}</div>
+                          <div className="text-xs font-medium truncate flex items-center gap-1">
+                            <span className="truncate">{o.name}</span>
+                            {(orgEmails[o.id] || o.email) && (
+                              <span className={`shrink-0 px-1.5 rounded-full text-[9px] ${!info ? 'bg-gray-100 text-gray-500' : info.status === 'clicked' ? 'bg-violet-50 text-violet-700' : info.status === 'opened' ? 'bg-emerald-50 text-emerald-700' : 'bg-blue-50 text-blue-700'}`}>
+                                {info ? te(`st.${info.status}`) : t('email.notSent')}{info && info.groups.size > 1 ? ` ×${info.groups.size}` : ''}
+                              </span>
+                            )}
+                          </div>
                           <div className="text-[10px] text-gray-400">
                             {CATEGORIES.find(c => c.id === o.aiCategory)?.emoji} {catLabel(t, o.aiCategory)}
                           </div>
@@ -2232,7 +2294,8 @@ export default function ProspectCallPage() {
                           className="w-44 h-7 px-2 rounded-lg border text-xs outline-none focus:ring-2"
                         />
                       </div>
-                    ))}
+                      )
+                    })}
                   </div>
                 </div>
 
@@ -2240,20 +2303,28 @@ export default function ProspectCallPage() {
                 {(config.emailRules ?? []).map(rule => {
                   // 規則指向的模板已刪除時，與下拉選單顯示一致，改用第一個模板
                   const tpl = config.emailTemplates.find(t => t.id === rule.templateId) ?? config.emailTemplates[0]
-                  const targets = selectedOrgs.filter(o => {
+                  const withEmail = selectedOrgs.filter(o => {
                     const addr = orgEmails[o.id] || o.email
                     if (!addr) return false
                     return matchEmailRule(o, rule)
                   })
+                  const targets = withEmail.filter(o => !isSentEmail(orgEmails[o.id] || o.email || ''))
+                  const skippedSent = withEmail.length - targets.length
                   const result = emailResults[rule.id]
                   const isSending = sendingEmail === rule.id
+                  const fuTpl = config.emailTemplates.find(x => x.id === rule.followupTemplateId)
+                  const fuGroup = followupGroup(rule)
+                  const fuTargets = withEmail.filter(o => { const i = sentInfo(orgEmails[o.id] || o.email || ''); return !!i && !i.groups.has(fuGroup) })
+                  const fuResult = emailResults[`${rule.id}:fu`]
+                  const fuSending = sendingEmail === `${rule.id}:fu`
                   return (
                     <div key={rule.id} className="p-4 rounded-xl border space-y-2">
                       <div className="flex items-center justify-between">
                         <div>
                           <div className="text-sm font-semibold">{rule.name}</div>
                           <div className="text-[10px] text-gray-400 mt-0.5">
-                            {t('email.templateLabel', { name: tpl?.name ?? t('email.notSet') })}{' · '}{t('email.hasEmail', { count: targets.length })}
+                            {t('email.templateLabel', { name: tpl?.name ?? t('email.notSet') })}{' · '}{t('email.hasEmail', { count: withEmail.length })}
+                            {skippedSent > 0 && <>{' · '}<span className="text-emerald-600">{t('email.skippedSent', { count: skippedSent })}</span></>}
                           </div>
                         </div>
                         <button type="button"
@@ -2273,9 +2344,33 @@ export default function ProspectCallPage() {
                         <div className="flex gap-3 text-xs">
                           <span className="text-green-600">{t('res.success', { n: result.ok })}</span>
                           {result.fail > 0 && <span className="text-red-500">{t('res.fail', { n: result.fail })}</span>}
+                          {(result.skipped ?? 0) > 0 && <span className="text-gray-500">{t('email.skippedSent', { count: result.skipped ?? 0 })}</span>}
                         </div>
                       )}
                       {result?.errors?.map(m => <div key={m} className="text-[10px] text-red-500 break-all">{m}</div>)}
+                      {fuTpl && (
+                        <div className="pt-2 border-t space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="text-[10px] text-gray-500">
+                              {t('email.followupLabel', { name: fuTpl.name })}
+                              {fuTpl.subject && <div className="text-gray-400">{t('email.subjectPrefix')}{fuTpl.subject.slice(0, 50)}</div>}
+                            </div>
+                            <button type="button"
+                              onClick={() => batchEmail(rule, fuTpl, 'followup')}
+                              disabled={fuSending || fuTargets.length === 0 || !fuTpl.subject || !fuTpl.body}
+                              className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-blue-600 text-blue-700 disabled:opacity-50">
+                              {fuSending ? <><Loader2 className="h-3 w-3 animate-spin" />{t('email.sending')}</> : <><Mail className="h-3 w-3" />{t('email.followupSendN', { count: fuTargets.length })}</>}
+                            </button>
+                          </div>
+                          {fuResult && (
+                            <div className="flex gap-3 text-xs">
+                              <span className="text-green-600">{t('res.success', { n: fuResult.ok })}</span>
+                              {fuResult.fail > 0 && <span className="text-red-500">{t('res.fail', { n: fuResult.fail })}</span>}
+                            </div>
+                          )}
+                          {fuResult?.errors?.map(m => <div key={m} className="text-[10px] text-red-500 break-all">{m}</div>)}
+                        </div>
+                      )}
                     </div>
                   )
                 })}
