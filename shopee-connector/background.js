@@ -145,5 +145,25 @@ function domSnapshot() {
     }
   }
 
-  return { title: document.title, matched: items.length, items, inputCandidates, buttonCandidates, nearInput }
+  // 校準「自動切換對話」用：找左側對話清單的重複列結構（同一個父層底下一堆 class 相同的子元素）
+  const listRows = []
+  const seenParents = new Set()
+  for (const el of document.querySelectorAll('div')) {
+    const cls = el.className
+    if (!cls || typeof cls !== 'string' || !cls.trim()) continue
+    const parent = el.parentElement
+    if (!parent || seenParents.has(parent)) continue
+    const siblings = Array.from(parent.children).filter(c => c.className === cls)
+    if (siblings.length >= 5) {
+      seenParents.add(parent)
+      listRows.push({
+        parentClass: String(parent.className || '').slice(0, 140),
+        rowClass: String(cls).slice(0, 140),
+        count: siblings.length,
+        sampleText: mask((siblings[0].textContent || '').replace(/\s+/g, ' ').trim().slice(0, 150)),
+      })
+    }
+  }
+
+  return { title: document.title, matched: items.length, items, inputCandidates, buttonCandidates, nearInput, listRows: listRows.slice(0, 15) }
 }
